@@ -1,4 +1,4 @@
-# 면접픽 (MYEONJEOP PICK) — 독립 웹앱 v1.3.2
+# 면접픽 (MYEONJEOP PICK) — 독립 웹앱 v1.3.3
 
 > **“말하듯 면접 보고, 1초 만에 픽(PICK) 받기.”**
 > 피클 미니앱 샌드박스 밖, 실제 브라우저(Chrome · Edge · Safari, 모바일/PC)에서 바로 동작하는 독립 웹앱(PWA)입니다.
@@ -18,7 +18,7 @@
 | `app.js` | 전체 로직 (면접 진행 · 원탭 녹음 · AI 비서 · 회사/문항수 파서 · 기업 브리핑 · 강의) |
 | `audio/` | 임원 면접관 음성 80개 MP3 (남/여 × 한/영 × 면접관 3종 × 질문/꼬리질문 + 모범답안) |
 | `manifest.webmanifest` · `sw.js` · `icon-*.png` · `icon.svg` | PWA(홈 화면에 추가 · 오프라인 캐시) |
-| `tests/verify_web.py` | Playwright 자동 검증 (259개 PASS/FAIL 체크) + `tests/screenshots/` 결과 스크린샷 |
+| `tests/verify_web.py` | Playwright 자동 검증 (282개 PASS/FAIL 체크) + `tests/screenshots/` 결과 스크린샷 |
 
 ---
 
@@ -41,14 +41,16 @@ python3 -m http.server 8080
 | AI 비서 음성 명령 · TTS | ✅ | ✅ | 부분 |
 
 > 📱 **안드로이드 폰(Chrome 등) v1.3.2**: 안드로이드에서 `getUserMedia`와 `SpeechRecognition`을 동시에 열면 하드웨어 마이크가 `getUserMedia`에 독점되어 `SpeechRecognition`이 무음(0자)만 받는 충돌이 있어, **안드로이드 + SpeechRecognition 지원 브라우저에서는 실시간 글 변환(SpeechRecognition) 단독 우선 모드**로 동작합니다(내 목소리 녹음·다시 듣기는 PC·iPhone(Safari)에서 지원). 직무 음성 입력은 모든 브라우저에서 `getUserMedia` 없이 `SpeechRecognition`만 사용합니다.
+>
+> ⚡ **v1.3.3 자동 전환 타이밍 최적화**: 말을 멈추고 **약 1.2초** 침묵이면 즉시 자동 완료 → 즉시 코칭 카드 → 짧은 핵심 음성 피드백 → 바로 다음 질문으로 넘어갑니다. `final` 없이 `interim`만 남은 채 인식이 끝나도 마지막 어절까지 승격해 자동 제출하고, **모든 TTS에 글자수 기반 최대 타임아웃 안전장치**를 두어 안드로이드 Chrome에서 TTS `onend`가 누락돼도 절대 멈추지 않습니다. AI 비서 1회 듣기도 `interim`/`onend` 즉시 명령을 실행합니다.
 
 ---
 
 ## 3. 핵심 기능
 
 ### ① 원탭 빨간 마이크 — 녹음 + 실시간 STT
-- 화면 안의 큰 빨간/오렌지 🎤 버튼 하나로 PC·iOS Safari에서는 `getUserMedia` + `MediaRecorder` + Web Speech `SpeechRecognition` 즉시 시작. **안드로이드(Chrome 등)에서는 마이크 독점 충돌을 피해 `SpeechRecognition` 단독(실시간 글 변환 우선) 모드**로 동작합니다(타이머 `● 0:00 → 0:01`, 실시간 자막, 1.8초 침묵 감지 자동 완료/제출).
-- 말한 내용이 실시간으로 답변 칸에 글로 들어오고, **말을 멈추면 침묵(기본 1.8초)을 감지**해 자동 마무리. 버튼을 다시 누르면 바로 종료.
+- 화면 안의 큰 빨간/오렌지 🎤 버튼 하나로 PC·iOS Safari에서는 `getUserMedia` + `MediaRecorder` + Web Speech `SpeechRecognition` 즉시 시작. **안드로이드(Chrome 등)에서는 마이크 독점 충돌을 피해 `SpeechRecognition` 단독(실시간 글 변환 우선) 모드**로 동작합니다(타이머 `● 0:00 → 0:01`, 실시간 자막, 1.2초 침묵 감지 자동 완료/제출).
+- 말한 내용이 실시간으로 답변 칸에 글로 들어오고, **말을 멈추면 침묵(안드로이드 SR 단독 모드 기본 1.2초)을 감지**해 자동 마무리. 버튼을 다시 누르면 바로 종료.
 - **직무 음성 입력(`말로 직무 입력`)은 모든 브라우저에서 `getUserMedia`/`MediaRecorder`/`AudioContext` 없이 `SpeechRecognition`만 단독 실행**합니다.
 
 ### ② 내 답변 다시 듣기
@@ -104,7 +106,7 @@ LD_LIBRARY_PATH=<syslibs> PLAYWRIGHT_BROWSERS_PATH=<ms-playwright> \
   python3 myeonjeop-on-web/tests/verify_web.py
 ```
 
-최근 결과: **TOTAL 214 · PASS 214 · FAIL 0** (정적 검사 + 파서 34케이스 + 브라우저 E2E + Fake SpeechRecognition 충돌/재시도 + SpeechRecognition 미지원 브라우저 안내 + 스크린샷 24장).
+최근 결과: **TOTAL 282 · PASS 282 · FAIL 0** (정적 검사 + 파서 68케이스 + 브라우저 E2E + Fake SpeechRecognition 충돌/재시도 + SpeechRecognition 미지원 브라우저 안내 + v1.3.3 전환 타이밍·interim 승격·TTS 안전 타임아웃 + 스크린샷 24장).
 
 검증 범위: 파일/오디오 80개 경로, manifest, 파서 단위 테스트, 원탭 녹음(가짜 마이크) → 실시간 자막 → 침묵 종료 → 자동 제출 → 코칭 카드 → 자동 다음 질문(핸즈프리), 내 답변 다시 듣기(Blob), 멈춤/계속/그만, 한·영 전환, 남·여 목소리·캐릭터, 수동 모드, 10문항 집중(확장 질문 풀·TTS 폴백), 기업 브리핑(모달·02탭·음성), 직무 2단계 드릴다운, 강의·특강 신청, 4탭, 모바일/데스크톱 가로 넘침·겹침 없음, AI 비서 탭→말풍선 대화(실시간 글→자연스러운 대답 TTS→바로 이동), 면접 방에서 로봇 백그라운드 듣기 차단, 답변 인식기 `aborted`/`audio-capture` 재시도·안내, 로봇 깜빡임 제거, SpeechRecognition 미지원 안내 문구·위치.
 
@@ -129,8 +131,7 @@ LD_LIBRARY_PATH=<syslibs> PLAYWRIGHT_BROWSERS_PATH=<ms-playwright> \
 2. 브라우저 메뉴 → “홈 화면에 추가” → 면접픽(PICK) 아이콘으로 설치(PWA).
 3. 첫 화면 터치 → AI 비서 ‘항상 듣기’ 켜짐 → “삼성전자 면접인데 질문 10개 집중 해줘”처럼 말해 시작.
 
-> ✅ **라이브 배포 완료 (GitHub Pages)**: **https://peterbang1004-code.github.io/myeonjeop-pick/**
-> 저장소: https://github.com/peterbang1004-code/myeonjeop-pick (`gh-pages` 브랜치 / root, HTTPS 강제). 업데이트 시 `main`과 `gh-pages` 브랜치에 같은 내용을 푸시하세요.
+> 이 작업 환경에는 GitHub 연결이 없고(GH_TOKEN 무효) Vercel/Netlify 토큰도 없어, **공개 URL 배포는 실행하지 못했습니다.** 위 채널 중 하나로 폴더만 올리면 됩니다.
 
 ---
 
