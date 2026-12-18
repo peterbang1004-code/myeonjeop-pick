@@ -444,7 +444,9 @@ function startInterview(){
   addMessage('ai', ai.currentMain, false);
   /* 질문 음성: 탭 직후(사용자 클릭 이벤트 안)에 바로 재생 */
   setQuestionAudio(questionAudioSrc('main'));
-  playQuestionAudio();
+  /* AI 비서가 인사(TTS)하는 중이면 그 말이 끝난 뒤에 질문 음성을 재생한다 */
+  const _playMainQ = () => { if (ai.phase === 'answering' && !$('#aiRoom').hidden) playQuestionAudio(); };
+  if (TTS.speaking && TTS._lastPromise) TTS._lastPromise.then(_playMainQ); else _playMainQ();
   recResetDraft();
   Flow.begin();
 }
@@ -1996,6 +1998,14 @@ let robotListenOn = false;
 let robotSR = null;
 let robotSRRunning = false;
 let robotSRFails = 0;
+let robotRestartTimer = null;
+let robotOneShotActive = false;
+let robotOneShotSR = null;
+let robotOneShotTimer = null;
+let robotOneShotStartTimer = null;
+let robotOneShotLingerTimer = null;
+let robotOneShotAttempts = 0;
+let robotVoiceTurn = false;
 let ansAudioEl = null;
 let ansAudioBtn = null;
 
@@ -2003,6 +2013,8 @@ let ansAudioBtn = null;
 const TTS = {
   voices: [],
   speaking: false,
+  _fin: null,
+  _lastPromise: null,
   load(){
     if (!TTS_SUPPORTED) return;
     try { this.voices = window.speechSynthesis.getVoices() || []; } catch(e){ this.voices = []; }
@@ -2023,12 +2035,14 @@ const TTS = {
     return scored[0].v;
   },
   speak(text, opt){
-    return new Promise(resolve => {
+    const p = new Promise(resolve => {
       let done = false;
-      const fin = v => { if (done) return; done = true; this.speaking = false; try { syncRobotListen(); } catch(e){} resolve(v); };
+      const fin = v => { if (done) return; done = true; this.speaking = false; if (this._fin === fin) this._fin = null; try { syncRobotListen(); } catch(e){} resolve(v); };
       const force = !!(opt && opt.force);
       if (!TTS_SUPPORTED || !text || (!force && (!robotVoiceOn || audioMuted))){ resolve(false); return; }
       try {
+        const prev = this._fin; this._fin = null;
+        if (prev){ try { prev(false); } catch(e){} }
         window.speechSynthesis.cancel();
         const u = new SpeechSynthesisUtterance(String(text));
         const lang = (opt && opt.lang) || 'ko';
@@ -2041,6 +2055,7 @@ const TTS = {
         u.onend = () => fin(true);
         u.onerror = () => fin(false);
         this.speaking = true;
+        this._fin = fin;
         try { if (!Rec.active) setRobotMood('speaking'); } catch(e){}
         window.speechSynthesis.speak(u);
         /* 음성 목록이 없거나 엔진이 조용히 멈춘 경우를 대비한 안전장치 */
@@ -2048,11 +2063,15 @@ const TTS = {
         setTimeout(() => fin(true), Math.min(15000, 1800 + String(text).length * 130));
       } catch(e){ fin(false); }
     });
+    this._lastPromise = p;
+    return p;
   },
   cancel(){
     if (!TTS_SUPPORTED) return;
+    const f = this._fin; this._fin = null;
     this.speaking = false;
     try { window.speechSynthesis.cancel(); } catch(e){}
+    try { if (f) f(false); } catch(e){}
   }
 };
 if (TTS_SUPPORTED){
@@ -2289,9 +2308,9 @@ function silenceDecision(st, now, lim){
 
 /* ── ① + ② 원탭 녹음기: MediaRecorder + Web Speech 실시간 자막 + 침묵 감지 ── */
 const Rec = {
-  active: false, stopping: false, mode: 'answer', finalizing: false,
+  active: false, starting: false, stopping: false, mode: 'answer', finalizing: false,
   stream: null, mr: null, chunks: [], mime: '',
-  sr: null, srFinal: '', srInterim: '', baseText: '', srErrors: 0, sttBroken: false,
+  sr: null, srFinal: '', srInterim: '', baseText: '', srErrors: 0, srAborts: 0, srRetryTimer: null, sttBroken: false,
   audioCtx: null, analyser: null, srcNode: null, buf: null,
   timer: null, startedAt: 0, lastVoiceAt: 0, speechStarted: false, level: 0,
   lastUrl: null, lastSec: 0, fresh: false, stopReason: '', cancelNext: false,
@@ -2342,7 +2361,7 @@ const Rec = {
         if (r.isFinal) this.srFinal += ' ' + t; else interim += ' ' + t;
       }
     } catch(e){}
-    this.srErrors = 0;
+    this.srErrors = 0; this.srAborts = 0;
     this.srInterim = interim.trim();
     this.applyTranscript();
   },
@@ -2367,6 +2386,7 @@ const Rec = {
   },
   async start(mode){
     if (this.active){ this.stop('tap'); return; }
+    if (this.starting) return;
     if (!REC_SUPPORTED){
       const m = '이 브라우저는 마이크 녹음을 지원하지 않아요. Chrome · Safari 최신 버전에서 열어 주세요.';
       showRecNote(m); toast(m); if (Flow.state === 'listening') Flow.onListenFailed(); return;
@@ -2377,6 +2397,15 @@ const Rec = {
     }
     this.mode = mode || 'answer';
     this.finalizing = false; this.cancelNext = false;
+    this.starting = true;
+    /* 안드로이드 Chrome은 SpeechRecognition을 동시에 1개만 허용한다.
+       AI 비서(로봇)의 인식기가 살아 있으면 먼저 완전히 내리고 잠시 기다린 뒤 답변 인식기를 켠다. */
+    try { if (robotOneShotActive) stopRobotOneShot(true); } catch(e){}
+    if (robotSRRunning){
+      try { stopRobotSR(); } catch(e){}
+      await new Promise(r => setTimeout(r, 280));
+    }
+    if (this.cancelNext){ this.cancelNext = false; this.starting = false; return; }
     try {
       this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
     } catch(err){
@@ -2385,8 +2414,17 @@ const Rec = {
       if (n === 'NotAllowedError' || n === 'SecurityError') why = '마이크 권한이 필요해요. 주소창의 자물쇠·마이크 아이콘에서 “허용”으로 바꿔 주세요.';
       else if (n === 'NotFoundError' || n === 'DevicesNotFoundError') why = '마이크 장치를 찾지 못했어요.';
       else if (n === 'NotReadableError') why = '다른 앱이 마이크를 쓰고 있어요. 잠시 후 다시 눌러 주세요.';
+      this.starting = false;
       showRecNote(why); toast(why);
       if (Flow.state === 'listening') Flow.onListenFailed();
+      try { syncRobotListen(); } catch(e){}
+      return;
+    }
+    if (this.cancelNext){
+      /* 시작(await) 도중 취소 요청이 오면 마이크를 바로 닫고 끝낸다 */
+      this.cancelNext = false; this.starting = false;
+      try { if (this.stream) this.stream.getTracks().forEach(t => { try { t.stop(); } catch(e){} }); } catch(e){}
+      this.stream = null;
       return;
     }
     /* MediaRecorder — 내 목소리 저장용 */
@@ -2419,7 +2457,8 @@ const Rec = {
       }
     } catch(e){ this.analyser = null; }
     /* SpeechRecognition — 실시간 자막 */
-    this.srFinal = ''; this.srInterim = ''; this.srErrors = 0; this.sttBroken = false;
+    this.srFinal = ''; this.srInterim = ''; this.srErrors = 0; this.srAborts = 0; this.sttBroken = false;
+    clearTimeout(this.srRetryTimer); this.srRetryTimer = null;
     this.baseText = this.mode === 'answer' && $('#ansInput') ? $('#ansInput').value.trim() : '';
     if (SpeechRec){
       try {
@@ -2434,33 +2473,53 @@ const Rec = {
             showRecNote('음성 자막 권한이 없어요. 녹음과 내 목소리 다시 듣기는 그대로 동작해요 — 직접 입력해도 좋아요.');
           } else if (e === 'network'){
             showRecNote('실시간 자막 서버에 연결하지 못했어요(오프라인?). 녹음·다시 듣기는 그대로 동작해요 — 직접 입력해도 좋아요.');
+          } else if (e === 'aborted' || e === 'audio-capture'){
+            /* 다른 인식기와 겹치거나 마이크가 잠시 점유됐을 때 — 300ms 뒤 1~2회 다시 시작 */
+            if (this.active && !this.stopping && !this.sttBroken){
+              this.srAborts += 1;
+              if (this.srAborts <= 2) this._scheduleSrRestart(300);
+              else {
+                this.sttBroken = true;
+                showRecNote('실시간 글 변환이 잠시 멈췄어요. 녹음과 내 목소리 다시 듣기는 그대로 동작해요 — 직접 입력해도 좋아요.', 'alert');
+              }
+            }
           }
         };
         this.sr.onend = () => {
           if (!this.active || this.stopping || this.sttBroken || !this.sr) return;
           this.srErrors += 1;
           if (this.srErrors > 80) return;
-          const srRef = this.sr;
-          setTimeout(() => { if (this.active && !this.stopping && !this.sttBroken && this.sr === srRef){ try { srRef.start(); } catch(e){} } }, 180);
+          this._scheduleSrRestart(180);
         };
         this.sr.start();
       } catch(e){ this.sr = null; }
     } else {
-      showRecNote('이 브라우저는 실시간 받아쓰기(Web Speech)를 지원하지 않아요. Chrome · Edge · Safari에서 자막이 나오고, 녹음·내 목소리 다시 듣기는 그대로 돼요.');
+      showRecNote(NO_SPEECH_MSG, 'alert');
     }
 
-    this.active = true; this.stopping = false;
+    this.active = true; this.stopping = false; this.starting = false;
     this.startedAt = Date.now(); this.lastVoiceAt = 0; this.speechStarted = false; this.level = 0;
     this.stopReason = '';
     this.setUI(true);
     syncRobotListen();
     this.timer = setInterval(() => this.poll(), 100);
   },
+  _scheduleSrRestart(delay){
+    if (!this.active || this.stopping || this.sttBroken || !this.sr) return;
+    if (this.srRetryTimer) return;
+    const srRef = this.sr;
+    this.srRetryTimer = setTimeout(() => {
+      this.srRetryTimer = null;
+      if (!this.active || this.stopping || this.sttBroken || this.sr !== srRef) return;
+      try { srRef.start(); } catch(e){}
+    }, delay);
+  },
   stop(reason){
     if (!this.active || this.stopping) return;
     this.stopping = true;
     this.stopReason = reason || 'tap';
-    try { if (this.sr){ this.sr.onend = null; this.sr.stop(); } } catch(e){}
+    clearTimeout(this.srRetryTimer); this.srRetryTimer = null;
+    try { if (this.sr){ this.sr.onend = null; this.sr.onerror = null; this.sr.stop(); } } catch(e){}
     try {
       if (this.mr && this.mr.state !== 'inactive') this.mr.stop();
       else this._onMrStop();
@@ -2468,7 +2527,7 @@ const Rec = {
     clearInterval(this.timer); this.timer = null;
   },
   cancel(){
-    if (!this.active) return;
+    if (!this.active){ if (this.starting) this.cancelNext = true; return; }
     this.cancelNext = true;
     this.stop('cancel');
   },
@@ -2494,7 +2553,8 @@ const Rec = {
     try { if (this.stream) this.stream.getTracks().forEach(t => { try { t.stop(); } catch(e){} }); } catch(e){}
     try { if (this.audioCtx && this.audioCtx.close) this.audioCtx.close(); } catch(e){}
     this.stream = null; this.mr = null; this.sr = null; this.audioCtx = null; this.analyser = null; this.srcNode = null;
-    this.active = false; this.stopping = false; this.cancelNext = false; this.level = 0;
+    this.active = false; this.starting = false; this.stopping = false; this.cancelNext = false; this.level = 0;
+    clearTimeout(this.srRetryTimer); this.srRetryTimer = null;
     this.setUI(false);
     syncRobotListen();
     if (this.mode === 'answer') onAnswerRecordingDone({ reason, durMs });
@@ -2519,19 +2579,35 @@ const Rec = {
   }
 };
 
-function showRecNote(msg){
+const NO_SPEECH_MSG = '실시간 글 변환은 Chrome 브라우저에서 열면 바로 돼요 (현재 브라우저에서도 녹음·다시 듣기는 가능)';
+function showRecNote(msg, kind){
   const st = $('#micStatus');
-  if (st){ st.textContent = msg; st.hidden = false; }
+  if (st){ st.textContent = msg; st.hidden = false; if (kind !== undefined) st.classList.toggle('is-alert', kind === 'alert'); }
   const jst = $('#jobMicStatus');
-  if (jst && !$('#aiHome').hidden){ jst.textContent = msg; jst.hidden = false; }
+  if (jst && !$('#aiHome').hidden){ jst.textContent = msg; jst.hidden = false; if (kind !== undefined) jst.classList.toggle('is-alert', kind === 'alert'); }
+}
+/* SpeechRecognition을 지원하지 않는 브라우저(예: 안드로이드 삼성 인터넷)에서 녹음 버튼 바로 위에 안내를 고정 표시 */
+function refreshSpeechRecNotice(){
+  if (SpeechRec) return;
+  const room = $('#aiRoom');
+  if (room && !room.hidden){
+    const st = $('#micStatus');
+    if (st){ st.textContent = NO_SPEECH_MSG; st.hidden = false; st.classList.add('is-alert'); }
+  }
+  const home = $('#aiHome');
+  if (home && !home.hidden){
+    const jst = $('#jobMicStatus');
+    if (jst){ jst.textContent = NO_SPEECH_MSG; jst.hidden = false; jst.classList.add('is-alert'); }
+  }
 }
 function recResetDraft(){
   Rec.fresh = false;
-  const st = $('#micStatus'); if (st) st.hidden = true;
+  const st = $('#micStatus'); if (st){ st.hidden = true; st.classList.remove('is-alert'); }
   const cap = $('#liveCaption'); if (cap) cap.hidden = true;
   const timer = $('#recTimer'); if (timer) timer.hidden = true;
   const lv = $('#micLevel'); if (lv) lv.hidden = true;
   Rec.setUI(false);
+  try { refreshSpeechRecNotice(); } catch(e){}
 }
 function takeAnswerAudioUrl(){ if (Rec.fresh && Rec.lastUrl){ Rec.fresh = false; return Rec.lastUrl; } return null; }
 function takeAnswerAudioSec(){ return Rec.lastSec || null; }
@@ -2666,7 +2742,7 @@ const Flow = {
       return;
     }
     this.paused = false; setRobotMood('idle');
-    Robot.say('계속할게요.', { speak: false });
+    Robot.say('계속할게요.', { speak: robotVoiceTurn });
     if (ai.phase === 'answering'){
       playQuestionAudio();
       this.onQuestionShown();
@@ -2684,10 +2760,10 @@ const Flow = {
     this.paused = false;
     if (had){
       ai.busy = false;
-      Robot.say('알겠어요. 면접을 마무리하고 리포트를 만들게요.', { speak: false });
+      Robot.say('알겠어요. 면접을 마무리하고 리포트를 만들게요.', { speak: robotVoiceTurn });
       finishInterview();
     } else {
-      Robot.say('알겠어요. 면접을 종료했어요.', { speak: false });
+      Robot.say('알겠어요. 면접을 종료했어요.', { speak: robotVoiceTurn });
       this.reset();
       showAIView('home');
     }
@@ -2762,7 +2838,8 @@ const Robot = {
     b.textContent = text; b.hidden = false;
     clearTimeout(this.bubbleTimer);
     this.bubbleTimer = setTimeout(() => { b.hidden = true; }, (opt && opt.ms) || 6000);
-    if (opt && opt.speak) TTS.speak(text, { lang: (ai && ai.lang) || interviewLang, gender: ai && ai.lang === 'en' ? 'male' : voiceGender });
+    const speak = opt && opt.speak !== undefined ? !!opt.speak : robotVoiceTurn;
+    if (speak) TTS.speak(text, { lang: (ai && ai.lang) || interviewLang, gender: ai && ai.lang === 'en' ? 'male' : voiceGender });
   }
 };
 function setRobotMood(mood){
@@ -2782,7 +2859,10 @@ function setRobotMood(mood){
 }
 function robotCanListen(){
   if (!robotListenOn || !SpeechRec) return false;
-  if (Rec.active) return false;
+  if (Rec.active || Rec.starting) return false;
+  if (robotOneShotActive) return false;
+  const room = $('#aiRoom');
+  if (room && !room.hidden) return false; /* 면접 방에서는 답변 마이크와 겹치지 않게 백그라운드 듣기를 끈다 */
   if (TTS.speaking) return false;
   const qa = $('#qAudio'), ma = $('#modelAudio');
   if (qa && !qa.paused && qa.currentTime > 0) return false;
@@ -2791,30 +2871,46 @@ function robotCanListen(){
   return true;
 }
 function startRobotSR(){
-  if (!SpeechRec || robotSRRunning) return;
+  if (!SpeechRec || robotSRRunning || robotOneShotActive) return;
+  if (!robotCanListen()) return;
+  clearTimeout(robotRestartTimer); robotRestartTimer = null;
   try {
     if (!robotSR){
       robotSR = new SpeechRec();
       robotSR.continuous = true; robotSR.interimResults = false; robotSR.maxAlternatives = 1;
-      robotSR.onresult = ev => {
-        let text = '';
-        for (let i = ev.resultIndex; i < ev.results.length; i++){ if (ev.results[i].isFinal) text += ' ' + ev.results[i][0].transcript; }
-        text = text.trim();
-        robotSRFails = 0;
-        if (text) robotHear(text);
-      };
-      robotSR.onerror = ev => {
-        const e = (ev && ev.error) || '';
-        if (e === 'network' || e === 'audio-capture' || e === 'service-not-allowed') robotSRFails += 1;
-        if (e === 'not-allowed' || e === 'service-not-allowed'){ setRobotListen(false); toast('마이크 권한이 없어 음성 명령을 들을 수 없어요.'); }
-      };
-      robotSR.onend = () => {
-        robotSRRunning = false;
-        if (robotSRFails >= 3){ setRobotMood('idle'); return; } /* 반복 실패 시 재시도 중단(배터리·로그 보호) */
-        if (robotCanListen()){ setTimeout(() => { if (robotCanListen()) startRobotSR(); else syncRobotListen(); }, robotSRFails ? 1500 : 350); }
-        else syncRobotListen();
-      };
     }
+    robotSR.onresult = ev => {
+      let text = '';
+      for (let i = ev.resultIndex; i < ev.results.length; i++){ if (ev.results[i].isFinal) text += ' ' + ev.results[i][0].transcript; }
+      text = text.trim();
+      robotSRFails = 0;
+      if (text) robotHear(text);
+    };
+    robotSR.onerror = ev => {
+      const e = (ev && ev.error) || '';
+      if (e === 'network' || e === 'audio-capture' || e === 'service-not-allowed') robotSRFails += 1;
+      if (e === 'not-allowed' || e === 'service-not-allowed'){ setRobotListen(false); toast('마이크 권한이 없어 음성 명령을 들을 수 없어요.'); }
+    };
+    robotSR.onend = () => {
+      robotSRRunning = false;
+      if (!robotListenOn || robotOneShotActive) return;
+      if (robotSRFails >= 2){
+        /* 반복 실패 시 소리 없이 조용히 멈춘다(깜빡임·배터리 보호) */
+        setRobotListen(false);
+        setRobotMood('idle');
+        return;
+      }
+      if (!robotCanListen()){ syncRobotListen(); return; }
+      /* 재시작을 기다리는 동안에도 '듣는 중' 상태를 유지 — idle을 거치지 않아 깜빡이지 않는다 */
+      const rb = $('#robotBtn');
+      if (!rb || rb.dataset.mood !== 'listening') setRobotMood('listening');
+      clearTimeout(robotRestartTimer);
+      robotRestartTimer = setTimeout(() => {
+        robotRestartTimer = null;
+        if (robotCanListen() && !robotSRRunning) startRobotSR();
+        else syncRobotListen();
+      }, robotSRFails ? 1200 : 350);
+    };
     robotSR.lang = interviewLang === 'en' ? 'en-US' : 'ko-KR';
     robotSR.start();
     robotSRRunning = true;
@@ -2823,15 +2919,30 @@ function startRobotSR(){
 }
 function stopRobotSR(){
   robotSRRunning = false;
+  clearTimeout(robotRestartTimer); robotRestartTimer = null;
   try { if (robotSR){ robotSR.onend = null; robotSR.abort(); } } catch(e){}
 }
 function syncRobotListen(){
-  if (!robotListenOn){ if (Rec.active) setRobotMood('answering'); else if (Flow.paused) setRobotMood('paused'); else if ($('#robotBtn').dataset.mood !== 'idle') setRobotMood('idle'); return; }
+  const qa = $('#qAudio');
+  const qaPlaying = !!(qa && !qa.paused);
+  if (!robotListenOn){
+    if (robotSRRunning) stopRobotSR();
+    if (Rec.active) setRobotMood('answering');
+    else if (Flow.paused) setRobotMood('paused');
+    else if (robotOneShotActive) setRobotMood('listening');
+    else if (!TTS.speaking && !qaPlaying && $('#robotBtn').dataset.mood !== 'idle') setRobotMood('idle');
+    return;
+  }
+  if (robotOneShotActive) return; /* 1회 집중 듣기 중에는 백그라운드 인식기를 건드리지 않는다 */
   if (robotCanListen()){
     if (!robotSRRunning) startRobotSR();
   } else {
     if (robotSRRunning) stopRobotSR();
-    if (Rec.active) setRobotMood('answering'); else if (Flow.paused) setRobotMood('paused'); else if (!TTS.speaking) setRobotMood('idle'); else setRobotMood('listening');
+    if (Rec.active) setRobotMood('answering');
+    else if (Flow.paused) setRobotMood('paused');
+    else if (TTS.speaking) setRobotMood('speaking');
+    else if (qaPlaying) setRobotMood('speaking');
+    else setRobotMood('idle');
   }
 }
 function setRobotListen(on){
@@ -2843,12 +2954,143 @@ function setRobotListen(on){
       toast('이 브라우저는 음성 명령(Web Speech)을 지원하지 않아요. 아래 명령 버튼을 탭해 실행해 주세요.');
       return;
     }
+    robotSRFails = 0;
     Robot.say('듣고 있어요. “마케팅 직무 면접 시작”처럼 말해 보세요.', { speak: false });
     syncRobotListen();
   } else {
     stopRobotSR();
     setRobotMood('idle');
   }
+}
+/* ── ③-2. AI 비서 탭 → 1회 집중 듣기: 말풍선으로 말 걸고 → 실시간 글로 → 자연스럽게 대답하며 화면 이동 ── */
+const ROBOT_LISTEN_HINT = '“토스 마케팅 면접 시작해줘”, “삼성전자 기업 정보 보여줘”처럼 편하게 말 걸어 주세요.';
+function robotListenBubble(show, live, hint, head){
+  const box = $('#robotListenBubble'); if (!box) return;
+  box.hidden = !show;
+  if (!show) return;
+  const headEl = $('#robotListenHead'), textEl = $('#robotLiveText'), hintEl = $('#robotLiveHint');
+  if (headEl && head !== undefined) headEl.textContent = head;
+  if (textEl){ textEl.hidden = !live; if (live !== undefined) textEl.textContent = live || ''; }
+  if (hintEl && hint !== undefined){ hintEl.textContent = hint; hintEl.hidden = !hint; }
+}
+function stopRobotOneShot(skipResume){
+  const was = robotOneShotActive;
+  robotOneShotActive = false;
+  clearTimeout(robotOneShotTimer); robotOneShotTimer = null;
+  clearTimeout(robotOneShotStartTimer); robotOneShotStartTimer = null;
+  try { if (robotOneShotSR){ robotOneShotSR.onresult = null; robotOneShotSR.onend = null; robotOneShotSR.onerror = null; robotOneShotSR.abort(); } } catch(e){}
+  robotListenBubble(false);
+  if (!was) return;
+  if (skipResume){ setRobotMood('idle'); return; }
+  if (robotListenOn) syncRobotListen(); else setRobotMood('idle');
+}
+function startRobotOneShot(){
+  if (!SpeechRec){
+    toast('이 브라우저는 음성 명령(Web Speech)을 지원하지 않아요. 아래 명령 버튼을 탭해 실행해 주세요.');
+    openRobotSheet();
+    return;
+  }
+  if (robotOneShotActive){ stopRobotOneShot(); return; }
+  if (Rec.active || Rec.starting){
+    Robot.say('지금은 답변을 듣고 있어요. “잠깐 멈춰”, “그만”은 말로 그대로 실행돼요.', { ms: 3200 });
+    return;
+  }
+  clearTimeout(robotOneShotLingerTimer); robotOneShotLingerTimer = null;
+  robotOneShotActive = true;
+  robotOneShotAttempts = 0;
+  const oldBubble = $('#robotBubble'); if (oldBubble) oldBubble.hidden = true;
+  setRobotMood('listening');
+  robotListenBubble(true, '', ROBOT_LISTEN_HINT, '🎙️ 듣고 있어요…');
+  const hadBg = robotSRRunning;
+  if (hadBg) stopRobotSR(); /* 안드로이드 Chrome 인식기 1개 제한 — 백그라운드 듣기를 먼저 내린다 */
+  clearTimeout(robotOneShotStartTimer);
+  robotOneShotStartTimer = setTimeout(beginRobotOneShotSR, hadBg ? 280 : 30);
+  clearTimeout(robotOneShotTimer);
+  robotOneShotTimer = setTimeout(() => { if (robotOneShotActive) finishRobotOneShot('nospeech'); }, 12000);
+}
+function beginRobotOneShotSR(){
+  if (!robotOneShotActive || !SpeechRec) return;
+  try {
+    if (!robotOneShotSR){
+      robotOneShotSR = new SpeechRec();
+      robotOneShotSR.continuous = false;
+      robotOneShotSR.interimResults = true;
+      robotOneShotSR.maxAlternatives = 1;
+    }
+    robotOneShotSR.lang = interviewLang === 'en' ? 'en-US' : 'ko-KR';
+    robotOneShotSR.onresult = ev => {
+      if (!robotOneShotActive) return;
+      let interim = '', finalText = '';
+      try {
+        for (let i = ev.resultIndex; i < ev.results.length; i++){
+          const r = ev.results[i]; const t = (r[0] && r[0].transcript) || '';
+          if (r.isFinal) finalText += ' ' + t; else interim += ' ' + t;
+        }
+      } catch(e){}
+      applyRobotOneShotResult(finalText.trim(), interim.trim());
+    };
+    robotOneShotSR.onerror = ev => {
+      if (!robotOneShotActive) return;
+      const e = (ev && ev.error) || '';
+      if (e === 'not-allowed' || e === 'service-not-allowed') finishRobotOneShot('denied');
+      else if (e === 'audio-capture') finishRobotOneShot('unavailable');
+      else if (e === 'network' || e === 'language-not-supported') finishRobotOneShot('offline');
+      /* no-speech · aborted 는 onend에서 다시 시도 */
+    };
+    robotOneShotSR.onend = () => {
+      if (!robotOneShotActive) return;
+      if (robotOneShotAttempts >= 2){ finishRobotOneShot('nospeech'); return; }
+      setTimeout(() => { if (robotOneShotActive) beginRobotOneShotSR(); }, 220);
+    };
+    robotOneShotAttempts += 1;
+    robotOneShotSR.start();
+  } catch(e){
+    if (!robotOneShotActive) return;
+    if (robotOneShotAttempts >= 3) finishRobotOneShot('unavailable');
+    else setTimeout(() => { if (robotOneShotActive) beginRobotOneShotSR(); }, 260);
+  }
+}
+function applyRobotOneShotResult(finalText, interim){
+  if (!robotOneShotActive) return false;
+  const live = (finalText || interim || '').trim();
+  if (!live) return false;
+  if (finalText){
+    robotListenBubble(true, live, '', '🎙️ 들었어요!');
+    if (handleRobotOneShotText(finalText)) return true;
+    robotListenBubble(true, live, '음… 잘 못 알아들었어요. 다시 편하게 말씀해 주세요.', '🎙️ 듣고 있어요…');
+    return false;
+  }
+  robotListenBubble(true, live, '듣고 있어요… 이어서 편하게 말씀하세요.', '🎙️ 듣고 있어요…');
+  return false;
+}
+function handleRobotOneShotText(text){
+  const cmd = parseRobotCommand(text);
+  if (cmd.intent === 'unknown') return false;
+  stopRobotOneShot(true);
+  robotVoiceTurn = true;
+  try { executeRobotCommand(cmd, 'voice'); } finally { robotVoiceTurn = false; }
+  return true;
+}
+function finishRobotOneShot(reason){
+  if (!robotOneShotActive) return;
+  const msg = ({
+    nospeech: '음… 잘 못 들었어요. 다시 탭해서 말 걸어 주시거나 ⚙️ 설정에서 골라 주세요.',
+    denied: '마이크 권한이 없으면 말로 명령할 수 없어요. 주소창의 마이크·자물쇠에서 “허용”으로 바꿔 주세요.',
+    unavailable: '마이크를 켤 수 없었어요. 잠시 후 로봇을 다시 탭해 주세요.',
+    offline: '음성 인식 서버에 연결하지 못했어요. ⚙️ 설정에서 명령을 골라 주세요.'
+  })[reason] || '잘 못 들었어요. 로봇을 다시 탭해 주세요.';
+  robotOneShotActive = false;
+  clearTimeout(robotOneShotTimer); robotOneShotTimer = null;
+  clearTimeout(robotOneShotStartTimer); robotOneShotStartTimer = null;
+  try { if (robotOneShotSR){ robotOneShotSR.onresult = null; robotOneShotSR.onend = null; robotOneShotSR.onerror = null; robotOneShotSR.abort(); } } catch(e){}
+  robotListenBubble(true, '', msg, '🤖 AI 비서');
+  setRobotMood('idle');
+  clearTimeout(robotOneShotLingerTimer);
+  robotOneShotLingerTimer = setTimeout(() => {
+    robotOneShotLingerTimer = null;
+    robotListenBubble(false);
+    if (robotListenOn) syncRobotListen();
+  }, 4500);
 }
 function robotHear(text){
   const cmd = parseRobotCommand(text);
@@ -2897,9 +3139,11 @@ function executeRobotCommand(cmd, source){
     case 'mute': setMuted(true); Robot.say('음소거했어요. 다시 들으려면 “소리 켜”라고 말해 주세요.'); return;
     case 'unmute': setMuted(false); Robot.say('소리를 켰어요.'); return;
     case 'voice': return setVoiceGender(cmd.voice);
-    case 'company': return openCompanyBrief(cmd.company || ai.company || '');
+    case 'company':
+      Robot.say(`${cmd.company || ai.company || '기업'} 기업 정보와 평판 브리핑을 열어 드릴게요.`, { speak: source === 'voice' || robotVoiceTurn, ms: 4500 });
+      return openCompanyBrief(cmd.company || ai.company || '');
     case 'lang': setInterviewLang(cmd.lang); Robot.say(cmd.lang === 'en' ? '영어 면접으로 바꿨어요.' : '한국어 면접으로 바꿨어요.', { speak: source === 'voice' }); return;
-    case 'tab': switchTab(cmd.tab); Robot.say(({ talk:'면접 후기를 보여드려요.', live:'실전 면접관을 보여드려요.', biz:'기업·행사 페이지를 보여드려요.', ai:'AI 모의면접으로 왔어요.' })[cmd.tab] || ''); return;
+    case 'tab': switchTab(cmd.tab); Robot.say(({ talk:'면접 후기 화면으로 이동할게요.', live:'실전 면접관 화면으로 이동할게요.', biz:'기업·행사 화면으로 이동할게요.', ai:'AI 모의면접 홈으로 이동할게요.' })[cmd.tab] || '', { speak: source === 'voice' || robotVoiceTurn, ms: 3500 }); return;
     case 'help': Robot.say('“삼성전자 면접인데 질문 10개 집중 해줘”, “토스 마케팅 면접 10개 해줘”, “영어 면접 시작”, “다음 질문”, “다시 들려줘”, “내 답변 들려줘”, “답변 수정”, “잠깐 멈춰”, “계속”, “그만”이라고 말해 보세요.', { speak: source === 'voice' }); return;
     default: return;
   }
@@ -2928,7 +3172,8 @@ function doRobotStart(cmd){
   /* 회사명 · 문항 수(집중 모드) — startInterview가 읽어 간다 */
   ai._pendingSetup = { company: cmd.company || '', maxQuestions: cmd.count || 6 };
   const label = [cmd.company, job].filter(Boolean).join(' ');
-  Robot.say(`네, ${label} 면접${cmd.count ? ' ' + cmd.count + '문항 집중' : ''}으로 시작합니다. 질문을 듣고 답해 주세요.`, { speak: false });
+  const langTxt = lang === 'en' ? ' 영어' : '';
+  Robot.say(`좋아요, ${label || '면접'}${langTxt} 면접${cmd.count ? ' ' + cmd.count + '문항 집중' : ''}으로 바로 들어갈게요! 질문을 듣고 편하게 답해 주세요.`, { speak: !!robotVoiceTurn, ms: 6000 });
   startInterview();
 }
 
@@ -3078,7 +3323,7 @@ function setVoiceGender(g){
   setAssistantChar(g, true);
   const note = $('#raNote'); if (note) note.textContent = VOICE_LABEL[voiceGender] + (ai.lang === 'en' ? ' · English voice' : ' 목소리');
   toast(g === 'female' ? '👩 여성 임원 목소리 · 여성 정장 비서로 바꿨어요.' : '👨 남성 임원 목소리 · 남성 정장 비서로 바꿨어요.');
-  Robot.say(g === 'female' ? '여성 임원 목소리와 여성 비서로 바꿨어요.' : '남성 임원 목소리와 남성 비서로 바꿨어요.', { speak: false });
+  Robot.say(g === 'female' ? '여성 임원 목소리와 여성 비서로 바꿨어요.' : '남성 임원 목소리와 남성 비서로 바꿨어요.', { speak: robotVoiceTurn });
 }
 function setInterviewLang(lang, silent){
   if (lang !== 'ko' && lang !== 'en') return;
@@ -3108,8 +3353,12 @@ function openRobotSheet(){
   openOverlay('ovRobot');
 }
 function onAIViewChange(name){
-  if (name === 'room') setRobotMood(Flow.paused ? 'paused' : (Rec.active ? 'answering' : (robotListenOn && robotCanListen() ? 'listening' : 'idle')));
+  if (robotOneShotActive){
+    setRobotMood('listening');
+  } else if (name === 'room') setRobotMood(Flow.paused ? 'paused' : (Rec.active ? 'answering' : (robotListenOn && robotCanListen() ? 'listening' : 'idle')));
   else setRobotMood(robotListenOn && robotCanListen() ? 'listening' : 'idle');
+  try { refreshSpeechRecNotice(); } catch(e){}
+  try { syncRobotListen(); } catch(e){}
 }
 
 /* ── ④ 웹앱 초기화 ── */
@@ -3131,7 +3380,7 @@ function initWeb(){
   if (qAudio){
     qAudio.addEventListener('ended', () => { setRobotMood(Rec.active ? 'answering' : 'idle'); Flow.onQuestionAudioEnd(); });
     qAudio.addEventListener('play', () => { if (!Rec.active) setRobotMood('speaking'); syncRobotListen(); });
-    qAudio.addEventListener('pause', () => { if (!Rec.active) setRobotMood('idle'); syncRobotListen(); });
+    qAudio.addEventListener('pause', () => { if (!Rec.active && !(robotListenOn && robotCanListen())) setRobotMood('idle'); syncRobotListen(); });
   }
   const btnReplay = $('#btnReplay');
   if (btnReplay) btnReplay.addEventListener('click', () => {
@@ -3141,7 +3390,35 @@ function initWeb(){
     }
   });
   const robotBtn = $('#robotBtn');
-  if (robotBtn) robotBtn.addEventListener('click', openRobotSheet);
+  if (robotBtn){
+    /* 탭 = 바로 말 걸기(1회 집중 듣기) · 길게 누르면 설정/명령 시트 */
+    let lpTimer = null, longPressed = false;
+    const cancelLp = () => { clearTimeout(lpTimer); lpTimer = null; };
+    robotBtn.addEventListener('pointerdown', () => {
+      longPressed = false;
+      cancelLp();
+      lpTimer = setTimeout(() => {
+        lpTimer = null; longPressed = true;
+        try { clearTimeout(robotOneShotLingerTimer); robotOneShotLingerTimer = null; stopRobotOneShot(true); } catch(e){}
+        openRobotSheet();
+      }, 550);
+    });
+    ['pointerup','pointerleave','pointercancel','pointerout'].forEach(ev => robotBtn.addEventListener(ev, cancelLp));
+    robotBtn.addEventListener('contextmenu', e => e.preventDefault());
+    robotBtn.addEventListener('click', () => {
+      if (longPressed){ longPressed = false; return; }
+      startRobotOneShot();
+    });
+  }
+  const rbStop = $('#robotListenStop');
+  if (rbStop) rbStop.addEventListener('click', () => stopRobotOneShot());
+  const rbSet = $('#robotSettingsBtn');
+  if (rbSet) rbSet.addEventListener('click', () => {
+    clearTimeout(robotOneShotLingerTimer); robotOneShotLingerTimer = null;
+    stopRobotOneShot(true);
+    openRobotSheet();
+    try { if (robotListenOn) syncRobotListen(); } catch(e){}
+  });
   const swRL = $('#swRobotListen');
   if (swRL) swRL.addEventListener('change', e => setRobotListen(e.target.checked));
   const cmds = $('#robotCmds');
@@ -3150,6 +3427,7 @@ function initWeb(){
   document.addEventListener('click', e => {
     const ab = e.target.closest && e.target.closest('[data-answer-src]');
     if (ab) toggleAnswerAudio(ab);
+    if (e.target.closest && e.target.closest('#ovRobot [data-close]')) setTimeout(() => { try { syncRobotListen(); } catch(err){} }, 0);
   });
 
   /* 정장 AI 비서 캐릭터 2종 주입 + 성별 선택 동기화 */
@@ -3182,6 +3460,7 @@ function initWeb(){
   }, { once: true, passive: true });
 
   setRobotMood('idle');
+  try { refreshSpeechRecNotice(); } catch(e){}
   /* PWA 서비스 워커 (https 또는 localhost 에서만) */
   try {
     if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)){
@@ -3192,6 +3471,8 @@ function initWeb(){
   window.MO = {
     version: '1.1.0',
     parseRobotCommand, silenceDecision, handleRobotChip, robotHear, toggleAnswerAudio, setAssistantChar,
+    startRobotOneShot, stopRobotOneShot,
+    simulateRobotHeard(text, isFinal){ return applyRobotOneShotResult(isFinal ? String(text || '') : '', isFinal ? '' : String(text || '')); },
     simulateTranscript(text, isFinal){
       if (!Rec.active) return false;
       if (isFinal) Rec.srFinal += ' ' + text; else Rec.srInterim = text;
@@ -3205,7 +3486,8 @@ function initWeb(){
         tab: currentTab, phase: ai.phase, stage: ai.stage, inTail: ai.inTail, answers: ai.answers.length,
         job: ai.job, persona: ai.persona, company: ai.company || '', maxQuestions: ai.maxQuestions || 6,
         flow: Flow.state, flowPaused: Flow.paused,
-        recActive: Rec.active, hasAudio: !!Rec.lastUrl, recSupported: REC_SUPPORTED,
+        recActive: Rec.active, recStarting: Rec.starting, hasAudio: !!Rec.lastUrl, recSupported: REC_SUPPORTED,
+        robotListenRunning: robotSRRunning, robotOneShot: robotOneShotActive,
         speechRec: !!SpeechRec, ttsSupported: TTS_SUPPORTED, view: $('#aiRoom').hidden === false ? 'room' : ($('#aiReport').hidden === false ? 'report' : ($('#aiAnalyzing').hidden === false ? 'analyzing' : 'home'))
       };
     },
