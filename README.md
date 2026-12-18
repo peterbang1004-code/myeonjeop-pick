@@ -121,7 +121,8 @@ LD_LIBRARY_PATH=<syslibs> PLAYWRIGHT_BROWSERS_PATH=<ms-playwright> \
 2. 브라우저 메뉴 → “홈 화면에 추가” → 면접픽(PICK) 아이콘으로 설치(PWA).
 3. 첫 화면 터치 → AI 비서 ‘항상 듣기’ 켜짐 → “삼성전자 면접인데 질문 10개 집중 해줘”처럼 말해 시작.
 
-> 이 작업 환경에는 GitHub 연결이 없고(GH_TOKEN 무효) Vercel/Netlify 토큰도 없어, **공개 URL 배포는 실행하지 못했습니다.** 위 채널 중 하나로 폴더만 올리면 됩니다.
+> ✅ **라이브 배포 완료 (GitHub Pages)**: **https://peterbang1004-code.github.io/myeonjeop-pick/**
+> 저장소: https://github.com/peterbang1004-code/myeonjeop-pick (`gh-pages` 브랜치 / root, HTTPS 강제). 업데이트 시 `main`과 `gh-pages` 브랜치에 같은 내용을 푸시하세요.
 
 ---
 
