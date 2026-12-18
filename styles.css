@@ -793,6 +793,18 @@ input[type=range]{display:block; width:100%; height:40px; margin:0; accent-color
 .robot-dock{position:fixed; right:14px; bottom:calc(78px + env(safe-area-inset-bottom)); z-index:70; display:flex; flex-direction:column; align-items:flex-end; gap:8px; pointer-events:none}
 .robot-dock > *{pointer-events:auto}
 .robot-bubble{max-width:236px; padding:9px 12px; border-radius:14px 14px 4px 14px; background:var(--panel-ink); color:var(--panel-ink-fg); font-size:12.5px; font-weight:700; line-height:1.45; box-shadow:0 8px 22px rgba(0,0,0,.22); animation:bubbleIn .22s cubic-bezier(.2,.8,.2,1)}
+/* AI 비서 탭 → 1회 집중 듣기 말풍선 (말 걸기 → 실시간 글 → 대답) */
+.robot-listen{max-width:252px; padding:10px 12px; border-radius:16px 16px 4px 16px; background:var(--panel-ink); color:var(--panel-ink-fg); border:1.5px solid var(--signal); box-shadow:0 10px 24px rgba(0,0,0,.26); display:flex; flex-direction:column; gap:6px; text-align:left; animation:bubbleIn .2s cubic-bezier(.2,.8,.2,1)}
+.robot-listen .rl-head{display:flex; align-items:center; gap:6px; font-size:12px; font-weight:800; letter-spacing:.01em}
+.robot-listen .rl-dot{flex:none; width:9px; height:9px; border-radius:50%; background:var(--signal); animation:cwPulse .6s ease-in-out infinite alternate}
+.robot-listen .rl-live{font-size:15px; font-weight:800; line-height:1.4; color:#fff; word-break:break-word}
+.robot-listen .rl-hint{font-size:11.5px; font-weight:600; line-height:1.5; opacity:.82; word-break:keep-all}
+.robot-listen .rl-foot{display:flex; gap:6px; justify-content:flex-end}
+.robot-listen .rl-btn{min-height:32px; padding:0 11px; border-radius:999px; border:1px solid rgba(255,255,255,.4); background:rgba(255,255,255,.08); color:var(--panel-ink-fg); font-size:11.5px; font-weight:800}
+.robot-listen .rl-btn:active{transform:scale(.97)}
+.robot-listen .rl-set{border-color:var(--signal); color:#fff}
+/* 스피치 인식 미지원 안내 등 — 녹음 버튼 바로 위에서 눈에 띄게 */
+.mic-status.is-alert{background:#FFF3D6; border:1.5px solid #D97706; color:#5A3200; box-shadow:0 2px 0 rgba(217,119,6,.22)}
 .robot-btn{position:relative; width:66px; height:66px; border-radius:50%; background:var(--plate); border:2px solid var(--ink); box-shadow:0 4px 0 var(--ink); display:flex; align-items:center; justify-content:center; padding:0; transition:transform .08s, box-shadow .08s; overflow:visible}
 .robot-btn:active{transform:translateY(2px); box-shadow:0 2px 0 var(--ink)}
 .robot-btn .char-wrap{width:100%; height:100%; border-radius:50%; overflow:hidden; box-shadow:inset 0 0 0 3px var(--plate)}

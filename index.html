@@ -98,11 +98,11 @@
           <div class="qs-grid sub-grid" id="jobChips" role="group" aria-label="세부 직무를 고르면 바로 면접이 시작됩니다"></div>
         </div>
 
+        <p class="mic-status" id="jobMicStatus" hidden></p>
         <button type="button" class="mic-big qs-mic rec-btn" id="btnJobMic" aria-pressed="false">
           <span class="mic-ico" aria-hidden="true">🎤</span>
           <span class="mic-txt"><b id="btnJobMicTitle">말로 직무 입력</b><em id="btnJobMicSub">탭하고 직무를 말하면 바로 글로 들어와요 (예: “마케팅 직무”)</em></span>
         </button>
-        <p class="mic-status" id="jobMicStatus" hidden></p>
         <div class="qs-custom">
           <input class="input" id="aiJob" type="text" maxlength="40" placeholder="다른 직무 직접 입력" autocomplete="off" enterkeyhint="go" aria-label="다른 직무 직접 입력">
           <button type="button" class="btn btn-primary" id="btnStart">면접 시작</button>
@@ -195,6 +195,7 @@
           <span class="rec-timer" id="recTimer" hidden>● 0:00</span>
           <span id="ansCount">0자</span>
         </div>
+        <p class="mic-status" id="micStatus" hidden></p>
         <button type="button" class="mic-big rec-btn" id="btnMic" aria-pressed="false">
           <span class="mic-ico" aria-hidden="true">🎤</span>
           <span class="mic-txt"><b id="btnMicTitle">누르고 말하기</b><em id="btnMicSub">빨간 버튼 한 번 — 말하면 글로 바뀌고 내 목소리도 녹음돼요</em></span>
@@ -203,7 +204,6 @@
         <div class="live-caption" id="liveCaption" hidden aria-live="polite">
           <span class="lc-dot" aria-hidden="true"></span><span id="liveText"></span>
         </div>
-        <p class="mic-status" id="micStatus" hidden></p>
         <div class="voice-how" id="voiceHow" hidden>
           <b>녹음이 이렇게 진행돼요</b>
           <ol>
@@ -449,7 +449,16 @@
 <!-- ══ 상주형 AI 비서 '면접픽 AI 비서' (남성/여성 정장 캐릭터) ══ -->
 <div class="robot-dock" id="robotDock">
   <div class="robot-bubble" id="robotBubble" hidden></div>
-  <button type="button" class="robot-btn assistant-btn" id="robotBtn" data-mood="idle" data-char="male" aria-label="면접픽 AI 비서 열기" aria-haspopup="dialog" aria-expanded="false">
+  <div class="robot-listen" id="robotListenBubble" hidden role="status" aria-live="polite">
+    <div class="rl-head"><span class="rl-dot" aria-hidden="true"></span><b id="robotListenHead">🎙️ 듣고 있어요…</b></div>
+    <div class="rl-live" id="robotLiveText" hidden></div>
+    <div class="rl-hint" id="robotLiveHint">“토스 마케팅 면접 시작해줘”, “삼성전자 기업 정보 보여줘”처럼 편하게 말 걸어 주세요.</div>
+    <div class="rl-foot">
+      <button type="button" class="rl-btn" id="robotListenStop">✕ 그만</button>
+      <button type="button" class="rl-btn rl-set" id="robotSettingsBtn">⚙️ 설정</button>
+    </div>
+  </div>
+  <button type="button" class="robot-btn assistant-btn" id="robotBtn" data-mood="idle" data-char="male" aria-label="면접픽 AI 비서에게 말로 명령하기">
     <span class="char-wrap" id="dockChar" data-char="male"></span>
     <span class="robot-state" id="robotState">AI 비서</span>
   </button>
@@ -472,6 +481,7 @@
           <p class="rb-status" id="robotSheetStatus">대기 중 · “항상 듣기”를 켜면 말로 명령할 수 있어요.</p>
         </div>
       </div>
+      <p class="fine" style="margin:0 0 10px">💬 <b>로봇을 탭하면</b> 바로 말 걸 수 있어요 — 내가 한 말이 말풍선에 실시간으로 보이고, 비서가 대답하며 해당 화면으로 이동해요. 아래 명령 칩을 탭해 체험할 수도 있어요.</p>
       <div class="char-pick" id="charPick" role="group" aria-label="AI 비서 캐릭터 선택">
         <button type="button" class="char-opt" data-char="male" aria-pressed="true">
           <span class="co-face char-wrap" data-char="male" aria-hidden="true"></span>
@@ -485,7 +495,7 @@
       <div class="rb-toggles">
         <label class="switch-row">
           <input type="checkbox" id="swRobotListen">
-          <span class="sw-txt"><b>🎙️ 항상 듣기 (음성 명령)</b><em>켜두면 “삼성전자 면접인데 질문 10개 집중 해줘” 같은 말을 듣고 바로 실행해요. 질문·코칭 음성 재생 중엔 저절로 멈춰요.</em></span>
+          <span class="sw-txt"><b>🎙️ 항상 듣기 (음성 명령)</b><em>홈·대기 화면에서 “삼성전자 면접인데 질문 10개 집중 해줘” 같은 말을 듣고 바로 실행해요. 면접 방에서는 답변 마이크와 겹치지 않게 잠시 쉬어요.</em></span>
         </label>
         <label class="switch-row">
           <input type="checkbox" id="swHF2">
