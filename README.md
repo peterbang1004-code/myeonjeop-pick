@@ -106,7 +106,7 @@ LD_LIBRARY_PATH=<syslibs> PLAYWRIGHT_BROWSERS_PATH=<ms-playwright> \
   python3 myeonjeop-on-web/tests/verify_web.py
 ```
 
-최근 결과: **TOTAL 282 · PASS 282 · FAIL 0** (정적 검사 + 파서 68케이스 + 브라우저 E2E + Fake SpeechRecognition 충돌/재시도 + SpeechRecognition 미지원 브라우저 안내 + v1.3.3 전환 타이밍·interim 승격·TTS 안전 타임아웃 + 스크린샷 24장).
+최근 결과: **TOTAL 282 · PASS 282 · FAIL 0** (정적 검사 + 파서 49케이스 + 브라우저 E2E + Fake SpeechRecognition 충돌/재시도 + SpeechRecognition 미지원 브라우저 안내 + v1.3.3 전환 타이밍·interim 승격·TTS 안전 타임아웃 + 스크린샷 24장).
 
 검증 범위: 파일/오디오 80개 경로, manifest, 파서 단위 테스트, 원탭 녹음(가짜 마이크) → 실시간 자막 → 침묵 종료 → 자동 제출 → 코칭 카드 → 자동 다음 질문(핸즈프리), 내 답변 다시 듣기(Blob), 멈춤/계속/그만, 한·영 전환, 남·여 목소리·캐릭터, 수동 모드, 10문항 집중(확장 질문 풀·TTS 폴백), 기업 브리핑(모달·02탭·음성), 직무 2단계 드릴다운, 강의·특강 신청, 4탭, 모바일/데스크톱 가로 넘침·겹침 없음, AI 비서 탭→말풍선 대화(실시간 글→자연스러운 대답 TTS→바로 이동), 면접 방에서 로봇 백그라운드 듣기 차단, 답변 인식기 `aborted`/`audio-capture` 재시도·안내, 로봇 깜빡임 제거, SpeechRecognition 미지원 안내 문구·위치.
 
