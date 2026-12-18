@@ -1,4 +1,4 @@
-# 면접픽 (MYEONJEOP PICK) — 독립 웹앱 v1.3
+# 면접픽 (MYEONJEOP PICK) — 독립 웹앱 v1.3.2
 
 > **“말하듯 면접 보고, 1초 만에 픽(PICK) 받기.”**
 > 피클 미니앱 샌드박스 밖, 실제 브라우저(Chrome · Edge · Safari, 모바일/PC)에서 바로 동작하는 독립 웹앱(PWA)입니다.
@@ -18,7 +18,7 @@
 | `app.js` | 전체 로직 (면접 진행 · 원탭 녹음 · AI 비서 · 회사/문항수 파서 · 기업 브리핑 · 강의) |
 | `audio/` | 임원 면접관 음성 80개 MP3 (남/여 × 한/영 × 면접관 3종 × 질문/꼬리질문 + 모범답안) |
 | `manifest.webmanifest` · `sw.js` · `icon-*.png` · `icon.svg` | PWA(홈 화면에 추가 · 오프라인 캐시) |
-| `tests/verify_web.py` | Playwright 자동 검증 (214개 PASS/FAIL 체크) + `tests/screenshots/` 결과 스크린샷 |
+| `tests/verify_web.py` | Playwright 자동 검증 (259개 PASS/FAIL 체크) + `tests/screenshots/` 결과 스크린샷 |
 
 ---
 
@@ -40,13 +40,16 @@ python3 -m http.server 8080
 | 실시간 받아쓰기(Web Speech Recognition) | ✅ | ✅ | ❌ (녹음만 됨 · 직접 입력 가능) |
 | AI 비서 음성 명령 · TTS | ✅ | ✅ | 부분 |
 
+> 📱 **안드로이드 폰(Chrome 등) v1.3.2**: 안드로이드에서 `getUserMedia`와 `SpeechRecognition`을 동시에 열면 하드웨어 마이크가 `getUserMedia`에 독점되어 `SpeechRecognition`이 무음(0자)만 받는 충돌이 있어, **안드로이드 + SpeechRecognition 지원 브라우저에서는 실시간 글 변환(SpeechRecognition) 단독 우선 모드**로 동작합니다(내 목소리 녹음·다시 듣기는 PC·iPhone(Safari)에서 지원). 직무 음성 입력은 모든 브라우저에서 `getUserMedia` 없이 `SpeechRecognition`만 사용합니다.
+
 ---
 
 ## 3. 핵심 기능
 
 ### ① 원탭 빨간 마이크 — 녹음 + 실시간 STT
-- 화면 안의 큰 빨간/오렌지 🎤 버튼 하나로 `getUserMedia` + `MediaRecorder` + Web Speech `SpeechRecognition` 즉시 시작.
-- 말한 내용이 실시간으로 답변 칸에 글로 들어오고, **말을 멈추면 침묵(기본 1.7초)을 감지**해 자동 마무리. 버튼을 다시 누르면 바로 종료.
+- 화면 안의 큰 빨간/오렌지 🎤 버튼 하나로 PC·iOS Safari에서는 `getUserMedia` + `MediaRecorder` + Web Speech `SpeechRecognition` 즉시 시작. **안드로이드(Chrome 등)에서는 마이크 독점 충돌을 피해 `SpeechRecognition` 단독(실시간 글 변환 우선) 모드**로 동작합니다(타이머 `● 0:00 → 0:01`, 실시간 자막, 1.8초 침묵 감지 자동 완료/제출).
+- 말한 내용이 실시간으로 답변 칸에 글로 들어오고, **말을 멈추면 침묵(기본 1.8초)을 감지**해 자동 마무리. 버튼을 다시 누르면 바로 종료.
+- **직무 음성 입력(`말로 직무 입력`)은 모든 브라우저에서 `getUserMedia`/`MediaRecorder`/`AudioContext` 없이 `SpeechRecognition`만 단독 실행**합니다.
 
 ### ② 내 답변 다시 듣기
 - `MediaRecorder` 녹음(Blob URL)을 답변에 붙여, 코칭 카드의 **🔊 내 답변 다시 듣기** 와 리포트의 ‘내 답변 다시 보기’에서 언제든 재생/정지.
@@ -64,6 +67,7 @@ python3 -m http.server 8080
   - 회사 브리핑: `“삼성전자 기업 정보”`, `“토스 브리핑 보여줘”`
   - 진행: `“잠깐 멈춰”`, `“계속”`, `“다음 질문”`, `“다시 들려줘”`, `“내 답변 들려줘”`, `“답변 수정”`, `“다시 녹음”`, `“제출”`, `“그만”`
   - 설정: `“여성 목소리”`, `“남성 목소리”`, `“음소거”`, `“소리 켜”`, `“질문 5개만”`, `“면접 후기 보여줘”`, `“실전 면접관”`, `“기업 행사”`
+  - 인사·마이크 테스트: `“지금 잘 들리나요”`, `“잘 들려”`, `“안녕”`, `“여보세요”`, `“테스트”`, `“피터”` → 다정하게 대화형으로 응답(말풍선+TTS)하고 바로 이어서 들을 준비. 그 밖의 말도 방금 들린 말을 확인해 주며 예시 명령을 안내합니다(“잘 못 알아들었다”고 하지 않음).
 - **SpeechRecognition 미지원 브라우저 안내**: 안드로이드 삼성 인터넷 등 `webkitSpeechRecognition`이 없는 브라우저에서는 녹음 버튼 바로 위 `#micStatus`에 **“실시간 글 변환은 Chrome 브라우저에서 열면 바로 돼요 (현재 브라우저에서도 녹음·다시 듣기는 가능)”** 안내를 눈에 띄게 표시합니다.
 - **핸즈프리 모드(기본 ON)**: 질문 음성 → 자동 마이크 ON → 침묵 감지 → 자동 제출 → 코칭 음성 피드백 → 다음 질문… 을 자동 반복. 상단 `🤖 핸즈프리 ON/OFF`로 수동 모드 전환.
 - 첫 화면 터치 한 번이면 AI 비서 ‘항상 듣기’가 자동으로 켜집니다(음성 명령 대기). AI 비서 시트에서 끄거나 다시 켤 수 있습니다.
