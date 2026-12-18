@@ -1,0 +1,618 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F2EEE4" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0E1013" media="(prefers-color-scheme: dark)">
+<title>면접픽 · AI 모의면접</title>
+<meta name="description" content="면접픽 — 말하듯 면접 보고, AI 로봇과 핸즈프리로 면접 연습하고 내 목소리로 다시 듣는 AI 모의면접.">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="면접픽">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Black+Han+Sans&family=Barlow+Condensed:wght@500;600;700;800&display=swap">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-in">
+    <div class="brand">
+      <div class="wordmark">면접픽<span class="on">PICK</span></div>
+      <div class="tagline">당신의 면접을 켜다</div>
+    </div>
+    <div class="dial" id="dial" aria-hidden="true">
+      <span class="dial-lamp"></span>
+      <span class="dial-line"><span class="dial-floor" id="dialFloor">01</span><span class="dial-code" id="dialName">AI</span></span>
+    </div>
+  </div>
+</header>
+
+<main class="main" id="app">
+
+  <!-- ══════════════ ① 면접픽 AI ══════════════ -->
+  <section class="tab" id="tab-ai" data-tab="ai">
+    <div id="aiHome">
+      <div class="lang-seg" id="langSeg" role="group" aria-label="면접 언어 선택">
+        <button type="button" class="lang-opt" data-lang="ko" aria-pressed="true"><span class="lf" aria-hidden="true">🇰🇷</span>한국어 면접</button>
+        <button type="button" class="lang-opt" data-lang="en" aria-pressed="false"><span class="lf" aria-hidden="true">🇺🇸</span>영어 면접</button>
+      </div>
+
+      <section class="hero hero-premium" aria-label="면접픽 히어로 배너">
+        <div class="hero-aura" aria-hidden="true"></div>
+        <div class="hero-rings" aria-hidden="true"><i></i><i></i><i></i></div>
+        <div class="hero-copy">
+          <div class="hero-badge"><span class="hb-lamp" aria-hidden="true"></span><span>MYEONJEOP <b>PICK</b></span><em>AI 면접 슈퍼앱</em></div>
+          <h1 class="hero-title">말하듯 면접 보고,<br><span class="hero-grad">1초 만에 픽(PICK) 받기.</span></h1>
+          <p class="hero-sub">직무만 톡 고르면 바로 시작. <b>“삼성전자 면접인데 질문 10개 집중 해줘”</b>처럼 말하면 회사명·문항 수까지 알아듣는 <b>정장 입은 AI 비서</b>가 바로 시작해요. <b>빨간 🎤 버튼 한 번</b>으로 말하면 글이 되고 내 목소리도 녹음되고 — 질문→답변→코칭→다음 질문이 <b>핸즈프리</b>로 자동 진행됩니다. 키보드 타자 0%, 전부 말로 조작하세요.</p>
+          <div class="hero-pills" aria-hidden="true">
+            <span>🎤 원탭 녹음</span><span>🤖 정장 AI 비서</span><span>🔊 내 목소리 다시 듣기</span><span>🏢 기업 브리핑</span>
+          </div>
+          <div class="hero-foot">
+            <div class="hero-steps" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+            <span>대기업 신입 · 네카라쿠베 주니어 · 스타트업 주니어 면접관</span>
+          </div>
+        </div>
+        <div class="hero-seal" aria-hidden="true">
+          <span class="hs-ring"></span>
+          <b>PICK</b>
+          <em>면접픽</em>
+        </div>
+      </section>
+
+      <div class="web-hf-card" id="hfHomeCard">
+        <label class="switch-row">
+          <input type="checkbox" id="swHFHome" checked>
+          <span class="sw-txt"><b>🤖 핸즈프리 자동 진행</b><em>질문이 끝나면 마이크가 저절로 켜지고, 말을 멈추면 코칭 음성 후 다음 질문으로 넘어가요. 끄면 수동 모드로 🎤 버튼을 직접 눌러 조작해요.</em></span>
+        </label>
+        <p class="hf-tip">말로 시작해 보세요 — 우측 아래 <b>정장 입은 AI 비서</b>에게 <b>“삼성전자 면접인데 질문 10개 집중 해줘”</b>, <b>“토스 마케팅 면접 10개 해줘”</b>처럼 말하면 회사·문항 수까지 맞춰 바로 시작됩니다.</p>
+      </div>
+
+      <div class="last-card" id="lastCard" hidden>
+        <div><span class="last-label">최근 연습</span><b id="lastCardText"></b></div>
+        <button type="button" class="btn btn-ghost btn-sm" id="btnLastReport">리포트 다시 보기</button>
+      </div>
+
+      <section class="setup" aria-labelledby="qsTitle">
+        <div class="qs-head">
+          <h2 class="sec-title" id="qsTitle">지원 직무를 톡 고르세요</h2>
+          <span class="qs-hint">누르면 바로 면접 시작 →</span>
+        </div>
+        <p class="sec-sub">설정 없이 5초면 충분해요. 직무에 맞는 질문이 바로 나옵니다.</p>
+
+        <div class="cat-grid" id="jobCats" role="group" aria-label="직무 대분류 — 고르면 세부 직무가 열립니다"></div>
+        <div class="sub-wrap" id="jobSubWrap" hidden>
+          <button type="button" class="link-btn" id="jobSubBack">
+            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M14 6l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            다른 분야 보기
+          </button>
+          <div class="sub-head" id="jobSubTitle"></div>
+          <div class="qs-grid sub-grid" id="jobChips" role="group" aria-label="세부 직무를 고르면 바로 면접이 시작됩니다"></div>
+        </div>
+
+        <button type="button" class="mic-big qs-mic rec-btn" id="btnJobMic" aria-pressed="false">
+          <span class="mic-ico" aria-hidden="true">🎤</span>
+          <span class="mic-txt"><b id="btnJobMicTitle">말로 직무 입력</b><em id="btnJobMicSub">탭하고 직무를 말하면 바로 글로 들어와요 (예: “마케팅 직무”)</em></span>
+        </button>
+        <p class="mic-status" id="jobMicStatus" hidden></p>
+        <div class="qs-custom">
+          <input class="input" id="aiJob" type="text" maxlength="40" placeholder="다른 직무 직접 입력" autocomplete="off" enterkeyhint="go" aria-label="다른 직무 직접 입력">
+          <button type="button" class="btn btn-primary" id="btnStart">면접 시작</button>
+        </div>
+        <p class="err" id="aiJobErr" hidden></p>
+
+        <div class="field-label" id="voiceLab" style="margin-top:16px">면접관 목소리 <span class="opt">(질문을 음성으로 읽어드려요)</span></div>
+        <div class="voice-pick" id="voiceChips" role="group" aria-labelledby="voiceLab">
+          <button type="button" class="voice-opt" data-voice="male" aria-pressed="true">
+            <span class="vo-face char-wrap" id="voFaceMale" data-char="male" aria-hidden="true"></span>
+            <span class="vo-t"><span class="vo-title">남성 임원</span><span class="vo-desc">네이비 정장 비서 · 카리스마</span></span>
+          </button>
+          <button type="button" class="voice-opt" data-voice="female" aria-pressed="false">
+            <span class="vo-face char-wrap" id="voFaceFemale" data-char="female" aria-hidden="true"></span>
+            <span class="vo-t"><span class="vo-title">여성 임원</span><span class="vo-desc">다크 정장 비서 · 프로페셔널</span></span>
+          </button>
+        </div>
+        <p class="hf-tip" style="margin-top:6px">선택한 성별에 맞춰 <b>남성/여성 정장 AI 비서 캐릭터</b>와 임원 면접관 목소리가 함께 바뀌어요.</p>
+
+        <details class="qs-more">
+          <summary>면접관 유형 · 경력 한 줄 <b id="personaNow">대기업 신입 면접관</b></summary>
+          <div class="qs-more-body">
+            <div class="field-label" id="personaLab" style="margin-top:8px">AI 면접관 유형</div>
+            <div class="chips" id="personaChips" role="group" aria-labelledby="personaLab"></div>
+            <div class="field">
+              <label for="aiBg">경력 · 이력 한 줄 <span class="opt">(선택)</span></label>
+              <input class="input" id="aiBg" type="text" maxlength="60" placeholder="예: 대학교 4학년, 마케팅 인턴 6개월" autocomplete="off">
+              <p class="hint">실명·연락처 같은 개인정보는 적지 마세요. 질문에 참고하는 용도로만 쓰입니다.</p>
+            </div>
+          </div>
+        </details>
+
+        <p class="fine">체험용 프로토타입입니다. 실제 기업의 합격 여부를 예측하지 않으며, 답변은 이 화면 안에서만 사용됩니다.</p>
+      </section>
+
+      <div class="open-grid">
+        <button type="button" class="open-link" data-goto="talk">
+          <span class="ol-k">면접 후기 · 질문 족보</span>
+          <span class="ol-d">먼저 겪은 사람들의 실제 질문과 후기 보기</span>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h13M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <button type="button" class="open-link" data-goto="live">
+          <span class="ol-k">10분 현직자 코칭 · 10,000원</span>
+          <span class="ol-d">현직자에게 바로 실전 피드백 받기 (모의 예약)</span>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h13M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+      </div>
+
+      <section class="tips" aria-labelledby="howTitle">
+        <h3 class="sub-title" id="howTitle">이렇게 진행됩니다 · 3단계</h3>
+                <ol class="how-list">
+          <li><b>회사·직무·문항 수를 말로 (키보드 0%)</b><span>AI 비서에게 “삼성전자 면접인데 질문 10개 집중 해줘”, “토스 마케팅 면접 10개 해줘”처럼 말하면 회사명·직무·언어·문항 수를 자동으로 읽고 그 회사 맞춤 10문항 집중 모드로 바로 시작합니다.</span></li>
+          <li><b>🎤 빨간 버튼 한 번으로 답하기</b><span>버튼을 누르고 말하면 실시간으로 글이 되고, 내 목소리도 함께 녹음돼요. 말을 멈추면 침묵을 감지해 자동으로 마무리됩니다. “다음 질문”, “다시 들려줘”, “답변 수정”, “내 답변 들려줘”, “잠깐 멈춰”, “그만”도 전부 말로!</span></li>
+          <li><b>코칭 · 내 목소리 다시 듣기</b><span>잘한 점·보완점·추천 답변 예시가 나오고, 🔊 버튼으로 내 발음·속도·톤을 언제든 다시 들을 수 있어요.</span></li>
+        </ol>
+      </section>
+    </div>
+
+    <div id="aiRoom" hidden>
+      <div class="room-head">
+        <button type="button" class="link-btn" id="roomBack">
+          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M14 6l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          나가기
+        </button>
+        <div class="room-progress">
+          <div class="room-progress-top">
+            <span id="roomStep">문항 1 / 6</span>
+            <span class="tail-tag" id="roomTail" hidden>꼬리질문</span>
+          </div>
+          <div class="progress small" id="roomBar" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span></div>
+        </div>
+      </div>
+      <div class="room-meta"><b id="roomPersona"></b><span id="roomJob"></span></div>
+      <div class="room-audio">
+        <button type="button" class="btn btn-ghost btn-sm" id="btnReplay">🔊 질문 음성 듣기</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="btnMute" aria-pressed="false">🔇 음소거</button>
+        <button type="button" class="btn btn-ghost btn-sm hf-toggle" id="btnHF" aria-pressed="true">🤖 핸즈프리 ON</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="btnCompanyBrief">🏢 기업 브리핑</button>
+        <span class="ra-note" id="raNote">남성 임원 목소리</span>
+      </div>
+      <div class="flow-strip" id="flowStrip" data-state="idle" aria-live="polite">
+        <span class="fs-dot" aria-hidden="true"></span><span id="flowText">면접을 준비하고 있어요</span>
+      </div>
+      <audio id="qAudio" preload="auto"></audio>
+      <audio id="modelAudio" preload="auto"></audio>
+      <div class="chat" id="chatLog" aria-live="polite"></div>
+      <div class="composer" id="composer">
+        <div class="composer-top">
+          <label for="ansInput">나의 답변</label>
+          <span class="rec-timer" id="recTimer" hidden>● 0:00</span>
+          <span id="ansCount">0자</span>
+        </div>
+        <button type="button" class="mic-big rec-btn" id="btnMic" aria-pressed="false">
+          <span class="mic-ico" aria-hidden="true">🎤</span>
+          <span class="mic-txt"><b id="btnMicTitle">누르고 말하기</b><em id="btnMicSub">빨간 버튼 한 번 — 말하면 글로 바뀌고 내 목소리도 녹음돼요</em></span>
+          <span class="mic-level" id="micLevel" hidden aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+        </button>
+        <div class="live-caption" id="liveCaption" hidden aria-live="polite">
+          <span class="lc-dot" aria-hidden="true"></span><span id="liveText"></span>
+        </div>
+        <p class="mic-status" id="micStatus" hidden></p>
+        <div class="voice-how" id="voiceHow" hidden>
+          <b>녹음이 이렇게 진행돼요</b>
+          <ol>
+            <li>빨간 <b>🎤 버튼</b>을 누르면 이 화면에서 바로 마이크가 켜집니다 — 키보드 마이크는 필요 없어요.</li>
+            <li>말을 멈추면 <b>침묵을 감지</b>해 자동으로 마치고, 버튼을 다시 누르면 바로 마칩니다.</li>
+            <li>녹음된 내 목소리는 코칭 카드의 <b>🔊 내 답변 다시 듣기</b>로 언제든 재생할 수 있어요.</li>
+          </ol>
+          <p class="vh-note">※ 브라우저가 실시간 받아쓰기(Web Speech)를 지원하지 않거나 연결이 안 되면 자막 없이 녹음만 됩니다. 그때는 직접 입력해도 좋아요.</p>
+        </div>
+        <textarea class="textarea" id="ansInput" rows="4" placeholder="여기에 답변이 글로 들어와요. 위의 빨간 🎤 버튼을 누르고 말해 보세요 — 직접 입력해도 됩니다."></textarea>
+        <p class="err" id="ansErr" hidden></p>
+        <div class="composer-btns">
+          <button type="button" class="btn btn-ghost btn-sm" id="btnSample">예시 답변 넣기</button>
+          <button type="button" class="btn btn-primary" id="btnSend">답변 제출</button>
+        </div>
+        <p class="hint">제출하면 잘한 점·보완점·추천 답변 예시가 바로 나와요. 핸즈프리 모드에선 코칭 음성 후 다음 질문으로 자동으로 넘어가요.</p>
+      </div>
+    </div>
+    <div id="aiAnalyzing" hidden>
+      <div class="analyzing-card">
+        <div class="spin" aria-hidden="true"></div>
+        <h2 class="sec-title">AI 면접관이 답변을 분석하고 있습니다</h2>
+        <p class="sec-sub" id="anaText">답변 구조를 분석하고 있습니다</p>
+        <div class="progress" aria-hidden="true"><span class="now"></span></div>
+      </div>
+    </div>
+
+    <div id="aiReport" hidden>
+      <div id="reportWrap"></div>
+    </div>
+  </section>
+
+  <!-- ══════════════ ② 면접픽 톡 ══════════════ -->
+  <section class="tab" id="tab-talk" data-tab="talk" hidden>
+    <div class="page-head">
+      <div>
+        <h2 class="page-title">면접 후기,<br>먼저 겪은 사람들의 지도</h2>
+        <p class="sec-sub">대학생·취준생·주니어가 겪은 신입 공채·인턴·주니어 면접 후기와 단골 질문 족보를 살펴보고, 나의 경험도 나눠보세요.</p>
+      </div>
+      <button type="button" class="btn btn-primary" id="btnNewPost">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+        내 후기 작성
+      </button>
+    </div>
+    <section class="company-sec" aria-labelledby="companySecTitle">
+      <div class="qs-head">
+        <h3 class="sub-title" id="companySecTitle">🏢 기업 정보 · 평판 · 주요 기사 브리핑</h3>
+        <span class="qs-hint">말로도 “삼성전자 기업 정보”</span>
+      </div>
+      <p class="sec-sub">면접 전에 회사 소개·평판 요약·최근 주요 기사를 30초 만에 확인하세요. 면접 중에도 “토스 기업 정보”라고 말하면 바로 열려요.</p>
+      <div class="chip-scroll" id="companyChips" role="group" aria-label="기업 선택" style="margin-top:10px"></div>
+      <div id="companyBriefWrap" class="company-brief-wrap" style="margin-top:12px"></div>
+    </section>
+    <div class="chip-scroll" id="talkChips" role="group" aria-label="후기 분류" style="margin-top:14px">
+      <button type="button" class="chip" data-type="전체" aria-pressed="true">전체</button>
+      <button type="button" class="chip" data-type="대기업 신입" aria-pressed="false">대기업 신입</button>
+      <button type="button" class="chip" data-type="스타트업 주니어" aria-pressed="false">스타트업 주니어</button>
+      <button type="button" class="chip" data-type="인턴·공채" aria-pressed="false">인턴·공채</button>
+      <button type="button" class="chip" data-type="질문족보" aria-pressed="false">질문 족보</button>
+    </div>
+    <div class="talk-list" id="talkList"></div>
+    <p class="fine">모든 후기와 질문 족보는 체험을 위한 예시 데이터입니다. ‘내 후기 작성’으로 남긴 글은 이 기기의 앱 안에만 저장됩니다.</p>
+  </section>
+
+  <!-- ══════════════ ③ 면접픽 라이브 ══════════════ -->
+  <section class="tab" id="tab-live" data-tab="live" hidden>
+    <div class="page-head">
+      <div>
+        <h2 class="page-title">현직자의 10분,<br>내일 면접의 차이</h2>
+        <p class="sec-sub">대학생·사회초년생을 위한 10분 10,000원 현직자 퀵 코칭부터 20~30분 실무·HR 코칭까지. 취준생·주니어 눈높이에 맞춘 현직 전문가와 바로 연결됩니다.</p>
+      </div>
+      <button type="button" class="btn btn-ghost" id="btnRegOpen">면접관으로 등록하기</button>
+    </div>
+    <div class="chip-scroll" id="liveChips" role="group" aria-label="면접관 등급" style="margin-top:14px">
+      <button type="button" class="chip" data-tier="all" aria-pressed="true">전체</button>
+      <button type="button" class="chip" data-tier="quick" aria-pressed="false">10분 퀵 · 10,000원</button>
+      <button type="button" class="chip" data-tier="senior" aria-pressed="false">20분 실무 코칭</button>
+      <button type="button" class="chip" data-tier="hr" aria-pressed="false">30분 HR·팀장</button>
+    </div>
+    <div id="liveBookings" hidden></div>
+    <div class="pro-list" id="liveList"></div>
+
+    <section class="lecture-sec" aria-labelledby="lecTitle03">
+      <h3 class="sub-title" id="lecTitle03">🎓 멘탈 · 동기부여 · 이미지메이킹 강의</h3>
+      <p class="sec-sub">면접은 결국 ‘나’를 보여주는 일. 회복탄력성·도전의 철학부터 보이스·태도·첫인상까지, 면접픽 코칭 특강이 매주 새로 편성됩니다.</p>
+      <div class="chip-scroll" id="lecChips03" role="group" aria-label="강의 분류" style="margin-top:12px"></div>
+      <div class="lec-grid" id="lecList03"></div>
+    </section>
+
+    <section class="next-stage" aria-labelledby="nsTitle">
+      <h3 class="sub-title" id="nsTitle">면접픽은 이렇게 하나씩 확장합니다</h3>
+      <p class="sec-sub">1단계(대학생·신입·주니어)에 집중해 품질을 검증한 뒤, 카테고리를 하나씩 넓혀갑니다.</p>
+      <ol class="stage-list">
+        <li class="now"><span class="st-no">01</span><div><b>대학생 · 신입 · 주니어</b><span>AI 모의면접 · 현직자 10분 퀵 코칭 · 후기 톡</span></div><em>지금</em></li>
+        <li><span class="st-no">02</span><div><b>경력직 (3~8년)</b><span>이직 딥다이브 · 연봉 협상 · 직무 전환 코칭</span></div><em>다음 단계</em></li>
+        <li><span class="st-no">03</span><div><b>리더 · 임원</b><span>임원 코칭 · 리더십 인터뷰 · 커리어 전략</span></div><em>그 다음</em></li>
+      </ol>
+    </section>
+
+    <p class="fine">모든 면접관은 체험용 예시 프로필이며, 예약은 실제 결제·확정 없는 ‘모의 예약’입니다. 플랫폼 수수료 20% · 전문가 정산·세무 안내는 베타 오픈 시 제공됩니다.</p>
+  </section>
+
+  <!-- ══════════════ ④ 면접픽 비즈 ══════════════ -->
+  <section class="tab" id="tab-biz" data-tab="biz" hidden>
+    <div class="page-head">
+      <div>
+        <h2 class="page-title">대학의 첫 면접을,<br>면접픽과 함께</h2>
+        <p class="sec-sub">대학 취업설명회·취업센터 제휴부터 채용 브랜딩 광고·커리어 행사까지. 1단계는 대학생·신입 채용에 먼저 집중합니다.</p>
+      </div>
+    </div>
+
+    <div class="biz-banners">
+      <article class="banner uni">
+        <span class="b-kicker">CAMPUS</span>
+        <h3>대학 취업설명회</h3>
+        <p>취업센터와 함께하는 실전 특강과 모의면접으로, 우리 학교 학생들의 첫 면접을 켜드립니다.</p>
+        <ul>
+          <li>취업센터 제휴 3곳 파일럿</li>
+          <li>현직 HR·주니어 선배 특강</li>
+          <li>모의면접 · AI 리포트 체험 부스</li>
+        </ul>
+        <div class="b-foot">
+          <span class="b-price">파일럿 제안</span>
+          <button type="button" class="btn btn-sm" data-inq="0">제안 받기</button>
+        </div>
+      </article>
+
+      <article class="banner ad">
+        <span class="b-kicker">ON AD</span>
+        <h3>채용 브랜딩 광고</h3>
+        <p>면접을 준비하는 대학생·주니어가 가장 집중하는 순간에, 우리 기업의 첫인상을 보여줍니다.</p>
+        <ul>
+          <li>신입·인턴 직무 맞춤 배너</li>
+          <li>기업 스토리 · 주니어 현직자 인터뷰</li>
+          <li>지원 유입 리포트 (예시)</li>
+        </ul>
+        <div class="b-foot">
+          <span class="b-price">월 30만원~</span>
+          <button type="button" class="btn btn-ghost btn-sm" data-inq="1">광고 문의</button>
+        </div>
+      </article>
+
+      <article class="banner ev">
+        <span class="b-kicker">EVENT</span>
+        <h3>커리어 행사 프로모션</h3>
+        <p>잡페어·멘토링 데이·온라인 라이브까지, 대학가 행사 전체를 면접픽 채널로 함께 알립니다.</p>
+        <ul>
+          <li>행사 페이지 · 알림 · 라이브</li>
+          <li>참가 신청 · 현장 매칭 지원</li>
+          <li>행사 후 만족도 리포트 (예시)</li>
+        </ul>
+        <div class="b-foot">
+          <span class="b-price">건별 견적</span>
+          <button type="button" class="btn btn-ghost btn-sm" data-inq="2">행사 문의</button>
+        </div>
+      </article>
+    </div>
+
+    <section class="lecture-sec biz-lec-sec" aria-labelledby="lecTitle04" style="margin-top:26px">
+      <h3 class="sub-title" id="lecTitle04">🎓 찾아가는 커리어 특강 — 멘탈·동기부여·이미지메이킹</h3>
+      <p class="sec-sub">대학 취업설명회·기업 연수·동아리 행사 어디든 찾아갑니다. 방지용 대표의 회복탄력성·도전 철학 특강과 보이스·이미지메이킹 워크숍을 수시 편성·신청할 수 있어요.</p>
+      <div class="lec-grid" id="lecList04"></div>
+    </section>
+
+    <section style="margin-top:26px" aria-labelledby="engTitle">
+      <h3 class="sub-title" id="engTitle">면접픽의 4개 수익 엔진</h3>
+      <p class="sec-sub">초기 가설 기준 · 실제 가격과 조건은 베타 오픈 전 확정 예정입니다.</p>
+      <div class="engines">
+        <div class="engine"><b>① AI 구독</b><span class="e-val">월 9,900원~</span><span>FREE 0원 · PLUS 9,900원 · PRO 19,900원</span></div>
+        <div class="engine"><b>② 전문가 매칭</b><span class="e-val">수수료 20%</span><span>10분 10,000원 → 수수료 2,000원</span></div>
+        <div class="engine"><b>③ 기업 광고</b><span class="e-val">월 30만원~</span><span>채용 브랜딩 배너·콘텐츠 스폰서십</span></div>
+        <div class="engine"><b>④ 대학·행사</b><span class="e-val">건별 계약</span><span>대학 취업설명회 · 커리어 행사 (예: 100만원~)</span></div>
+      </div>
+    </section>
+
+    <section class="sim-card" aria-labelledby="simTitle" style="margin-top:20px">
+      <h3 class="sub-title" id="simTitle">월 매출 시뮬레이터</h3>
+      <p class="sec-sub">가정을 움직여 보면 면접픽의 수익 구조가 어떻게 변하는지 바로 보입니다. 슬라이더를 조절해 보세요.</p>
+      <div class="sim-grid">
+        <div id="simSliders"></div>
+        <div class="sim-out">
+          <div class="s-lab">예상 월 플랫폼 매출 (가정 기반)</div>
+          <div class="sim-total"><b id="simTotal">0</b><span>원</span></div>
+          <div class="sim-annual">연간 환산 <b id="simAnnual">0</b>원</div>
+          <div class="sim-rows">
+            <div class="sim-row"><span>AI 구독</span><div class="bar"><i id="simBar-sub" style="width:0%"></i></div><b id="simAmt-sub">0</b></div>
+            <div class="sim-row"><span>매칭 수수료</span><div class="bar"><i id="simBar-match" style="width:0%"></i></div><b id="simAmt-match">0</b></div>
+            <div class="sim-row"><span>기업 광고</span><div class="bar"><i id="simBar-ad" style="width:0%"></i></div><b id="simAmt-ad">0</b></div>
+            <div class="sim-row"><span>행사 계약</span><div class="bar"><i id="simBar-ev" style="width:0%"></i></div><b id="simAmt-ev">0</b></div>
+          </div>
+        </div>
+      </div>
+      <p class="fine">가정 기반 시뮬레이션입니다. AI API·서버·PG·인건비·마케팅·세금 등 비용 차감 전 수치이며 실제 매출 예측·순이익이 아닙니다. (AI 구독은 PLUS 9,900원 기준)</p>
+    </section>
+
+    <section id="bizInqWrap" style="margin-top:20px" hidden aria-labelledby="bizInqTitle">
+      <h3 class="sub-title" id="bizInqTitle">보낸 문의</h3>
+      <div id="bizInqList"></div>
+    </section>
+  </section>
+
+  <footer class="site-footer">
+    <p>면접픽 웹 v1.0 · 체험용 프로토타입입니다. 면접관·후기·기업 사례·수치는 모두 체험을 위한 예시 데이터입니다.</p>
+    <p>🎙️ 녹음한 목소리와 답변은 이 브라우저 안에서만 쓰이고 서버로 보내지 않아요. 새로고침하면 녹음 재생은 사라집니다.</p>
+  </footer>
+</main>
+
+<nav class="tabbar" aria-label="면접픽 메뉴">
+  <div class="tabbar-in">
+    <button type="button" class="tabbtn" data-tab="ai" aria-current="page"><span class="f">01</span><span class="l">AI 모의면접</span></button>
+    <button type="button" class="tabbtn" data-tab="talk"><span class="f">02</span><span class="l">후기·기업정보</span></button>
+    <button type="button" class="tabbtn" data-tab="live"><span class="f">03</span><span class="l">면접관·코칭</span></button>
+    <button type="button" class="tabbtn" data-tab="biz"><span class="f">04</span><span class="l">기업·행사</span></button>
+  </div>
+</nav>
+
+<!-- ══ overlay: 기업 브리핑 ══ -->
+<div class="overlay" id="ovCompany" hidden>
+  <div class="sheet company-sheet" role="dialog" aria-modal="true" aria-labelledby="companySheetTitle">
+    <div class="sheet-head">
+      <h3 class="sheet-title" id="companySheetTitle">🏢 기업 브리핑</h3>
+      <button type="button" class="icon-btn" data-close="ovCompany" aria-label="닫기">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <div class="sheet-body" id="companyBriefBody"></div>
+  </div>
+</div>
+
+<!-- ══ overlay: 강의 · 특강 신청 ══ -->
+<div class="overlay" id="ovLec" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="lecSheetTitle">
+    <div class="sheet-head">
+      <h3 class="sheet-title" id="lecSheetTitle">🎓 강의 · 특강 신청</h3>
+      <button type="button" class="icon-btn" data-close="ovLec" aria-label="닫기">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <div class="sheet-body" id="lecBody"></div>
+  </div>
+</div>
+
+<!-- ══ 상주형 AI 비서 '면접픽 AI 비서' (남성/여성 정장 캐릭터) ══ -->
+<div class="robot-dock" id="robotDock">
+  <div class="robot-bubble" id="robotBubble" hidden></div>
+  <button type="button" class="robot-btn assistant-btn" id="robotBtn" data-mood="idle" data-char="male" aria-label="면접픽 AI 비서 열기" aria-haspopup="dialog" aria-expanded="false">
+    <span class="char-wrap" id="dockChar" data-char="male"></span>
+    <span class="robot-state" id="robotState">AI 비서</span>
+  </button>
+</div>
+
+<!-- ══ overlay: 면접픽 AI 비서 ══ -->
+<div class="overlay" id="ovRobot" hidden>
+  <div class="sheet robot-sheet" role="dialog" aria-modal="true" aria-labelledby="robotSheetTitle">
+    <div class="sheet-head">
+      <h3 class="sheet-title" id="robotSheetTitle">👔 면접픽 AI 비서</h3>
+      <button type="button" class="icon-btn" data-close="ovRobot" aria-label="닫기">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <div class="sheet-body">
+      <div class="rb-top">
+        <div class="rb-avatar char-wrap" id="sheetAvatar" data-char="male" aria-hidden="true"></div>
+        <div>
+          <b class="rb-name">면접픽 AI 비서</b>
+          <p class="rb-status" id="robotSheetStatus">대기 중 · “항상 듣기”를 켜면 말로 명령할 수 있어요.</p>
+        </div>
+      </div>
+      <div class="char-pick" id="charPick" role="group" aria-label="AI 비서 캐릭터 선택">
+        <button type="button" class="char-opt" data-char="male" aria-pressed="true">
+          <span class="co-face char-wrap" data-char="male" aria-hidden="true"></span>
+          <span class="co-t"><b>남성 비서</b><em>네이비 정장 · 남성 임원 목소리</em></span>
+        </button>
+        <button type="button" class="char-opt" data-char="female" aria-pressed="false">
+          <span class="co-face char-wrap" data-char="female" aria-hidden="true"></span>
+          <span class="co-t"><b>여성 비서</b><em>다크 정장 · 여성 임원 목소리</em></span>
+        </button>
+      </div>
+      <div class="rb-toggles">
+        <label class="switch-row">
+          <input type="checkbox" id="swRobotListen">
+          <span class="sw-txt"><b>🎙️ 항상 듣기 (음성 명령)</b><em>켜두면 “삼성전자 면접인데 질문 10개 집중 해줘” 같은 말을 듣고 바로 실행해요. 질문·코칭 음성 재생 중엔 저절로 멈춰요.</em></span>
+        </label>
+        <label class="switch-row">
+          <input type="checkbox" id="swHF2">
+          <span class="sw-txt"><b>🤖 핸즈프리 자동 진행</b><em>질문 → 자동 마이크 ON → 침묵 감지 → 코칭 음성 → 다음 질문</em></span>
+        </label>
+        <label class="switch-row">
+          <input type="checkbox" id="swRobotVoice" checked>
+          <span class="sw-txt"><b>🔊 비서 음성 안내</b><em>비서가 TTS로 대답하고 코칭 요약을 읽어드려요.</em></span>
+        </label>
+      </div>
+      <h4 class="rb-h">이렇게 말해 보세요 <span class="opt">(탭하면 바로 실행 · 체험)</span></h4>
+      <div class="rb-cmds" id="robotCmds">
+        <button type="button" class="cmd-chip" data-cmd="삼성전자 면접인데 질문 10개 집중 해줘">“삼성전자 면접인데 질문 10개 집중 해줘”</button>
+        <button type="button" class="cmd-chip" data-cmd="토스 마케팅 면접 10개 해줘">“토스 마케팅 면접 10개 해줘”</button>
+        <button type="button" class="cmd-chip" data-cmd="전략부서 면접 시작">“전략부서 면접 시작”</button>
+        <button type="button" class="cmd-chip" data-cmd="영어 면접 시작">“영어 면접 시작”</button>
+        <button type="button" class="cmd-chip" data-cmd="잠깐 멈춰">“잠깐 멈춰”</button>
+        <button type="button" class="cmd-chip" data-cmd="계속">“계속”</button>
+        <button type="button" class="cmd-chip" data-cmd="다음 질문">“다음 질문”</button>
+        <button type="button" class="cmd-chip" data-cmd="다시 들려줘">“다시 들려줘”</button>
+        <button type="button" class="cmd-chip" data-cmd="내 답변 들려줘">“내 답변 들려줘”</button>
+        <button type="button" class="cmd-chip" data-cmd="답변 수정">“답변 수정”</button>
+        <button type="button" class="cmd-chip" data-cmd="그만">“그만”</button>
+      </div>
+      <p class="fine">음성 명령은 브라우저 음성인식(Web Speech API)으로 처리돼요. 회사명·직무·문항 수·다음·수정·다시 듣기·멈춤까지 전부 말로 조작할 수 있어요(키보드 타자 0%). 인식이 안 되면 위 버튼을 탭해 같은 기능을 쓸 수 있어요.</p>
+    </div>
+  </div>
+</div>
+
+<!-- ══ overlay: TALK composer ══ -->
+<div class="overlay" id="ovTalk" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="talkSheetTitle">
+    <div class="sheet-head">
+      <h3 class="sheet-title" id="talkSheetTitle">내 면접 후기 작성</h3>
+      <button type="button" class="icon-btn" data-close="ovTalk" aria-label="닫기">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <div class="sheet-body">
+      <form id="talkForm" novalidate>
+        <div class="field" style="margin-top:0">
+          <span class="field-label" id="tpTypeLab">면접 유형</span>
+          <div class="chips" id="tpType" role="group" aria-labelledby="tpTypeLab">
+            <button type="button" class="chip" data-type="대기업 신입" aria-pressed="true">대기업 신입</button>
+            <button type="button" class="chip" data-type="스타트업 주니어" aria-pressed="false">스타트업 주니어</button>
+            <button type="button" class="chip" data-type="인턴·공채" aria-pressed="false">인턴·공채</button>
+          </div>
+        </div>
+        <div class="row2">
+          <div class="field">
+            <label for="tpJob">지원 직무</label>
+            <input class="input" id="tpJob" type="text" maxlength="30" placeholder="예: 백엔드 개발">
+          </div>
+          <div class="field">
+            <label for="tpCompany">회사·기관명</label>
+            <input class="input" id="tpCompany" type="text" maxlength="30" placeholder="예: 대형 IT 기업">
+          </div>
+        </div>
+        <div class="field">
+          <label for="tpTitle">제목</label>
+          <input class="input" id="tpTitle" type="text" maxlength="60" placeholder="예: 면접관이 계속 ‘왜’를 물었습니다">
+        </div>
+        <div class="field">
+          <label for="tpQuestions">받은 질문 <span class="opt">(한 줄에 하나씩, 선택)</span></label>
+          <textarea class="textarea" id="tpQuestions" rows="3" placeholder="1분 자기소개&#10;가장 어려웠던 프로젝트와 갈등 해결"></textarea>
+        </div>
+        <div class="field">
+          <label for="tpBody">후기 내용</label>
+          <textarea class="textarea" id="tpBody" rows="5" placeholder="면접 분위기, 질문 스타일, 준비하면 좋았을 점 등을 자유롭게 적어 주세요."></textarea>
+        </div>
+        <div class="field">
+          <label style="display:flex; align-items:center; gap:10px; min-height:44px; margin:0; font-weight:600">
+            <input type="checkbox" id="tpAnon" checked style="width:22px; height:22px; accent-color:var(--signal)">
+            익명으로 남기기
+          </label>
+        </div>
+        <p class="err" id="tpErr" hidden></p>
+        <div style="margin-top:14px">
+          <button type="submit" class="btn btn-primary btn-block" id="btnSavePost">후기 저장하기</button>
+          <p class="fine">체험용 기능입니다. 작성한 후기는 이 기기의 면접픽 앱 안에만 저장되며 외부로 전송되지 않습니다.</p>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- ══ overlay: LIVE booking ══ -->
+<div class="overlay" id="ovBook" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="bookTitle">
+    <div class="sheet-head">
+      <h3 class="sheet-title" id="bookTitle">모의 예약</h3>
+      <button type="button" class="icon-btn" data-close="ovBook" aria-label="닫기">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <div class="sheet-body" id="bookBody"></div>
+  </div>
+</div>
+
+<!-- ══ overlay: LIVE interviewer register ══ -->
+<div class="overlay" id="ovReg" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="regTitle">
+    <div class="sheet-head">
+      <h3 class="sheet-title" id="regTitle">면접관으로 등록하기</h3>
+      <button type="button" class="icon-btn" data-close="ovReg" aria-label="닫기">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <div class="sheet-body" id="regBody"></div>
+  </div>
+</div>
+
+<!-- ══ overlay: BIZ inquiry ══ -->
+<div class="overlay" id="ovBiz" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="bizTitle">
+    <div class="sheet-head">
+      <h3 class="sheet-title" id="bizTitle">기업·대학 문의하기</h3>
+      <button type="button" class="icon-btn" data-close="ovBiz" aria-label="닫기">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <div class="sheet-body" id="bizBody"></div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="app.js"></script>
+</body>
+</html>

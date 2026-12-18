@@ -1,0 +1,17 @@
+{
+  "name": "면접픽 · AI 모의면접",
+  "short_name": "면접픽",
+  "description": "면접픽 — 말하듯 면접 보고, 정장 입은 AI 비서와 핸즈프리로 면접 연습하고 내 목소리로 다시 듣는 AI 모의면접.",
+  "lang": "ko",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#F2EEE4",
+  "theme_color": "#FF5A1F",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" },
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}
