@@ -2043,6 +2043,9 @@ const REC_SUPPORTED = !!(navigator.mediaDevices && navigator.mediaDevices.getUse
 /* v1.3.3 — 자동 전환 타이밍 최적화: 말을 멈추고 약 1.0~1.2초 침묵이면 즉시 자동 완료 → 즉시 코칭 → 바로 다음 질문 */
 const REC_LIMITS = { silenceMs: 1800, noSpeechMs: 9000, maxMs: 120000, srSilenceMs: 1200 };
 const FLOW_DELAYS = { coachMs: 140, nextMs: 200, listenMs: 150, greetMaxMs: 2200 };
+/* v1.4.11 — 소음 환경에서 SpeechRecognition 이 no-speech/일시 종료돼도 무음 공백 없이 즉시 재개 */
+const REC_SR_RESTART_MS = 60;   /* v1.4.9 180ms → 60ms */
+const REC_SR_RESUME_MS = 40;    /* no-speech(정상 침묵·소음 종료) 뒤 즉시 재개 */
 const IS_ANDROID = /Android/i.test(navigator.userAgent || '');
 /* 안드로이드 Chrome·갤럭시는 getUserMedia 와 SpeechRecognition 이 마이크를 동시에 열면
    SpeechRecognition 이 무음(0자)만 받는 하드웨어 마이크 독점 충돌이 생긴다.
@@ -3165,30 +3168,93 @@ function onTtsSpeakEnd(){
 }
 
 /* ═══════════════════════════════════════════════════════════════════════
-   v1.4.9 — 안드로이드 스마트 보이스 바지인 (getUserMedia + AnalyserNode 음압 감지)
-   v1.4.8 에서 안드로이드·삼성 인터넷은 SpeechRecognition 을 TTS 와 함께 켜면 오디오 포커스 충돌·
-   자기 목소리 에코 오인식으로 ‘혼자 끊고 다시 말하는’ 버퍼링 루프가 생겨 마이크 감시를 껐지만,
-   그러면 사용자가 말로 끊어도 AI 가 혼자 계속 말하는 문제가 있었다.
-   → SpeechRecognition 을 켜지 않고, echoCancellation:true 인 getUserMedia 스트림의 AnalyserNode 로
-     음압(RMS)만 초경량 감시한다.
-     · TTS(또는 질문 오디오) 시작 뒤 350ms 는 스피커 에코 기준선(echoFloor)만 측정 (컷 금지)
-     · 이후 rms > max(0.055, echoFloor × 2.5) 가 180ms 이상 연속 지속되는 ‘가까운 사람 목소리’가
-       감지된 순간에만 즉시 speechSynthesis.cancel() → 화면을 ‘듣는 중’으로 바꾸고 Rec.start() 로 직행
-     · 웰컴 인사·코치 멘트 중이면 Welcome.listen() 으로 바로 사람 말을 듣는다
-     · 바지인 컷 뒤에는 같은 문장을 다시 읽는 에코 재시도(resumeAfterVadEcho) 루프를 절대 타지 않는다
-     · getUserMedia 권한 실패·미지원이면 기존 #bargeBar(🛑 탭 중단)로 우아하게 폴백한다 (#bargeBar 는 항상 유지)
+   v1.4.11 — 소음 환경(환풍기·화장실 등)에서도 사람 목소리만 골라 즉각 반응하는 스마트 보이스 바지인
+   v1.4.9 의 얇은 전제(가까운 사람 목소리 감지)는 그대로 두고, 소음 환경 대응·반응 속도를 끌어올렸다.
+   · getUserMedia: echoCancellation·noiseSuppression·autoGainControl 모두 명시적으로 true
+   · 사람 목소리 대역 분리(WebAudio BiquadFilterNode):
+       MediaStreamSource → highpass 300Hz → lowpass 3,400Hz → AnalyserNode
+       → 환풍기·에어컨의 저주파 웅~ 소음(~250Hz 이하)과 고주파 화이트노이즈를 배제하고
+         사람 말의 포먼트 대역(300~3,400Hz) 에너지(RMS)만 측정한다.
+   · 적응형 노이즈 플로어(Adaptive Noise Floor):
+       최근 1초(50 × 20ms) 음성 대역 에너지의 하위 25백분위 + 비대칭 이동평균
+       (하향 α=0.35 빠르게 · 상향 α=0.02 느리게 — 사람 말·일시 소음에 기준선이 끌려 올라가지 않는다)
+       threshold = max(MIN_RMS, noiseFloor × 2.2, echoFloor × 2.5)
+       → ‘정상 소음 대비 사람 목소리 돌출(SNR)’ + ‘최소 절대 문턱’으로 판별한다.
+   · 반응 속도: 가드 200ms(에코·소음 기준선 측정 동안 컷 금지) → 초과가 HOLD_MS 90ms 지속되면
+       20ms 샘플링 안에서 즉시 speechSynthesis.cancel() → Rec.start() 로 직행
+   · v1.4.9 유지: SpeechRecognition 없이 감시(오디오 포커스 충돌 없음) · 웰컴 인사 포함 모든 AI 발화·#qAudio ·
+     컷 뒤 에코 재시도 루프 없음 · getUserMedia 권한 실패 시 #bargeBar(🛑 탭 중단) 폴백
    ═══════════════════════════════════════════════════════════════════════ */
 const SMART_BARGE = {
-  GUARD_MS: 350,   /* 발화 시작 뒤 초기 에코 기준선 측정 시간 — 이 구간에서는 끊지 않는다 */
-  SUSTAIN_MS: 180, /* 기준선 초과가 이만큼 연속 지속되어야 사람 목소리로 판정 */
-  POLL_MS: 45,     /* 음압 샘플링 간격 */
-  MIN_RMS: 0.055,  /* 절대 최소 음압 */
-  ECHO_MULT: 2.5   /* 에코 기준선 대비 배수 */
+  GUARD_MS: 200,         /* 발화 시작 뒤 에코·소음 기준선 측정 시간 — 이 구간에서는 끊지 않는다 (v1.4.9 350 → 200ms) */
+  HOLD_MS: 90,           /* 음성 대역 돌출이 이만큼 연속 지속되어야 사람 목소리로 판정 (80~110ms) */
+  POLL_MS: 20,           /* 음성 대역 에너지 샘플링 간격 (50Hz) */
+  BAND_LO_HZ: 300,       /* 사람 목소리 대역 하한 — 환풍기 저주파(~250Hz 이하) 차단 */
+  BAND_HI_HZ: 3400,      /* 사람 목소리 대역 상한 — 고주파 화이트노이즈 차단 */
+  MIN_RMS: 0.045,        /* 최소 절대 문턱 (음성 대역 RMS) */
+  ECHO_MULT: 2.5,        /* TTS 에코 기준선 대비 배수 */
+  NOISE_MULT: 2.2,       /* 적응형 노이즈 플로어 대비 돌출 배수 (SNR) */
+  NOISE_WIN: 50,         /* 하위 백분위 창 (50 × 20ms = 1초) */
+  NOISE_PCT: 25,         /* 하위 25백분위 — 정상 소음 기준선 */
+  ECHO_PCT: 80,          /* 가드 구간 에코·소음 기준선(80백분위) — 순간 클릭에 흔들리지 않게 */
+  NOISE_ALPHA_UP: 0.02,  /* 비대칭 이동평균 — 상향은 천천히 */
+  NOISE_ALPHA_DOWN: 0.35 /* 비대칭 이동평균 — 하향은 빠르게 */
 };
+/* ── v1.4.11 스마트 바지인 판정 상태 머신 (순수 함수 — 합성 오디오 오프라인 테스트 가능) ── */
+function sbVadNewState(now){
+  return { echoFloor: 0, noiseFloor: 0, noiseEma: 0, threshold: SMART_BARGE.MIN_RMS, overSince: 0,
+           samples: 0, guardUntil: (now || 0) + SMART_BARGE.GUARD_MS, calibrated: false, ring: [], lastRms: 0 };
+}
+function sbVadReset(s, now){
+  s.echoFloor = 0; s.noiseFloor = 0; s.noiseEma = 0; s.threshold = SMART_BARGE.MIN_RMS;
+  s.overSince = 0; s.samples = 0; s.guardUntil = (now || 0) + SMART_BARGE.GUARD_MS;
+  s.calibrated = false; s.ring = []; s.lastRms = 0;
+}
+function sbVadPercentile(ring, pct){
+  if (!ring || !ring.length) return 0;
+  const a = ring.slice().sort((x, y) => x - y);
+  const i = Math.min(a.length - 1, Math.max(0, Math.floor((a.length - 1) * pct / 100)));
+  return a[i];
+}
+function sbVadThreshold(s){
+  const SB = SMART_BARGE;
+  return Math.max(SB.MIN_RMS, (s.noiseFloor || 0) * SB.NOISE_MULT, (s.echoFloor || 0) * SB.ECHO_MULT);
+}
+function sbVadStep(s, rms, now){
+  const SB = SMART_BARGE;
+  rms = (rms > 0 && isFinite(rms)) ? rms : 0;
+  s.samples = (s.samples || 0) + 1;
+  s.lastRms = rms;
+  if (!s.ring) s.ring = [];
+  s.ring.push(rms);
+  if (s.ring.length > SB.NOISE_WIN) s.ring.shift();
+  if (now < (s.guardUntil || 0)){
+    /* 가드 — TTS 시작 직후 에코·환경 소음 기준선만 측정하고 절대 끊지 않는다 */
+    const pct0 = sbVadPercentile(s.ring, SB.NOISE_PCT);
+    s.noiseFloor = pct0; s.noiseEma = pct0;
+    s.echoFloor = sbVadPercentile(s.ring, SB.ECHO_PCT);
+    s.threshold = sbVadThreshold(s);
+    return false;
+  }
+  s.calibrated = true;
+  if (!(s.noiseEma > 0)) s.noiseEma = (s.noiseFloor > 0 ? s.noiseFloor : rms);
+  s.noiseEma += (rms - s.noiseEma) * (rms < s.noiseEma ? SB.NOISE_ALPHA_DOWN : SB.NOISE_ALPHA_UP);
+  /* 하위 백분위(최근 1초) — 가끔 튀는 사람 말에 흔들리지 않는 정상 소음 기준선 */
+  const pct = sbVadPercentile(s.ring, SB.NOISE_PCT);
+  s.noiseFloor = Math.min(s.noiseEma, pct);
+  s.threshold = sbVadThreshold(s);
+  if (rms > s.threshold){
+    if (!s.overSince) s.overSince = now;
+    if (now - s.overSince >= SB.HOLD_MS) return true;
+  } else {
+    s.overSince = 0;
+  }
+  return false;
+}
 const SmartBarge = {
-  stream: null, ctx: null, src: null, analyser: null, buf: null,
+  stream: null, ctx: null, src: null, hp: null, lp: null, analyser: null, buf: null,
   timer: null, starting: false, armed: false, active: false, session: 0,
-  guardUntil: 0, echoFloor: 0, threshold: 0, overSince: 0, samples: 0,
+  guardUntil: 0, echoFloor: 0, noiseFloor: 0, noiseEma: 0, threshold: 0, overSince: 0, samples: 0, ring: [],
   lastRms: 0, fires: 0, reason: 'idle', denied: false, backoffUntil: 0, calibrated: false, media: false, gumCalls: 0,
   enabled(){
     return BARGE_ECHO_RISK && !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)
@@ -3211,12 +3277,23 @@ const SmartBarge = {
   /* 질문 오디오(#qAudio) 재생 시작/종료 훅 */
   onMediaStart(){ this.media = true; this.arm(); },
   onMediaEnd(){ this.media = false; },
-  /* 실제 발화(onstart)가 시작된 시점에 맞춰 초기 350ms 가드를 다시 잡는다 (첫 청크에만) */
+  /* 실제 발화(onstart)가 시작된 시점에 맞춰 가드를 다시 잡는다 (첫 청크에만) */
   onUtterStart(){
     if (!this.active || this.calibrated || this.media) return;
-    this.guardUntil = Date.now() + SMART_BARGE.GUARD_MS;
-    this.echoFloor = 0; this.overSince = 0; this.samples = 0;
-    this.threshold = SMART_BARGE.MIN_RMS;
+    sbVadReset(this, Date.now());
+  },
+  /* v1.4.11 — 사람 목소리 대역(300~3,400Hz) 필터 체인: source → highpass → lowpass → AnalyserNode */
+  buildGraph(ctx, streamOrSource){
+    const src = (streamOrSource && typeof streamOrSource.getTracks === 'function')
+      ? ctx.createMediaStreamSource(streamOrSource) : streamOrSource;
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass'; hp.frequency.value = SMART_BARGE.BAND_LO_HZ; hp.Q.value = 0.707;
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass'; lp.frequency.value = SMART_BARGE.BAND_HI_HZ; lp.Q.value = 0.707;
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 1024; analyser.smoothingTimeConstant = 0;
+    src.connect(hp); hp.connect(lp); lp.connect(analyser);
+    return { src, hp, lp, analyser };
   },
   arm(){
     if (!this.canArm()) return false;
@@ -3226,7 +3303,7 @@ const SmartBarge = {
     const session = ++this.session;
     let gum;
     this.gumCalls += 1;
-    try { gum = navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
+    try { gum = navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } }); }
     catch(e){ this.starting = false; this.reason = 'error:gum'; return false; }
     Promise.resolve(gum).then(stream => {
       if (!this.armed || session !== this.session || !this.alive()){
@@ -3238,11 +3315,8 @@ const SmartBarge = {
       try {
         const AC = window.AudioContext || window.webkitAudioContext;
         this.ctx = new AC();
-        this.src = this.ctx.createMediaStreamSource(stream);
-        this.analyser = this.ctx.createAnalyser();
-        this.analyser.fftSize = 1024;
-        this.analyser.smoothingTimeConstant = 0.3;
-        this.src.connect(this.analyser);
+        const g = this.buildGraph(this.ctx, stream);
+        this.src = g.src; this.hp = g.hp; this.lp = g.lp; this.analyser = g.analyser;
         this.buf = new Float32Array(this.analyser.fftSize);
         if (this.ctx.state === 'suspended'){ try { this.ctx.resume(); } catch(e){} }
       } catch(e){
@@ -3251,10 +3325,8 @@ const SmartBarge = {
         this.stream = null; this.starting = false;
         return;
       }
-      this.starting = false; this.active = true; this.calibrated = false;
-      this.samples = 0; this.echoFloor = 0; this.overSince = 0; this.lastRms = 0;
-      this.threshold = SMART_BARGE.MIN_RMS;
-      this.guardUntil = Date.now() + SMART_BARGE.GUARD_MS;
+      this.starting = false; this.active = true;
+      sbVadReset(this, Date.now());
       this.reason = 'listening';
       clearInterval(this.timer);
       this.timer = setInterval(() => this.tick(), SMART_BARGE.POLL_MS);
@@ -3290,22 +3362,7 @@ const SmartBarge = {
     if (!this.armed || !this.alive() || !this.contextOpen() || Rec.active || Rec.starting || robotOneShotActive){ this.release(); return; }
     const now = Date.now();
     const rms = this.readRms();
-    this.lastRms = rms;
-    this.samples += 1;
-    if (now < this.guardUntil){
-      /* 초기 350ms — 스피커 에코 기준선만 측정하고 절대 끊지 않는다 */
-      if (rms > this.echoFloor) this.echoFloor = rms;
-      this.threshold = Math.max(SMART_BARGE.MIN_RMS, this.echoFloor * SMART_BARGE.ECHO_MULT);
-      return;
-    }
-    this.calibrated = true;
-    this.threshold = Math.max(SMART_BARGE.MIN_RMS, this.echoFloor * SMART_BARGE.ECHO_MULT);
-    if (rms > this.threshold){
-      if (!this.overSince) this.overSince = now;
-      if (now - this.overSince >= SMART_BARGE.SUSTAIN_MS) this.fire();
-    } else {
-      this.overSince = 0;
-    }
+    if (sbVadStep(this, rms, now)) this.fire();
   },
   fire(){
     if (!this.active) return;
@@ -3338,9 +3395,14 @@ const SmartBarge = {
     this.session += 1;
     if (this.stream){ try { this.stream.getTracks().forEach(t => { try { t.stop(); } catch(e){} }); } catch(e){} }
     try { if (this.src) this.src.disconnect(); } catch(e){}
+    try { if (this.hp) this.hp.disconnect(); } catch(e){}
+    try { if (this.lp) this.lp.disconnect(); } catch(e){}
+    try { if (this.analyser) this.analyser.disconnect(); } catch(e){}
     try { if (this.ctx && this.ctx.close) this.ctx.close(); } catch(e){}
-    this.stream = null; this.ctx = null; this.src = null; this.analyser = null; this.buf = null;
-    this.active = false; this.starting = false; this.armed = false; this.overSince = 0; this.guardUntil = 0;
+    this.stream = null; this.ctx = null; this.src = null; this.hp = null; this.lp = null; this.analyser = null; this.buf = null;
+    this.active = false; this.starting = false; this.armed = false;
+    this.echoFloor = 0; this.noiseFloor = 0; this.noiseEma = 0; this.threshold = SMART_BARGE.MIN_RMS;
+    this.overSince = 0; this.samples = 0; this.guardUntil = 0; this.calibrated = false; this.ring = []; this.lastRms = 0;
   },
   disarm(){ this.media = false; this.release(); }
 };
@@ -4236,7 +4298,7 @@ function silenceDecision(st, now, lim){
 const Rec = {
   active: false, starting: false, stopping: false, mode: 'answer', finalizing: false, srOnly: SR_ONLY_ANDROID,
   stream: null, mr: null, chunks: [], mime: '',
-  sr: null, srFinal: '', srInterim: '', srNextIdx: 0, baseText: '', srErrors: 0, srAborts: 0, srRetryTimer: null, sttBroken: false,
+  sr: null, srFinal: '', srInterim: '', srNextIdx: 0, baseText: '', srErrors: 0, srAborts: 0, srNoSpeech: 0, srLastNoSpeech: false, srRetryTimer: null, sttBroken: false,
   srAltFinal: '', srAltInterim: '',
   audioCtx: null, analyser: null, srcNode: null, buf: null,
   timer: null, startedAt: 0, lastVoiceAt: 0, speechStarted: false, level: 0,
@@ -4323,7 +4385,7 @@ const Rec = {
     if (sawFinal) this.srAltFinal = altFinalMatch || '';
     else if (altFinalMatch) this.srAltFinal = altFinalMatch;
     this.srAltInterim = altInterimMatch || '';
-    this.srErrors = 0; this.srAborts = 0;
+    this.srErrors = 0; this.srAborts = 0; this.srLastNoSpeech = false;
     this.srInterim = interim.trim();
     /* SR 단독 모드: analyser 없이도 침묵 감지가 확실히 돌도록
        srFinal / srInterim 이 들어오면 발화 시작·마지막 음성 시각을 갱신한다. */
@@ -4501,7 +4563,7 @@ const Rec = {
       } catch(e){ this.analyser = null; }
     }
     /* SpeechRecognition — 실시간 자막 (SR 단독 모드에서는 이것만 켠다) */
-    this.srFinal = ''; this.srInterim = ''; this.srNextIdx = 0; this.srErrors = 0; this.srAborts = 0; this.sttBroken = false;
+    this.srFinal = ''; this.srInterim = ''; this.srNextIdx = 0; this.srErrors = 0; this.srAborts = 0; this.srNoSpeech = 0; this.srLastNoSpeech = false; this.sttBroken = false;
     this.srAltFinal = ''; this.srAltInterim = '';
     clearTimeout(this.srRetryTimer); this.srRetryTimer = null;
     this.baseText = this.mode === 'answer' && $('#ansInput') ? $('#ansInput').value.trim() : '';
@@ -4523,6 +4585,8 @@ const Rec = {
         this.sr.onresult = ev => this._onSRResult(ev);
         this.sr.onerror = ev => {
           const e = (ev && ev.error) || '';
+          /* v1.4.11 — 소음·침묵으로 인식 세션이 스스로 끝나도(no-speech) 공백 없이 곧바로 재개한다 */
+          if (e === 'no-speech'){ this.srLastNoSpeech = true; this.srNoSpeech = (this.srNoSpeech || 0) + 1; }
           if (e === 'not-allowed' || e === 'service-not-allowed' || e === 'network') this.sttBroken = true;
           const keepNote = this.srOnly ? '직접 입력해도 좋아요.' : '녹음과 내 목소리 다시 듣기는 그대로 동작해요 — 직접 입력해도 좋아요.';
           if (e === 'not-allowed' || e === 'service-not-allowed'){
@@ -4551,10 +4615,14 @@ const Rec = {
             this.stop('silence');
             return;
           }
-          this.srErrors += 1;
+          /* v1.4.11 — no-speech 는 실패가 아니라 정상 침묵·소음 종료 → 횟수에 세지 않고 40ms 만에 바로 재개 */
+          const wasNoSpeech = !!this.srLastNoSpeech;
+          this.srLastNoSpeech = false;
+          if (wasNoSpeech) this.srErrors = 0;
+          else this.srErrors += 1;
           if (this.srErrors > 80) return;
           try { this.commitInterim(); } catch(e){}
-          this._scheduleSrRestart(180);
+          this._scheduleSrRestart(wasNoSpeech ? REC_SR_RESUME_MS : REC_SR_RESTART_MS);
         };
         this.sr.start();
       } catch(e){ this.sr = null; }
@@ -4584,7 +4652,10 @@ const Rec = {
       if (!this.active || this.stopping || this.sttBroken || this.sr !== srRef) return;
       try { this.commitInterim(); } catch(e){}
       this.srNextIdx = 0; /* 새 인식 세션은 결과 인덱스가 0부터 다시 시작한다 */
-      try { srRef.start(); } catch(e){}
+      try { srRef.start(); } catch(e){
+        /* v1.4.11 — 인식기 종료 직후 start 가 잠시 거부돼도 끊기지 않고 곧바로 다시 붙인다 */
+        try { this._scheduleSrRestart(50); } catch(_){}
+      }
     }, delay);
   },
   stop(reason){
@@ -5782,9 +5853,9 @@ function initWeb(){
   } catch(e){}
   /* 진단·테스트용 훅 */
   window.MO = {
-    version: '1.4.10',
+    version: '1.4.11',
     parseRobotCommand, silenceDecision, handleRobotChip, robotHear, toggleAnswerAudio, setAssistantChar,
-    ttsMaxMs, shortVoiceLine, coachVoiceLine, REC_LIMITS, FLOW_DELAYS, ROOM_CMD_STABILIZE_MS,
+    ttsMaxMs, shortVoiceLine, coachVoiceLine, REC_LIMITS, FLOW_DELAYS, ROOM_CMD_STABILIZE_MS, REC_SR_RESTART_MS, REC_SR_RESUME_MS,
     looseRoomCommand, coachOnboardingTurn, welcomeState,
     startRobotOneShot, stopRobotOneShot,
     parseRoomVoiceCommand, interceptRoomVoiceCommand, executeRoomVoiceCommand, switchRoomLang,
@@ -5794,7 +5865,7 @@ function initWeb(){
     switchRoomJob, BARGE_HOLD_RE, ROOM_JOB_SWITCH_RE, BARGE_START_DELAY_MS, BARGE_RESTART_MS,
     BARGE_VAD_GUARD_MS, BARGE_CAPTURE_MS, isEnglishUtterance, autoEnglishFromKorean, resumeModelSim,
     BARGE_MIC_WATCH, BARGE_ECHO_RISK, ttsChunks, ttsChunkLimit, TTS_CHUNK_CHARS, TTS_CANCEL_GAP_MS,
-    smartBarge: SmartBarge, SMART_BARGE, SampleGen, EXEC_V149, nextModelAnswerNow, speakCoachGuide, speakQvarHelp, speakCoachScript,
+    smartBarge: SmartBarge, SMART_BARGE, sbVad: { newState: sbVadNewState, reset: sbVadReset, step: sbVadStep, percentile: sbVadPercentile, threshold: sbVadThreshold }, SampleGen, EXEC_V149, nextModelAnswerNow, speakCoachGuide, speakQvarHelp, speakCoachScript,
     handleCoachUIAction, roomSampleItem, coachIntentScript, coachStrategyScript, coachQvarScript,
     simulateRobotHeard(text, isFinal){ return applyRobotOneShotResult(isFinal ? String(text || '') : '', isFinal ? '' : String(text || '')); },
     simulateTranscript(text, isFinal){
@@ -5816,7 +5887,7 @@ function initWeb(){
         recActive: Rec.active, recStarting: Rec.starting, hasAudio: !!Rec.lastUrl, recSupported: REC_SUPPORTED,
         recSrOnly: !!Rec.srOnly, recHasStream: !!Rec.stream, recHasAnalyser: !!Rec.analyser, isAndroid: IS_ANDROID,
         robotListenRunning: robotSRRunning, robotOneShot: robotOneShotActive,
-        srSilenceMs: REC_LIMITS.srSilenceMs,
+        srSilenceMs: REC_LIMITS.srSilenceMs, srNoSpeech: Rec.srNoSpeech || 0,
         speechRec: !!SpeechRec, ttsSupported: TTS_SUPPORTED, view: $('#aiRoom').hidden === false ? 'room' : ($('#aiReport').hidden === false ? 'report' : ($('#aiAnalyzing').hidden === false ? 'analyzing' : 'home')),
         mode: ai.mode || 'standard', execSet: ai.execSet || '', execCount: (ai.execQueue || []).length, execLang: ai.lang,
         welcomeOpen: Welcome.isOpen(), welcomePhase: Welcome.phase, welcomeTapped: !!Welcome.tapped,
@@ -5831,7 +5902,8 @@ function initWeb(){
         bargeMicWatch: BARGE_MIC_WATCH, bargeEchoRisk: BARGE_ECHO_RISK, ttsChunks: (TTS._chunks || []).length,
         smartBargeEnabled: typeof SmartBarge !== 'undefined' && SmartBarge.enabled(),
         smartBargeActive: !!SmartBarge.active, smartBargeArmed: !!SmartBarge.armed, smartBargeFires: SmartBarge.fires || 0,
-        smartBargeFloor: SmartBarge.echoFloor || 0, smartBargeThreshold: SmartBarge.threshold || 0,
+        smartBargeFloor: SmartBarge.echoFloor || 0, smartBargeNoiseFloor: SmartBarge.noiseFloor || 0, smartBargeThreshold: SmartBarge.threshold || 0,
+        smartBargeHoldMs: SMART_BARGE.HOLD_MS, smartBargeBandLo: SMART_BARGE.BAND_LO_HZ, smartBargeBandHi: SMART_BARGE.BAND_HI_HZ,
         smartBargeRms: SmartBarge.lastRms || 0, smartBargeReason: SmartBarge.reason || '',
         smartBargeMedia: !!SmartBarge.media, simKind: ModelSim.kind || '', smartBargeGumCalls: SmartBarge.gumCalls || 0, smartBargeCalibrated: !!SmartBarge.calibrated, smartBargeSamples: SmartBarge.samples || 0
       };
