@@ -1297,3 +1297,43 @@ body.welcome-open{overflow:hidden}
   box-shadow:0 4px 0 var(--ink), 0 10px 24px rgba(0,0,0,.22); cursor:pointer; white-space:nowrap}
 .barge-bar:active{transform:translateX(-50%) translateY(2px); box-shadow:0 2px 0 var(--ink)}
 .barge-bar[hidden]{display:none}
+
+/* ══════════ v1.4.9 — 루브릭 음성 버튼(의도·전략 / 모범답안 / 질문 유형) · 모범답안 3종·무한 변주 · 질문 유형 변형 ══════════ */
+.exec-rubric .er-row-pit b{color:var(--signal-ink)}
+@media (prefers-color-scheme: dark){ .exec-rubric .er-row-pit b{color:#FF9A6A} }
+.exec-rubric .er-quick{display:flex; flex-wrap:wrap; gap:6px; margin:0 0 3px}
+.exec-rubric .er-vbtn{display:inline-flex; align-items:center; gap:3px; min-height:32px; padding:5px 10px; border-radius:999px;
+  border:1.5px solid rgba(201,162,90,.75); background:#fff; color:#3A2F17; font-size:12px; font-weight:800; letter-spacing:-.01em; cursor:pointer; white-space:nowrap}
+.exec-rubric .er-vbtn:hover{background:#FBF3DD}
+.exec-rubric .er-vbtn:active{transform:translateY(1px)}
+.exec-rubric .er-row-sample{align-items:start}
+.exec-rubric .er-sample{display:flex; flex-direction:column; gap:6px; min-width:0}
+.exec-rubric .er-sample-bar{display:flex; align-items:center; flex-wrap:wrap; gap:6px}
+.exec-rubric .er-sample-label{font-size:11px; font-weight:800; color:#7A5B1E}
+.exec-rubric .er-sample-chips, .coach-preview .cp-sample-chips{display:inline-flex; gap:4px; margin-left:auto}
+.exec-rubric .er-chip, .coach-preview .cp-chip{min-width:30px; min-height:28px; padding:3px 8px; border-radius:999px; border:1.5px solid rgba(201,162,90,.75);
+  background:transparent; color:#3A2F17; font-family:var(--font-num); font-size:11.5px; font-weight:800; cursor:pointer; line-height:1.2}
+.exec-rubric .er-chip.qv, .coach-preview .cp-chip.qv{font-family:inherit; font-size:11px; padding:4px 9px}
+.exec-rubric .er-chip.is-on, .coach-preview .cp-chip.is-on{background:#0F1B33; color:var(--exec-gold-2, #E6C987); border-color:#0F1B33}
+.exec-rubric .er-more{align-self:flex-start; margin-top:1px; padding:6px 10px; border-radius:10px; border:1.5px dashed rgba(201,162,90,.85);
+  background:rgba(201,162,90,.12); color:#5B4312; font-size:11.5px; font-weight:800; cursor:pointer}
+.exec-rubric .er-more:active{transform:translateY(1px)}
+.exec-rubric .er-qvar{margin-top:4px; padding:9px 10px; border-radius:12px; border:1.5px solid rgba(201,162,90,.55); background:rgba(255,255,255,.55); display:flex; flex-direction:column; gap:6px}
+.exec-rubric .er-qvar[hidden]{display:none}
+.exec-rubric .er-qvar-head b{font-size:11.5px; font-weight:800; color:#7A5B1E}
+.exec-rubric .er-qvar-chips, .coach-preview .cp-qvar-chips{display:flex; flex-wrap:wrap; gap:5px}
+.exec-rubric .er-qvar-text, .coach-preview .cp-qvar-text{margin:0; font-size:12.5px; line-height:1.55; font-weight:700; word-break:keep-all; overflow-wrap:anywhere}
+.exec-rubric .er-qvar-actions, .coach-preview .cp-qvar-btns{display:flex; flex-wrap:wrap; gap:6px}
+.coach-preview .cp-sample-bar{display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin-top:8px}
+.coach-preview .cp-sample-label{font-size:11px; font-weight:800; color:#7A5B1E}
+.coach-preview .cp-sample-btns{display:flex; flex-wrap:wrap; gap:6px; margin-top:8px}
+.coach-preview .cp-sample-btns .btn, .coach-preview .cp-qvar-btns .btn{margin:0; padding:6px 10px; font-size:12px}
+.coach-preview .cp-qvar{margin-top:8px; padding:8px 10px; border-radius:12px; border:1.5px solid rgba(201,162,90,.55); background:rgba(201,162,90,.08); display:flex; flex-direction:column; gap:6px}
+.coach-preview .cp-qvar[hidden]{display:none}
+.coach-preview .cp-qvar-head b{font-size:11.5px; font-weight:800; color:#7A5B1E}
+@media (prefers-color-scheme: dark){
+  .exec-rubric .er-vbtn{background:#0F1B33; color:var(--exec-gold-2, #E6C987); border-color:rgba(201,162,90,.6)}
+  .exec-rubric .er-sample-label, .exec-rubric .er-qvar-head b, .coach-preview .cp-sample-label, .coach-preview .cp-qvar-head b{color:var(--exec-gold-2, #E6C987)}
+  .exec-rubric .er-chip, .coach-preview .cp-chip{color:var(--exec-gold-2, #E6C987)}
+  .exec-rubric .er-more{color:var(--exec-gold-2, #E6C987)}
+}
