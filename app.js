@@ -5820,6 +5820,7 @@ function initWeb(){
   try { if (LS.get('myeonjeopon.web.robotAuto') === '0') autoListenArmed = false; } catch(e){}
   document.addEventListener('pointerdown', () => {
     if (!autoListenArmed) return;
+    if (typeof Intro !== 'undefined' && Intro.isOpen()) return; /* v1.4.12: 오프닝 터치는 오프닝 버튼이 받는다 */
     if (typeof Welcome !== 'undefined' && Welcome.isOpen()) return; /* v1.4: 첫 터치는 환영 인사·대화가 이어받는다 */
     autoListenArmed = false;
     if (!robotListenOn && SpeechRec) setRobotListen(true);
@@ -5827,7 +5828,10 @@ function initWeb(){
 
   setRobotMood('idle');
   try { refreshSpeechRecNotice(); } catch(e){}
-  try { if (typeof Welcome !== 'undefined') Welcome.start(); } catch(e){}
+  /* v1.4.12 — 첫 방문이면 피키 단독 5초 경량 오프닝 먼저(웰컴 TTS 는 오프닝이 닫힌 뒤), 재방문은 곧바로 기존 흐름 */
+  let introShown = false;
+  try { if (typeof Intro !== 'undefined') introShown = Intro.openOnLoad(); } catch(e){ introShown = false; }
+  try { if (!introShown && typeof Welcome !== 'undefined') Welcome.start(); } catch(e){}
   /* PWA 서비스 워커 (https 또는 localhost 에서만) — v1.4.3: 새 배포 즉시 반영 (reg.update + controllerchange) */
   try {
     if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)){
@@ -5853,7 +5857,7 @@ function initWeb(){
   } catch(e){}
   /* 진단·테스트용 훅 */
   window.MO = {
-    version: '1.4.11',
+    version: '1.4.12',
     parseRobotCommand, silenceDecision, handleRobotChip, robotHear, toggleAnswerAudio, setAssistantChar,
     ttsMaxMs, shortVoiceLine, coachVoiceLine, REC_LIMITS, FLOW_DELAYS, ROOM_CMD_STABILIZE_MS, REC_SR_RESTART_MS, REC_SR_RESUME_MS,
     looseRoomCommand, coachOnboardingTurn, welcomeState,
@@ -5891,6 +5895,7 @@ function initWeb(){
         speechRec: !!SpeechRec, ttsSupported: TTS_SUPPORTED, view: $('#aiRoom').hidden === false ? 'room' : ($('#aiReport').hidden === false ? 'report' : ($('#aiAnalyzing').hidden === false ? 'analyzing' : 'home')),
         mode: ai.mode || 'standard', execSet: ai.execSet || '', execCount: (ai.execQueue || []).length, execLang: ai.lang,
         welcomeOpen: Welcome.isOpen(), welcomePhase: Welcome.phase, welcomeTapped: !!Welcome.tapped,
+        introOpen: typeof Intro !== 'undefined' && Intro.isOpen(), introSeen: typeof Intro !== 'undefined' && Intro.seen(), introReason: (typeof Intro !== 'undefined' ? Intro.reason : ''), introPlayFails: (typeof Intro !== 'undefined' ? Intro.playFails : 0),
         preview: !!ai.preview, coachPreview: !!document.getElementById('coachPreview'), ttsSpeaking: !!TTS.speaking,
         onbStep: welcomeState.step, onbLevel: welcomeState.level, onbLangSlot: welcomeState.lang, onbJob: welcomeState.job,
         simActive: !!ModelSim.active, simIdx: ModelSim.idx, simChunks: (ModelSim.chunks || []).length,
@@ -5910,7 +5915,7 @@ function initWeb(){
     },
     flow: Flow, rec: Rec, tts: TTS, setHandsFree, setInterviewLang, setVoiceGender, doRobotStart,
     executeRobotCommand, startExecTrack, openExecGuide, buildExecQueue, buildExecCoach, EXEC_GUIDE,
-    welcome: Welcome, WELCOME_GREET
+    welcome: Welcome, WELCOME_GREET, intro: Intro, INTRO_CLIP
   };
 }
 
@@ -7451,6 +7456,139 @@ const Welcome = {
   }
 };
 
+/* ══════════ v1.4.12 — 경량 홈페이지 오프닝 (피키(PICKY) 단독 5초 클립 1종 고정 · 첫 방문 1회 자동 + 다시 보기) ══════════
+   대표님 최종 지시: 홈페이지 오프닝은 피키 단독으로 집중, 나머지 시안(B·C·픽몬 단독)은 쇼츠·릴스용. */
+const INTRO_CLIP = { key: 'picky', src: 'assets/intro-picky.mp4', label: '피키(PICKY) 단독' };
+const INTRO_KEY_SEEN = 'mp_intro_seen';
+
+const Intro = {
+  open: false, reason: '', deferredWelcome: false, playAttempts: 0, playFails: 0,
+
+  isOpen(){ return !!this.open; },
+  seen(){ return LS.get(INTRO_KEY_SEEN) === '1'; },
+
+  /* 첫 방문(!mp_intro_seen)이면 자동으로 연다 — init()에서 호출, 열렸으면 true */
+  openOnLoad(){
+    if (this.seen()) return false;
+    return this.show('load');
+  },
+
+  show(reason){
+    const ov = $('#introOverlay'); if (!ov) return false;
+    const v = $('#introVideo'); if (!v) return false;
+    const clip = INTRO_CLIP;
+    this.reason = reason || 'replay';
+    this.deferredWelcome = (this.reason === 'load');
+    this.open = true;
+    ov.hidden = false;
+    ov.dataset.clip = clip.key;
+    document.body.classList.add('intro-open');
+    /* 오프닝이 열려 있는 동안 환영 음성 오버레이·웰컴 TTS 가 겹쳐 울리지 않게 정리 */
+    try { if (typeof Welcome !== 'undefined' && Welcome.isOpen()) Welcome.skip(false); } catch(e){}
+    try { if (typeof TTS !== 'undefined') TTS.cancel(); } catch(e){}
+    try { v.pause(); } catch(e){}
+    v.src = clip.src;
+    v.muted = true;
+    try { v.currentTime = 0; } catch(e){}
+    try { v.load(); } catch(e){}
+    this.setSoundUI(false);
+    this.setPlayHint(false);
+    this.tryPlay();
+    return true;
+  },
+
+  tryPlay(){
+    const v = $('#introVideo'); if (!v) return;
+    this.playAttempts++;
+    let pr = null;
+    try { pr = v.play(); } catch(e){ pr = null; }
+    if (pr && typeof pr.then === 'function'){
+      pr.then(() => { this.setPlayHint(false); }).catch(() => {
+        /* 자동 재생이 막힌 브라우저 — 가운데 ▶ 버튼으로 한 번에 재생 */
+        this.playFails++;
+        this.setPlayHint(true);
+      });
+    }
+  },
+
+  setPlayHint(on){ const b = $('#introPlayBtn'); if (b) b.hidden = !on; },
+
+  setSoundUI(on){
+    const b = $('#introSoundBtn'); if (!b) return;
+    b.textContent = on ? '🔊 소리 끄기' : '🔇 소리 켜기';
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    b.classList.toggle('is-on', !!on);
+  },
+
+  toggleSound(){
+    const v = $('#introVideo'); if (!v || !this.open) return;
+    v.muted = !v.muted;
+    this.setSoundUI(!v.muted);
+    if (!v.muted && v.paused) this.tryPlay();
+  },
+
+  tapPlay(){
+    const v = $('#introVideo'); if (!v) return;
+    this.setPlayHint(false);
+    try { if (v.paused) v.play(); } catch(e){}
+  },
+
+  /* 오프닝 닫기 — 즉시 첫 방문 기록(mp_intro_seen) 저장 후 메인 화면으로 */
+  close(reason){
+    if (!this.open) return;
+    const why = reason || 'skip';
+    const v = $('#introVideo'); if (v){ try { v.pause(); } catch(e){} }
+    const ov = $('#introOverlay'); if (ov) ov.hidden = true;
+    document.body.classList.remove('intro-open');
+    LS.set(INTRO_KEY_SEEN, '1');
+    const wasLoad = this.deferredWelcome;
+    this.open = false;
+    this.deferredWelcome = false;
+    this.setPlayHint(false);
+    if (why === 'start'){
+      /* “지금 면접 시작하기 →” — 환영 대화를 건너뛰고 바로 직무 선택(메인 화면)으로 */
+      this.scrollToStart();
+      return;
+    }
+    /* 첫 방문에서 오프닝이 끝나거나 건너뛰면 기존 환영 인사(웰컴 TTS) 흐름을 이어서 시작 */
+    if (wasLoad){
+      try { if (typeof Welcome !== 'undefined' && !Welcome.isOpen()) Welcome.start(); } catch(e){}
+    }
+  },
+
+  scrollToStart(){
+    try {
+      const sec = document.getElementById('qsTitle') || document.getElementById('jobCats');
+      if (sec && sec.scrollIntoView) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } catch(e){}
+  },
+
+  replay(){ return this.show('replay'); }
+};
+
+function bindIntro(){
+  const ov = $('#introOverlay');
+  if (ov){
+    ov.addEventListener('click', e => {
+      if (e.target.closest('#introSkipBtn')){ e.stopPropagation(); Intro.close('skip'); return; }
+      if (e.target.closest('#introStartBtn')){ e.stopPropagation(); Intro.close('start'); return; }
+      if (e.target.closest('#introSoundBtn')){ e.stopPropagation(); Intro.toggleSound(); return; }
+      if (e.target.closest('#introPlayBtn')){ e.stopPropagation(); Intro.tapPlay(); return; }
+    });
+  }
+  const v = $('#introVideo');
+  if (v){
+    v.addEventListener('ended', () => { if (Intro.isOpen()) Intro.close('ended'); });
+    v.addEventListener('playing', () => { Intro.setPlayHint(false); });
+  }
+  const rb = $('#btnIntroReplay');
+  if (rb) rb.addEventListener('click', e => { e.preventDefault(); Intro.replay(); });
+  document.addEventListener('keydown', e => {
+    if (!Intro.isOpen()) return;
+    if (e.key === 'Escape'){ e.preventDefault(); Intro.close('skip'); }
+  });
+}
+
 function bindWelcome(){
   const ov = $('#welcomeOverlay'); if (!ov) return;
   ov.addEventListener('click', e => {
@@ -7468,6 +7606,7 @@ function bindWelcome(){
   bindExecHero();
   bindExecSheet();
   bindWelcome();
+  bindIntro();
 })();
 
 
