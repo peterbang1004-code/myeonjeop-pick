@@ -28,7 +28,7 @@
   <div class="topbar-in">
     <div class="brand">
       <div class="wordmark"><span class="wm-mascot" aria-hidden="true"><img src="assets/pickmon.png" alt="" draggable="false"></span>면접픽<span class="on">PICK</span></div>
-      <div class="tagline">당신의 면접을 켜다 <span class="ver-badge" id="verBadge" title="앱 버전" aria-label="앱 버전 v1.4.11">v1.4.11</span></div>
+      <div class="tagline">당신의 면접을 켜다 <span class="ver-badge" id="verBadge" title="앱 버전" aria-label="앱 버전 v1.4.12">v1.4.12</span></div>
     </div>
     <div class="dial" id="dial" aria-hidden="true">
       <span class="dial-lamp"></span>
@@ -51,7 +51,10 @@
         <div class="hero-aura" aria-hidden="true"></div>
         <div class="hero-rings" aria-hidden="true"><i></i><i></i><i></i></div>
         <div class="hero-copy">
-          <div class="hero-badge"><span class="hb-lamp" aria-hidden="true"></span><span>MYEONJEOP <b>PICK</b></span><em>AI 면접 슈퍼앱</em></div>
+          <div class="hero-top">
+            <div class="hero-badge"><span class="hb-lamp" aria-hidden="true"></span><span>MYEONJEOP <b>PICK</b></span><em>AI 면접 슈퍼앱</em></div>
+            <button type="button" class="intro-replay" id="btnIntroReplay" aria-label="면접픽 오프닝 영상 다시 보기">🎬 오프닝</button>
+          </div>
           <h1 class="hero-title">말하듯 면접 보고,<br><span class="hero-grad">1초 만에 픽(PICK) 받기.</span></h1>
           <p class="hero-sub">직무만 톡 고르면 바로 시작. <b>“삼성전자 면접인데 질문 10개 집중 해줘”</b>처럼 말하면 회사명·문항 수까지 알아듣는 <b>AI 코치 피키</b>가 바로 시작해요. <b>빨간 🎤 버튼 한 번</b>으로 말하면 글이 되고 내 목소리도 녹음되고 — 질문→답변→코칭→다음 질문이 <b>핸즈프리</b>로 자동 진행됩니다. 키보드 타자 0%, 전부 말로 조작하세요.</p>
           <div class="hero-pills" aria-hidden="true">
@@ -488,6 +491,23 @@
       </button>
     </div>
     <div class="sheet-body" id="lecBody"></div>
+  </div>
+</div>
+
+<!-- ══ v1.4.12 경량 홈페이지 오프닝 — A·B·C 5초 클립 (첫 방문 1회 자동 · 🎬 오프닝 버튼으로 다시 보기) ══ -->
+<div class="intro-overlay" id="introOverlay" hidden>
+  <div class="intro-stage" id="introStage" role="dialog" aria-modal="true" aria-label="면접픽 오프닝">
+    <video class="intro-video" id="introVideo" muted playsinline preload="auto" x-webkit-airplay="deny" disablepictureinpicture aria-hidden="true"></video>
+    <div class="intro-shade" aria-hidden="true"></div>
+    <div class="intro-top">
+      <span class="intro-brand" aria-hidden="true"><i class="ib-dot"></i>MYEONJEOP <b>PICK</b></span>
+      <button type="button" class="intro-skip" id="introSkipBtn" aria-label="오프닝 건너뛰기">건너뛰기 ✕</button>
+    </div>
+    <button type="button" class="intro-play" id="introPlayBtn" hidden aria-label="오프닝 재생">▶</button>
+    <div class="intro-bottom">
+      <button type="button" class="intro-sound" id="introSoundBtn" aria-pressed="false">🔇 소리 켜기</button>
+      <button type="button" class="intro-start" id="introStartBtn">지금 면접 시작하기 →</button>
+    </div>
   </div>
 </div>
 

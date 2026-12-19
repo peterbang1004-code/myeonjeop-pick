@@ -1,11 +1,11 @@
-/* 면접픽 웹 v1.4.11 — 앱 셸 Network-First 캐시 (서비스 워커) */
-const CACHE = 'myeonjeop-pick-web-v1.4.11';
+/* 면접픽 웹 v1.4.12 — 앱 셸 Network-First 캐시 (서비스 워커) */
+const CACHE = 'myeonjeop-pick-web-v1.4.12';
 const CORE = [
   './', './index.html', './styles.css', './app.js',
   './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png',
   './assets/picky-coach.png', './assets/pickmon.png', './assets/exec-male.png', './assets/exec-female.png'
 ];
-/* v1.4.11 — 앱 셸(index.html·app.js·styles.css·./)은 항상 Network-First:
+/* v1.4.12 — 앱 셸(index.html·app.js·styles.css·./)은 항상 Network-First:
    네트워크 성공 시 최신본 즉시 사용 + 캐시 갱신, 오프라인일 때만 캐시 폴백 */
 const NETWORK_FIRST = ['./', './index.html', './app.js', './styles.css', './manifest.webmanifest'];
 
@@ -65,12 +65,12 @@ self.addEventListener('fetch', event => {
     return;
   }
 
-  /* 오디오 등 정적 자산은 캐시 우선 */
+  /* 오디오·오프닝 클립 등 정적 자산은 캐시 우선 (v1.4.12: intro-*.mp4 는 CORE 프리캐시에 넣지 않고 첫 재생 때만 캐시) */
   event.respondWith(
     caches.match(req, { ignoreSearch: true }).then(hit => {
       if (hit) return hit;
       return fetch(req).then(res => {
-        if (res && res.ok && url.pathname.endsWith('.mp3')){
+        if (res && res.ok && (url.pathname.endsWith('.mp3') || url.pathname.endsWith('.mp4'))){
           const copy = res.clone();
           caches.open(CACHE).then(c => c.put(req, copy)).catch(() => {});
         }
