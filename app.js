@@ -428,7 +428,7 @@ function addMessage(who, text, isTail){
   const whoLabel = (who === 'me' ? '나' : (ai.mode === 'exec' ? (ai.lang === 'en' ? 'AI interviewer · Peter Bang Executive Guide' : 'AI 임원 면접관 · Peter Bang Executive Guide') : ('AI 면접관 · ' + PERSONAS[ai.persona].short))) + (isTail ? ' · 꼬리질문' : '');
   wrap.innerHTML = `<div class="msg-who">${esc(whoLabel)}</div><div class="bubble">${esc(text)}</div>`;
   if (who === 'ai' && !isTail && ai.mode === 'exec' && ai.execQueue && ai.execQueue[ai.stage]){
-    wrap.insertAdjacentHTML('beforeend', execRubricHTML(ai.execQueue[ai.stage]));
+    wrap.insertAdjacentHTML('beforeend', execRubricHTML(ai.execQueue[ai.stage], ai.stage));
   }
   chat.appendChild(wrap);
   setTimeout(() => { wrap.scrollIntoView({ behavior:'smooth', block:'nearest' }); }, 30);
@@ -2208,7 +2208,7 @@ const TTS = {
             if (v) u.voice = v;
             u.rate = lang === 'en' ? 1.0 : 1.02;
             u.pitch = gender === 'female' ? 1.12 : 0.82;
-            u.onstart = () => { started = true; if (startGuard){ clearTimeout(startGuard); startGuard = null; } };
+            u.onstart = () => { started = true; if (startGuard){ clearTimeout(startGuard); startGuard = null; } try { if (typeof SmartBarge !== 'undefined') SmartBarge.onUtterStart(); } catch(e){} };
             u.onend = () => {
               if (done || seq !== this._seq) return;
               if (chunkTimer){ clearTimeout(chunkTimer); chunkTimer = null; }
@@ -2439,11 +2439,20 @@ function modelSimChunks(text, en){
   }
   return fin.length ? fin : [t];
 }
-function setSimBar(on, en){
+function setSimBar(on, en, kind){
   const bar = $('#simBar');
   if (!bar) return;
   bar.hidden = !on;
-  bar.textContent = en ? (BARGE_MIC_WATCH ? SIM_BAR_TEXT_EN : SIM_BAR_TEXT_TAP_EN) : (BARGE_MIC_WATCH ? SIM_BAR_TEXT_KO : SIM_BAR_TEXT_TAP_KO);
+  if (!on) return;
+  const k = (kind || ModelSim.kind || 'sample');
+  const T = {
+    sample: BARGE_MIC_WATCH ? (en ? SIM_BAR_TEXT_EN : SIM_BAR_TEXT_KO) : (en ? SIM_BAR_TEXT_TAP_EN : SIM_BAR_TEXT_TAP_KO),
+    coach: BARGE_MIC_WATCH ? (en ? "🔊 Playing the coaching · say 'stop' or tap to stop" : "🔊 코칭을 들려드리는 중 · '그만' 말하거나 탭하면 멈춤")
+                           : (en ? '🔊 Playing the coaching · tap to stop' : '🔊 코칭을 들려드리는 중 · 탭하면 멈춤'),
+    qvar: BARGE_MIC_WATCH ? (en ? "🔊 Reading the question types · say 'stop' or tap to stop" : "🔊 질문 유형을 들려드리는 중 · '그만' 말하거나 탭하면 멈춤")
+                          : (en ? '🔊 Reading the question types · tap to stop' : '🔊 질문 유형을 들려드리는 중 · 탭하면 멈춤')
+  };
+  bar.textContent = T[k] || T.sample;
   bar.classList.toggle('is-en', !!en);
 }
 function haltModelSim(){
@@ -2452,7 +2461,8 @@ function haltModelSim(){
   setSimBar(false, ModelSim.en);
   return was;
 }
-/* “모범답안을 직접 들려드릴게요.” 멘트 후 모범답안 전문을 문장 단위 TTS로 실제 시뮬레이션 */
+/* “모범답안을 직접 들려드릴게요.” 멘트 후 모범답안 전문을 문장 단위 TTS로 실제 시뮬레이션
+   v1.4.9 — opt.intro 로 첫 멘트를 바꿀 수 있다(“다른 모범답안을 들려드릴게요.”) */
 function simulateModelAnswer(modelText, opt){
   const room = $('#aiRoom'); if (!room || room.hidden) return false;
   const text = String(modelText || '').replace(/\s+/g, ' ').trim();
@@ -2465,16 +2475,54 @@ function simulateModelAnswer(modelText, opt){
   if (Rec.active) Rec.cancel();
   ModelSim.token += 1;
   const token = ModelSim.token;
-  ModelSim.active = true; ModelSim.model = text; ModelSim.lang = en ? 'en' : 'ko'; ModelSim.en = en;
+  ModelSim.active = true; ModelSim.kind = 'sample'; ModelSim.model = text; ModelSim.lang = en ? 'en' : 'ko'; ModelSim.en = en;
   ModelSim.chunks = modelSimChunks(text, en); ModelSim.idx = 0;
   ai.preview = true; ai.phase = 'coaching';
   Flow.state = 'preview';
-  setSimBar(true, en);
+  setSimBar(true, en, 'sample');
   setFlowStrip('preview', en ? "🔊 Playing the model answer — say 'stop' or tap the bar to stop"
                              : "🔊 모범답안을 들려드리는 중 · '그만'이라고 말하거나 바를 누르면 멈춰요");
   setRobotMood('speaking');
-  const intro = en ? "I'll read the model answer out loud for you." : '모범답안을 직접 들려드릴게요.';
+  const intro = (opt && opt.intro) ? String(opt.intro) : (en ? "I'll read the model answer out loud for you." : '모범답안을 직접 들려드릴게요.');
   const seq = [intro].concat(ModelSim.chunks);
+  const step = i => {
+    if (!ModelSim.active || ModelSim.token !== token) return;
+    if (i >= seq.length){ finishModelSim(token); return; }
+    ModelSim.idx = i;
+    TTS.speak(seq[i], { lang: ModelSim.lang, gender: voiceGender, force: !audioMuted }).then(() => {
+      if (!ModelSim.active || ModelSim.token !== token) return;
+      setTimeout(() => { if (ModelSim.active && ModelSim.token === token) step(i + 1); }, 30);
+    });
+  };
+  step(0);
+  return true;
+}
+/* v1.4.9 — 코칭 음성(의도·전략 / 질문 유형 / 루브릭의 모범답안 듣기)을 재생한다.
+   모범답안 미리보기처럼 ai.phase·ai.preview 를 바꾸지 않고, 끝나면 하던 답변 단계로 자연스럽게 돌아간다. */
+function speakCoachScript(text, opt){
+  const room = $('#aiRoom'); if (!room || room.hidden) return false;
+  const t = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!t) return false;
+  const en = (opt && opt.lang === 'en') || ai.lang === 'en';
+  const kind = (opt && opt.kind) || 'coach';
+  try { TTS.cancel(); } catch(e){}
+  try { Flow._clear(); } catch(e){}
+  try { stopModelAudio(); } catch(e){}
+  try { $('#qAudio').pause(); } catch(e){}
+  if (Rec.active) Rec.cancel();
+  try { if (typeof SmartBarge !== 'undefined') SmartBarge.release(); } catch(e){}
+  ModelSim.token += 1;
+  const token = ModelSim.token;
+  const inPreview = !!(ai.phase === 'coaching' && ai.preview);
+  ModelSim.active = true; ModelSim.kind = kind; ModelSim.model = t; ModelSim.lang = en ? 'en' : 'ko'; ModelSim.en = en;
+  ModelSim.chunks = modelSimChunks(t, en); ModelSim.idx = 0;
+  Flow.state = inPreview ? 'preview' : 'coach';
+  setSimBar(true, en, kind);
+  setFlowStrip(inPreview ? 'preview' : 'coach', en ? "🔊 Playing the coaching — say 'stop' or tap the bar to stop"
+                                                   : "🔊 코칭을 들려드리는 중 · '그만'이라고 말하거나 바를 누르면 멈춰요");
+  setRobotMood('speaking');
+  const intro = (opt && opt.intro) ? String(opt.intro) : (en ? 'Let me explain the coaching point.' : '코칭 내용을 알려드릴게요.');
+  const seq = intro ? [intro].concat(ModelSim.chunks) : ModelSim.chunks;
   const step = i => {
     if (!ModelSim.active || ModelSim.token !== token) return;
     if (i >= seq.length){ finishModelSim(token); return; }
@@ -2489,21 +2537,40 @@ function simulateModelAnswer(modelText, opt){
 }
 function finishModelSim(token){
   if (!ModelSim.active || ModelSim.token !== token) return;
+  const kind = ModelSim.kind || 'sample';
   ModelSim.active = false;
   const en = ModelSim.en;
-  setSimBar(false, en);
-  if (ai.phase !== 'coaching' || !ai.preview) return;
-  const doneMsg = en ? 'That was the model answer — say “next question” or answer it yourself.'
-                     : '모범답안 시뮬레이션이 끝났어요 — “다음 질문”이라고 말하거나 직접 답해 보세요.';
-  if (handsFree && !Flow.paused){
-    Flow.state = 'listening';
-    setFlowStrip('listening', '🎙️ ' + doneMsg);
-    setRobotMood('answering');
-    Rec.start('answer');
-  } else {
-    Flow.state = 'idle';
-    setFlowStrip('idle', '📖 ' + doneMsg);
-    setRobotMood('idle');
+  setSimBar(false, en, kind);
+  if (ai.phase === 'coaching' && ai.preview){
+    const doneMsg = (kind === 'sample')
+      ? (en ? 'That was the model answer — say “next question” or answer it yourself.'
+            : '모범답안 시뮬레이션이 끝났어요 — “다음 질문”이라고 말하거나 직접 답해 보세요.')
+      : (en ? 'Coaching finished — say “next question” or answer it yourself.'
+            : '코칭을 마쳤어요 — “다음 질문”이라고 말하거나 직접 답해 보세요.');
+    if (handsFree && !Flow.paused){
+      Flow.state = 'listening';
+      setFlowStrip('listening', '🎙️ ' + doneMsg);
+      setRobotMood('answering');
+      Rec.start('answer');
+    } else {
+      Flow.state = 'idle';
+      setFlowStrip('idle', '📖 ' + doneMsg);
+      setRobotMood('idle');
+    }
+    return;
+  }
+  if (ai.phase === 'answering'){
+    /* v1.4.9 — 루브릭의 🔊 의도·전략 / 🔊 모범답안 / 질문 유형 듣기 뒤 답변 단계로 복귀 */
+    if (handsFree && !Flow.paused){
+      Flow.state = 'listening';
+      setFlowStrip('listening', en ? '🎙️ Listening — answer whenever you are ready' : '🎙️ 이어서 답해 보세요 — 준비되면 말씀해 주세요');
+      setRobotMood('answering');
+      Rec.start('answer', { fast: true });
+    } else {
+      Flow.state = 'idle';
+      setFlowStrip('idle', en ? '✏️ Now answer the question' : '✏️ 이제 답해 보세요');
+      setRobotMood('idle');
+    }
   }
 }
 /* v1.4.5 — VAD 에코 오작동으로 끊긴 모범답안 시뮬레이션을 중단된 청크부터 이어서 재생 */
@@ -2516,7 +2583,7 @@ function resumeModelSim(fromIdx){
   try { Flow._clear(); } catch(e){}
   Flow.state = 'preview';
   ai.preview = true; ai.phase = 'coaching';
-  setSimBar(true, en);
+  setSimBar(true, en, ModelSim.kind || 'sample');
   setFlowStrip('preview', en ? "🔊 Playing the model answer — say 'stop' or tap the bar to stop"
                              : "🔊 모범답안을 들려드리는 중 · '그만'이라고 말하거나 바를 누르면 멈춰요");
   setRobotMood('speaking');
@@ -2534,13 +2601,17 @@ function resumeModelSim(fromIdx){
 }
 /* “그만”·“이제 그만 듣고 싶어” 또는 상태 바 탭 → 즉시 시뮬레이션 TTS를 끊고 대기 상태로 */
 function stopModelSimulation(opt){
+  const kind = ModelSim.kind || 'sample';
   const was = haltModelSim();
   if (!was) return false;
   try { TTS.stop(); } catch(e){}
   const en = ModelSim.en;
   if (ai.phase === 'coaching' && ai.preview){
-    const msg = en ? 'Model answer stopped — say “next question” or answer it yourself.'
-                   : '모범답안 시뮬레이션을 멈췄어요 — “다음 질문”이라고 말하거나 직접 답해 보세요.';
+    const msg = (kind === 'sample')
+      ? (en ? 'Model answer stopped — say “next question” or answer it yourself.'
+            : '모범답안 시뮬레이션을 멈췄어요 — “다음 질문”이라고 말하거나 직접 답해 보세요.')
+      : (en ? 'Coaching stopped — say “next question” or answer it yourself.'
+            : '코칭을 멈췄어요 — “다음 질문”이라고 말하거나 직접 답해 보세요.');
     if (handsFree && !Flow.paused && !(opt && opt.noListen)){
       Flow.state = 'listening';
       setFlowStrip('listening', '🎙️ ' + msg);
@@ -2551,8 +2622,182 @@ function stopModelSimulation(opt){
       setFlowStrip('idle', '📖 ' + msg);
       setRobotMood('idle');
     }
+    return true;
+  }
+  if (ai.phase === 'answering'){
+    const msg = en ? 'Stopped — go ahead and answer whenever you are ready.' : '멈췄어요 — 준비되면 답해 보세요.';
+    if (handsFree && !Flow.paused && !(opt && opt.noListen)){
+      Flow.state = 'listening';
+      setFlowStrip('listening', '🎙️ ' + msg);
+      setRobotMood('answering');
+      Rec.start('answer', { fast: true });
+    } else {
+      Flow.state = 'idle';
+      setFlowStrip('idle', '✏️ ' + msg);
+      setRobotMood('idle');
+    }
   }
   return true;
+}
+/* v1.4.9 — “다른 모범답안 / 또 다른 거 없어?”: 새 변주를 만들어 화면에 표시하고 즉시 들려준다 */
+function nextModelAnswerNow(){
+  const room = $('#aiRoom'); if (!room || room.hidden) return false;
+  if (!(ai.phase === 'coaching' && ai.preview && $('#coachPreview'))) return showModelAnswerNow({ advance: true });
+  const it = roomSampleItem(); if (!it) return false;
+  const en = ai.lang === 'en';
+  const v = SampleGen.next(it, ai.lang);
+  if (!v) return false;
+  paintPreviewSample(v);
+  if (ai.mode === 'exec'){ const rb = rubricElByIdx(ai.stage); if (rb) paintRubricSample(rb, v); }
+  simulateModelAnswer(v.text, { lang: ai.lang, intro: en ? 'Here is another model answer.' : '다른 모범답안을 들려드릴게요.' });
+  return true;
+}
+/* v1.4.9 — 면접관의 의도·답변 전략·주의할 점 음성 코칭 */
+function speakCoachGuide(kind){
+  const room = $('#aiRoom'); if (!room || room.hidden) return false;
+  const it = roomSampleItem(); if (!it) return false;
+  const en = ai.lang === 'en';
+  const script = (kind === 'intent') ? coachIntentScript(it, en)
+               : (kind === 'strategy') ? coachStrategyScript(it, en)
+               : coachIntentStrategyScript(it, en);
+  if (!script){
+    Robot.say(en ? 'There is no coaching note for this question.' : '이 질문에는 아직 코칭 내용이 없어요.', { speak: false, ms: 3500 });
+    return false;
+  }
+  const intro = (kind === 'intent') ? (en ? 'Let me explain what the interviewer is really asking.' : '면접관의 의도와 핵심 전략을 알려드릴게요.')
+              : (kind === 'strategy') ? (en ? 'Here is the answer strategy and what to watch out for.' : '답변 전략과 주의할 점을 알려드릴게요.')
+              : (en ? 'Let me walk through the intent, strategy and pitfalls.' : '면접관의 의도와 답변 전략, 주의할 점을 함께 알려드릴게요.');
+  if (!(ai.phase === 'coaching' && ai.preview) && ai.mode === 'exec'){
+    const rb = rubricElByIdx(ai.stage);
+    if (rb){ rb.open = true; try { rb.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch(e){} }
+  }
+  speakCoachScript(script, { kind: 'coach', intro });
+  return true;
+}
+/* v1.4.9 — “이런 질문은 어떤 식으로 해?”: 같은 의도의 질문 유형(기본·압박·꼬리·실전)을 화면에 펼치고 음성으로 들려준다 */
+function speakQvarHelp(onlyIdx){
+  const room = $('#aiRoom'); if (!room || room.hidden) return false;
+  const it = roomSampleItem(); if (!it) return false;
+  const en = ai.lang === 'en';
+  const qvs = Array.isArray(it.qVariants) ? it.qVariants : [];
+  if (qvs.length <= 1){
+    Robot.say(en ? 'This is the standard type. In the Executive track you can hear pressure and follow-up variants of the same intent.'
+                 : '이 질문은 기본형이에요. 경력직·임원 스페셜 면접에서 같은 의도의 압박형·꼬리질문 유형을 들어보실 수 있어요.', { speak: false, ms: 4500 });
+  }
+  const sel = (onlyIdx != null) ? onlyIdx : 0;
+  if (ai.mode === 'exec'){
+    const rb = rubricElByIdx(ai.stage);
+    if (rb){ rb.open = true; paintRubricQvar(rb, sel); try { rb.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch(e){} }
+  } else if ($('#coachPreview')){
+    paintPreviewQvar(sel);
+  }
+  const script = coachQvarScript(it, en, onlyIdx);
+  if (!script) return false;
+  const intro = (onlyIdx != null) ? (en ? 'Here is that type of question.' : '요청하신 유형의 질문을 들려드릴게요.')
+                                  : (en ? 'Here are the question types that share the same intent.' : '같은 의도의 다른 질문 유형을 들려드릴게요.');
+  speakCoachScript(script, { kind: 'qvar', intro });
+  return true;
+}
+/* v1.4.9 — 루브릭 · 미리보기 카드의 버튼(이벤트 위임) → 음성/변주 동작 */
+function buildPreviewSampleHTML(it, lang, variant){
+  const en = lang === 'en';
+  const bases = SampleGen.bases(it, lang);
+  const qvs = (it && Array.isArray(it.qVariants) && it.qVariants.length) ? it.qVariants : [{ type: en ? 'Standard' : '기본형', text: (it && it.q) || '' }];
+  const chips = bases.length > 1 ? bases.map((b, bi) => `<button type="button" class="cp-chip${variant.base === bi && !variant.frame ? ' is-on' : ''}" data-cp-act="sample-base" data-cp-base="${bi}" aria-label="${esc((en ? 'Sample ' : '예시 ') + (bi + 1))}">${bi + 1}</button>`).join('') : '';
+  const qchips = qvs.length > 1 ? qvs.map((q, qi) => `<button type="button" class="cp-chip qv${qi === 0 ? ' is-on' : ''}" data-cp-act="qv" data-cp-qv="${qi}">${esc(q.type || (en ? 'Type ' + (qi + 1) : '유형 ' + (qi + 1)))}</button>`).join('') : '';
+  return `
+        <div class="cp-sample-bar"><span class="cp-sample-label">${esc(variant.label || '')}</span>${chips ? `<span class="cp-sample-chips">${chips}</span>` : ''}</div>
+        <p>${esc(variant.text)}</p>
+        <div class="cp-sample-btns" role="group" aria-label="${en ? 'Model answer controls' : '모범답안 음성·변주'}">
+          <button type="button" class="btn btn-ghost btn-sm" data-cp-act="listen-sample">🔊 ${en ? 'Sample' : '모범답안'}</button>
+          <button type="button" class="btn btn-ghost btn-sm" data-cp-act="next-sample">🔄 ${en ? 'More sample answers' : '다른 모범답안 더 보기'}</button>
+          <button type="button" class="btn btn-ghost btn-sm" data-cp-act="listen-intent">🔊 ${en ? 'Intent · Strategy' : '의도·전략'}</button>
+          ${qchips ? `<button type="button" class="btn btn-ghost btn-sm" data-cp-act="qvar-open">🔀 ${en ? 'Question types' : '질문 유형'}</button>` : ''}
+        </div>
+        ${qchips ? `<div class="cp-qvar" hidden><div class="cp-qvar-head"><b>🔀 ${en ? 'Same intent, different question types' : '같은 의도, 다른 질문 유형'}</b></div><div class="cp-qvar-chips">${qchips}</div><div class="cp-qvar-text">${esc((qvs[0] && qvs[0].text) || '')}</div><div class="cp-qvar-btns"><button type="button" class="btn btn-ghost btn-sm" data-cp-act="qv-listen">🔊 ${en ? 'Hear this type' : '이 질문 듣기'}</button><button type="button" class="btn btn-ghost btn-sm" data-cp-act="qv-all">🔊 ${en ? 'Hear all types' : '유형별 질문 모두 듣기'}</button></div></div>` : ''}`;
+}
+function handleCoachUIAction(btn){
+  if (!btn) return false;
+  const erAct = btn.getAttribute('data-er-act');
+  const cpAct = btn.getAttribute('data-cp-act');
+  const act = erAct || cpAct;
+  if (!act) return false;
+  const isPreview = !!cpAct;
+  const en = ai.lang === 'en';
+  if (act === 'sample-base'){
+    const bi = Number(isPreview ? btn.getAttribute('data-cp-base') : btn.getAttribute('data-sample-base')) || 0;
+    if (isPreview){
+      const it = roomSampleItem();
+      const v = SampleGen.selectBase(it, ai.lang, bi);
+      paintPreviewSample(v);
+      if (ai.mode === 'exec'){ const rb = rubricElByIdx(ai.stage); if (rb) paintRubricSample(rb, v); }
+    } else {
+      const rb = btn.closest('.exec-rubric');
+      const idx = Number(rb && rb.getAttribute('data-er-idx'));
+      const it = execItemByIdx(idx); if (!it) return false;
+      const v = SampleGen.selectBase(it, ai.lang, bi);
+      paintRubricSample(rb, v);
+    }
+    return true;
+  }
+  if (act === 'next-sample'){
+    if (isPreview) return nextModelAnswerNow();
+    const rb = btn.closest('.exec-rubric');
+    const idx = Number(rb && rb.getAttribute('data-er-idx'));
+    const it = execItemByIdx(idx); if (!it) return false;
+    const v = SampleGen.next(it, ai.lang);
+    if (!v) return false;
+    paintRubricSample(rb, v);
+    if (ai.stage === idx && ai.phase === 'coaching' && ai.preview && $('#coachPreview')) paintPreviewSample(v);
+    speakCoachScript(v.text, { kind: 'sample', intro: en ? 'Here is another model answer.' : '다른 모범답안을 들려드릴게요.' });
+    return true;
+  }
+  if (act === 'listen-sample'){
+    if (ai.phase === 'coaching' && ai.preview && $('#coachPreview')){
+      const it = roomSampleItem();
+      const v = it ? SampleGen.current(it, ai.lang) : null;
+      if (v){ simulateModelAnswer(v.text, { lang: ai.lang }); return true; }
+    }
+    const rb = btn.closest('.exec-rubric');
+    let it = null;
+    if (rb) it = execItemByIdx(Number(rb.getAttribute('data-er-idx')));
+    else it = roomSampleItem();
+    const v = it ? SampleGen.current(it, ai.lang) : null;
+    if (!v) return false;
+    speakCoachScript(v.text, { kind: 'sample', intro: en ? "I'll read the model answer out loud for you." : '모범답안을 직접 들려드릴게요.' });
+    return true;
+  }
+  if (act === 'listen-intent'){ return speakCoachGuide('intentstrategy'); }
+  if (act === 'qvar-open'){
+    if (isPreview){
+      const card = btn.closest('#coachPreview');
+      const box = card && card.querySelector('.cp-qvar');
+      if (box && box.hidden){ box.hidden = false; paintPreviewQvar(0); try { box.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch(e){} }
+      else if (box){ box.hidden = true; }
+      return true;
+    }
+    const rb = btn.closest('.exec-rubric'); if (!rb) return false;
+    const box = rb.querySelector('.er-qvar');
+    if (box && box.hidden){ box.hidden = false; paintRubricQvar(rb, 0); try { box.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch(e){} }
+    else if (box){ box.hidden = true; }
+    return true;
+  }
+  if (act === 'qv'){
+    const qi = Number(isPreview ? btn.getAttribute('data-cp-qv') : btn.getAttribute('data-qv')) || 0;
+    if (isPreview) paintPreviewQvar(qi);
+    else paintRubricQvar(btn.closest('.exec-rubric'), qi);
+    return true;
+  }
+  if (act === 'qv-listen' || act === 'qv-all'){
+    const box = btn.closest(isPreview ? '#coachPreview' : '.exec-rubric');
+    let sel = 0;
+    if (box){
+      const cur = box.querySelector('.er-chip.qv.is-on, .cp-chip.qv.is-on');
+      if (cur) sel = Number(cur.getAttribute('data-qv') || cur.getAttribute('data-cp-qv') || 0);
+    }
+    return speakQvarHelp(act === 'qv-listen' ? sel : null);
+  }
+  return false;
 }
 
 /* ── AI 발화 중 실시간 중단(Barge-in) v1.4.5 — VAD(onspeechstart) 0.1초 컷 + 키워드 감시 + 일반 발화 캡처 + 원탭 중단 바 ── */
@@ -2726,7 +2971,7 @@ const BargeIn = {
       if (t.replace(/\s+/g, '').length > 24) continue;
       const f = this.echoFreeText(t); if (!f) continue;
       const rc = parseRoomVoiceCommand(f);
-      if (rc && rc.intent && (rc.intent === 'roomstop' || rc.intent === 'roomnext' || rc.intent === 'sample' || rc.intent === 'roomlang' || rc.intent === 'roomjob' || rc.intent === 'roomguide' || rc.intent === 'roomstart')){
+      if (rc && rc.intent && (rc.intent === 'roomstop' || rc.intent === 'roomnext' || rc.intent === 'sample' || rc.intent === 'samplemore' || rc.intent === 'intenthelp' || rc.intent === 'strategyhelp' || rc.intent === 'qvarhelp' || rc.intent === 'roomlang' || rc.intent === 'roomjob' || rc.intent === 'roomguide' || rc.intent === 'roomstart')){
         stopCap(); this.fire(rc, f); return;
       }
       if (BARGE_HOLD_RE.test(f)){ stopCap(); this.fireHold(f); return; }
@@ -2839,7 +3084,7 @@ const BargeIn = {
       if (this.isSelfEcho(t)) continue;  /* 자기 TTS 에코 필터 */
       const rc = parseRoomVoiceCommand(t);
       if (rc && rc.intent){
-        if (!(rc.intent === 'roomstop' || rc.intent === 'roomnext' || rc.intent === 'sample' || rc.intent === 'roomlang' || rc.intent === 'roomjob' || rc.intent === 'roomguide' || rc.intent === 'roomstart')) continue;
+        if (!(rc.intent === 'roomstop' || rc.intent === 'roomnext' || rc.intent === 'sample' || rc.intent === 'samplemore' || rc.intent === 'intenthelp' || rc.intent === 'strategyhelp' || rc.intent === 'qvarhelp' || rc.intent === 'roomlang' || rc.intent === 'roomjob' || rc.intent === 'roomguide' || rc.intent === 'roomstart')) continue;
         this.fire(rc, t);
         return;
       }
@@ -2855,7 +3100,7 @@ const BargeIn = {
       if (!t) continue;
       /* 에코를 걷어낸 부분에 명령이 숨어 있으면 먼저 실행한다 (예: “지원자님의 강점을 말씀해 그만”) */
       const rc2 = parseRoomVoiceCommand(t);
-      if (rc2 && rc2.intent && (rc2.intent === 'roomstop' || rc2.intent === 'roomnext' || rc2.intent === 'sample' || rc2.intent === 'roomlang' || rc2.intent === 'roomjob' || rc2.intent === 'roomguide' || rc2.intent === 'roomstart')){
+      if (rc2 && rc2.intent && (rc2.intent === 'roomstop' || rc2.intent === 'roomnext' || rc2.intent === 'sample' || rc2.intent === 'samplemore' || rc2.intent === 'intenthelp' || rc2.intent === 'strategyhelp' || rc2.intent === 'qvarhelp' || rc2.intent === 'roomlang' || rc2.intent === 'roomjob' || rc2.intent === 'roomguide' || rc2.intent === 'roomstart')){
         this.fire(rc2, t); return;
       }
       if (BARGE_HOLD_RE.test(t)){ this.fireHold(t); return; }
@@ -2911,17 +3156,202 @@ function syncBargeUI(){
 function onTtsSpeakStart(text){
   syncBargeUI();
   try { BargeIn.onSpeakStart(text); } catch(e){}
+  try { if (typeof SmartBarge !== 'undefined') SmartBarge.onTtsStart(); } catch(e){}
 }
 function onTtsSpeakEnd(){
   syncBargeUI();
   try { BargeIn.onSpeakEnd(); } catch(e){}
+  try { if (typeof SmartBarge !== 'undefined') SmartBarge.onTtsEnd(); } catch(e){}
 }
+
+/* ═══════════════════════════════════════════════════════════════════════
+   v1.4.9 — 안드로이드 스마트 보이스 바지인 (getUserMedia + AnalyserNode 음압 감지)
+   v1.4.8 에서 안드로이드·삼성 인터넷은 SpeechRecognition 을 TTS 와 함께 켜면 오디오 포커스 충돌·
+   자기 목소리 에코 오인식으로 ‘혼자 끊고 다시 말하는’ 버퍼링 루프가 생겨 마이크 감시를 껐지만,
+   그러면 사용자가 말로 끊어도 AI 가 혼자 계속 말하는 문제가 있었다.
+   → SpeechRecognition 을 켜지 않고, echoCancellation:true 인 getUserMedia 스트림의 AnalyserNode 로
+     음압(RMS)만 초경량 감시한다.
+     · TTS(또는 질문 오디오) 시작 뒤 350ms 는 스피커 에코 기준선(echoFloor)만 측정 (컷 금지)
+     · 이후 rms > max(0.055, echoFloor × 2.5) 가 180ms 이상 연속 지속되는 ‘가까운 사람 목소리’가
+       감지된 순간에만 즉시 speechSynthesis.cancel() → 화면을 ‘듣는 중’으로 바꾸고 Rec.start() 로 직행
+     · 웰컴 인사·코치 멘트 중이면 Welcome.listen() 으로 바로 사람 말을 듣는다
+     · 바지인 컷 뒤에는 같은 문장을 다시 읽는 에코 재시도(resumeAfterVadEcho) 루프를 절대 타지 않는다
+     · getUserMedia 권한 실패·미지원이면 기존 #bargeBar(🛑 탭 중단)로 우아하게 폴백한다 (#bargeBar 는 항상 유지)
+   ═══════════════════════════════════════════════════════════════════════ */
+const SMART_BARGE = {
+  GUARD_MS: 350,   /* 발화 시작 뒤 초기 에코 기준선 측정 시간 — 이 구간에서는 끊지 않는다 */
+  SUSTAIN_MS: 180, /* 기준선 초과가 이만큼 연속 지속되어야 사람 목소리로 판정 */
+  POLL_MS: 45,     /* 음압 샘플링 간격 */
+  MIN_RMS: 0.055,  /* 절대 최소 음압 */
+  ECHO_MULT: 2.5   /* 에코 기준선 대비 배수 */
+};
+const SmartBarge = {
+  stream: null, ctx: null, src: null, analyser: null, buf: null,
+  timer: null, starting: false, armed: false, active: false, session: 0,
+  guardUntil: 0, echoFloor: 0, threshold: 0, overSince: 0, samples: 0,
+  lastRms: 0, fires: 0, reason: 'idle', denied: false, backoffUntil: 0, calibrated: false, media: false, gumCalls: 0,
+  enabled(){
+    return BARGE_ECHO_RISK && !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)
+      && !!(window.AudioContext || window.webkitAudioContext);
+  },
+  speaking(){ return !!TTS.speaking || !!this.media; },
+  alive(){ return this.speaking() || (typeof ModelSim !== 'undefined' && !!ModelSim.active); },
+  contextOpen(){
+    if (typeof Welcome !== 'undefined' && Welcome.isOpen()) return Welcome.phase !== 'listening';
+    return robotInRoom();
+  },
+  canArm(){
+    return this.enabled() && this.speaking() && this.contextOpen()
+      && !Rec.active && !Rec.starting && !robotOneShotActive
+      && !this.denied && Date.now() >= this.backoffUntil;
+  },
+  /* TTS speak 시작 훅 */
+  onTtsStart(){ this.media = false; if (!this.canArm()) return; this.arm(); },
+  onTtsEnd(){ /* 다음 tick 이 TTS 종료를 보고 스트림을 놓는다 (ModelSim 청크 사이는 유지) */ },
+  /* 질문 오디오(#qAudio) 재생 시작/종료 훅 */
+  onMediaStart(){ this.media = true; this.arm(); },
+  onMediaEnd(){ this.media = false; },
+  /* 실제 발화(onstart)가 시작된 시점에 맞춰 초기 350ms 가드를 다시 잡는다 (첫 청크에만) */
+  onUtterStart(){
+    if (!this.active || this.calibrated || this.media) return;
+    this.guardUntil = Date.now() + SMART_BARGE.GUARD_MS;
+    this.echoFloor = 0; this.overSince = 0; this.samples = 0;
+    this.threshold = SMART_BARGE.MIN_RMS;
+  },
+  arm(){
+    if (!this.canArm()) return false;
+    this.armed = true;
+    if (this.active || this.starting) return true;
+    this.starting = true;
+    const session = ++this.session;
+    let gum;
+    this.gumCalls += 1;
+    try { gum = navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
+    catch(e){ this.starting = false; this.reason = 'error:gum'; return false; }
+    Promise.resolve(gum).then(stream => {
+      if (!this.armed || session !== this.session || !this.alive()){
+        try { stream.getTracks().forEach(t => { try { t.stop(); } catch(e){} }); } catch(e){}
+        if (session === this.session) this.starting = false;
+        return;
+      }
+      this.stream = stream;
+      try {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        this.ctx = new AC();
+        this.src = this.ctx.createMediaStreamSource(stream);
+        this.analyser = this.ctx.createAnalyser();
+        this.analyser.fftSize = 1024;
+        this.analyser.smoothingTimeConstant = 0.3;
+        this.src.connect(this.analyser);
+        this.buf = new Float32Array(this.analyser.fftSize);
+        if (this.ctx.state === 'suspended'){ try { this.ctx.resume(); } catch(e){} }
+      } catch(e){
+        this.reason = 'error:analyser';
+        try { stream.getTracks().forEach(t => { try { t.stop(); } catch(e){} }); } catch(_){}
+        this.stream = null; this.starting = false;
+        return;
+      }
+      this.starting = false; this.active = true; this.calibrated = false;
+      this.samples = 0; this.echoFloor = 0; this.overSince = 0; this.lastRms = 0;
+      this.threshold = SMART_BARGE.MIN_RMS;
+      this.guardUntil = Date.now() + SMART_BARGE.GUARD_MS;
+      this.reason = 'listening';
+      clearInterval(this.timer);
+      this.timer = setInterval(() => this.tick(), SMART_BARGE.POLL_MS);
+    }).catch(err => {
+      if (session === this.session) this.starting = false;
+      const n = (err && err.name) || '';
+      this.reason = 'error:' + n;
+      if (n === 'NotAllowedError' || n === 'SecurityError') this.denied = true;
+      else this.backoffUntil = Date.now() + 5000; /* 일시 오류만 잠시 쉬고 #bargeBar 탭으로 폴백 */
+    });
+    return true;
+  },
+  readRms(){
+    if (!this.analyser) return 0;
+    try {
+      if (!this.buf || this.buf.length !== this.analyser.fftSize) this.buf = new Float32Array(this.analyser.fftSize);
+      this.analyser.getFloatTimeDomainData(this.buf);
+      let sum = 0;
+      for (let i = 0; i < this.buf.length; i++){ const v = this.buf[i]; sum += v * v; }
+      return Math.sqrt(sum / this.buf.length);
+    } catch(e){
+      try {
+        const b = new Uint8Array(this.analyser.fftSize);
+        this.analyser.getByteTimeDomainData(b);
+        let sum = 0;
+        for (let i = 0; i < b.length; i++){ const v = (b[i] - 128) / 128; sum += v * v; }
+        return Math.sqrt(sum / b.length);
+      } catch(_){ return 0; }
+    }
+  },
+  tick(){
+    if (!this.active) return;
+    if (!this.armed || !this.alive() || !this.contextOpen() || Rec.active || Rec.starting || robotOneShotActive){ this.release(); return; }
+    const now = Date.now();
+    const rms = this.readRms();
+    this.lastRms = rms;
+    this.samples += 1;
+    if (now < this.guardUntil){
+      /* 초기 350ms — 스피커 에코 기준선만 측정하고 절대 끊지 않는다 */
+      if (rms > this.echoFloor) this.echoFloor = rms;
+      this.threshold = Math.max(SMART_BARGE.MIN_RMS, this.echoFloor * SMART_BARGE.ECHO_MULT);
+      return;
+    }
+    this.calibrated = true;
+    this.threshold = Math.max(SMART_BARGE.MIN_RMS, this.echoFloor * SMART_BARGE.ECHO_MULT);
+    if (rms > this.threshold){
+      if (!this.overSince) this.overSince = now;
+      if (now - this.overSince >= SMART_BARGE.SUSTAIN_MS) this.fire();
+    } else {
+      this.overSince = 0;
+    }
+  },
+  fire(){
+    if (!this.active) return;
+    this.fires += 1;
+    this.reason = 'cut';
+    const wasWelcome = (typeof Welcome !== 'undefined' && Welcome.isOpen());
+    this.release();
+    /* 즉시 AI 발화 정지 (0ms) */
+    try { window.speechSynthesis.cancel(); } catch(e){}
+    try { TTS.stop(); } catch(e){}
+    try { Flow._clear(); } catch(e){}
+    try { $('#qAudio').pause(); } catch(e){}
+    try { stopModelAudio(); } catch(e){}
+    this.media = false;
+    if (wasWelcome){
+      /* 웰컴 인사·코치 멘트를 끊고 바로 사람 말을 듣는다 */
+      try {
+        if (Welcome.open && !Welcome.dismissed && Welcome.phase !== 'listening'){
+          Welcome.interim = ''; Welcome.finalText = '';
+          Welcome.listen();
+        }
+      } catch(e){}
+      return;
+    }
+    /* 면접방 — 무조건 사용자 말 듣기(Rec.start)로 직행. 에코 재시도 루프 없음 */
+    try { bargeInSpeak('', 'smart'); } catch(e){}
+  },
+  release(){
+    clearInterval(this.timer); this.timer = null;
+    this.session += 1;
+    if (this.stream){ try { this.stream.getTracks().forEach(t => { try { t.stop(); } catch(e){} }); } catch(e){} }
+    try { if (this.src) this.src.disconnect(); } catch(e){}
+    try { if (this.ctx && this.ctx.close) this.ctx.close(); } catch(e){}
+    this.stream = null; this.ctx = null; this.src = null; this.analyser = null; this.buf = null;
+    this.active = false; this.starting = false; this.armed = false; this.overSince = 0; this.guardUntil = 0;
+  },
+  disarm(){ this.media = false; this.release(); }
+};
+
 /* v1.4.5 — 사용자가 말을 끊었을 때(일반 발화·“잠깐”) 즉시 TTS를 멈추고 그 말을 이어받는다.
    - 질문 TTS 중: 캡처한 첫 부분을 답변 시드로 넣고 바로 마이크 ON
    - 모범답안 시뮬레이션/미리보기 중: 시뮬레이션 중단 + 직접 답변 모드로 전환하며 캡처한 부분 이어받기
    - 코칭 TTS 중: TTS만 끊고 자동 다음 질문 취소, 코칭 카드 유지 + 마이크로 다음 말·명령 받기 */
 function bargeInSpeak(text, source){
   const seed = String(text || '').trim();
+  try { if (typeof SmartBarge !== 'undefined') SmartBarge.disarm(); } catch(e){}
   try { TTS.stop(); } catch(e){}
   stopBargeInWatch(true);
   try { Flow._clear(); } catch(e){}
@@ -2952,6 +3382,7 @@ function bargeInSpeak(text, source){
 }
 /* 원탭 중단 바/마이크 탭 → 0ms 즉시 TTS.stop() + 대기 없이 마이크 ON */
 function bargeInTap(){
+  try { if (typeof SmartBarge !== 'undefined') SmartBarge.disarm(); } catch(e){}
   const wasSim = ModelSim.active;
   if (wasSim){ stopModelSimulation(); return true; }
   try { TTS.stop(); } catch(e){}
@@ -3204,6 +3635,11 @@ function parseRobotCommand(raw){
     out.company = extractCompany(text, null);
     return out;
   }
+  /* v1.4.9 — 같은 의도의 질문 유형 · 다른 모범답안 · 의도 · 전략 (면접방 전용, 홈에서는 안내) */
+  if (compact.length <= 40 && ROOM_QVAR_RE.test(text)){ out.intent = 'qvarhelp'; const qv = roomQvarTypeFromText(text); if (qv != null) out.qvar = qv; return out; }
+  if (compact.length <= 40 && ROOM_SAMPLE_MORE_RE.test(text)){ out.intent = 'samplemore'; return out; }
+  if (compact.length <= 40 && ROOM_INTENT_RES.some(re => re.test(text))){ out.intent = 'intenthelp'; return out; }
+  if (compact.length <= 40 && ROOM_STRATEGY_RES.some(re => re.test(text))){ out.intent = 'strategyhelp'; return out; }
   /* v1.4.1 — 면접방 즉시 모범답안·코칭 보기 */
   if (has(/(모범\s*답안|모범\s*답변|모법\s*답안|모법\s*답변|못\s*본\s*답안|못본\s*답안|모든\s*답안|예시\s*답변|답변\s*예시|예시\s*답|샘플\s*답변|sample\s*answers?|model\s*answers?|example\s*answers?|mobeom|mot\s*bon\s*(?:dahan|dapan|dab\s*an)|sample\s*dahan|model\s*dahan)/)
       || (isShort && has(/(^|\s)코칭\s*(보여|보기|카드|열어|들려|으로|로|해)?(\s|$)/))) { out.intent = 'sample'; return out; }
@@ -3258,6 +3694,39 @@ const ROOM_STOP_RE = /^(?:(?:아|아이|아니|어|음|이제|그냥|잠깐|잠�
 const ROOM_NEXT_RE = /^(?:(?:네|응|어|좋아|좋아요|그래|그래요|자|그럼|바로|지금|잠깐|ok|okay|now|alright|please|yeah|yes)\s+)*(?:다음(?:\s*(?:질문|문제|문항|걸음|단계|것|거|으로|로|넘어가|넘어가줘|넘어가요|넘어가주세요|가|가자|가요|해|해줘|해요|해주세요|틀어|틀어줘|보여줘|보여|시작|할래|할게))*|넘어가(?:\s*(?:줘|요|주세요|볼게|볼래))?|패스(?:\s*(?:할래|할게|해|해줘|해요))?|건너\s*뛰(?:\s*(?:기|어|어줘|어요|어주세요|자|어\s*볼래))?|스킵(?:\s*(?:해|해줘|해요|할래))?|skip(?:\s*(?:it|this|one|please|now))*|next(?:\s*(?:question|one|please|now|go))*|pass(?:\s*(?:it|this|please|now))*|go\s*next|move\s*on|(?:딴|다른)\s*(?:질문|문제|문항|거|것)(?:\s*(?:으로|로|넘어가|넘어가줘|넘어가요|넘어가주세요|해|해줘|해요|주세요|보여줘|보여|할래|할게|틀어|시작|가|가자))*|(?:daum|daeum|taum|dahm)(?:\s*(?:jilmun|question))?|넥스트(?:\s*(?:질문|퀘스천))?)(?:\s*(?:please|now|부탁해|부탁해요|제발))?$/;
 const ROOM_SAMPLE_KW_RE = /(모범\s*답안|모범\s*답변|모법\s*답안|모법\s*답변|모험\s*다음|모험\s*답안|모험\s*다반|모범\s*다반|못\s*본\s*답안|못본\s*답안|모든\s*답안|모음\s*답안|모범\s*방안|모델\s*답안|모범\s*답|답안\s*알려|예시\s*답변|답변\s*예시|예시\s*답|샘플\s*답변|가이드\s*답안|샘플\s*앤서|모델\s*앤서|모범\s*앤서|(?:sample|model|example)\s*answers?|mobeom|mobeom\s*dahan|mot\s*bon\s*(?:dahan|dapan|dab\s*an)|sample\s*dahan|model\s*dahan)/;
 const ROOM_SAMPLE_FILLER_RE = /(알려줘|알려|보여줘|보여주세요|보여|보기|들려줘|들려|열어줘|열어|켜줘|해줘|주세요|줘|좀|지금|바로|다시|한번|한\s*번|please|show|me|the|a|let|see|what|is|whats|s|to|tell|give|read|can|could|would|you|now|again|for|it|question|부탁해|부탁해요|말해|말해줘|대답해줘|대답)/g;
+/* ═══════════════════════════════════════════════════════════════
+   v1.4.9 — 면접방 음성 명령 확장
+   ① 같은 의도의 질문 유형 변형 요청: “이런 질문은 어떤 식으로 해?” · “다른 질문 유형” · “압박 질문은 어떻게 해?” · “꼬리질문은?”
+   ② 다른 모범답안 요청: “또 다른 거 없어?” · “다른 예시” · “다른 모범답안” · “하나 더”
+   ③ 면접관의 의도: “이 면접 의도가 뭐야” · “질문 취지” · “왜 물어보는 거야” · “의도 알려줘”
+   ④ 답변 전략·코칭: “답변 전략” · “코칭” · “어떻게 답해” · “전략 알려줘”
+   ═══════════════════════════════════════════════════════════════ */
+const ROOM_QVAR_RE = /^(?:(?:네|응|어|좀|지금|바로|잠깐|일단|그럼|그리고|또|자)\s+)*(?:(?:이런|그런|같은(?:\s*의도(?:의)?)?|비슷한|같은\s*질문)\s*(?:질문(?:은|이|도|을|를)?\s*)?(?:어떤\s*식으로\s*(?:해|하는|하지|물어|묻|나와|나오는|나올까|질문해|질문|대답해|준비)|어떻게\s*(?:해|하는|하지|물어|묻|나와|나오는|나올까|질문해|질문|대답해|준비|나오지|물어보지|물어요|묻나요|물어봐|물으면)|뭐가\s*있(?:어|나요|지|니)|뭐야|뭐지|뭐예요|무슨\s*질문|어떤\s*질문|다른\s*(?:질문|표현|유형|버전|각도|식)|변형|유형|종류|있어|있나요|알려|알려줘|알려주세요|보여|보여줘|보여주세요|들려|들려줘|들려주세요|줘|해줘|해|봐|볼래)|(?:다른|또\s*다른|또는|딴|새로운|비슷한|같은)\s*(?:질문\s*)?(?:유형|표현|변형|버전|질문\s*유형|질문\s*표현|질문\s*변형|질문\s*버전)(?:\s*(?:으로|로|을|를|은|는|이|가|도|에선|에서))?\s*(?:보여|보여줘|보여주세요|알려|알려줘|알려주세요|들려|들려줘|들려주세요|해줘|해|해주세요|있어|있나요|뭐야|뭐지|뭐|볼래|보기|보자|줘|좀)?|(?:압박|돌직구|꼬리|심층|심화|기본|실전|확장)\s*(?:질문|질문형|형|버전|유형)?\s*(?:은|는|이|가|도|으로|로|을|를|에선|에서)?\s*(?:어떤\s*식으로\s*(?:해|하는|하지|물어|묻|나와|나올까|질문해|대답해|준비)|어떻게\s*(?:해|하는|하지|물어|묻|나와|나올까|질문해|대답해|준비|물어요|묻나요|물어보지|물어봐|물으면|나오지)|뭐가\s*있(?:어|나요|지|니)|뭐야|뭐지|뭐예요|무슨\s*질문|어떤\s*질문|있어|있나요|알려|알려줘|보여|보여줘|들려|들려줘|줘|해줘|해|봐|볼래|줄래|주세요|주실래요)?|(?:질문\s*유형|질문\s*변형|질문\s*표현|유형별\s*질문|질문\s*종류)\s*(?:보여|보여줘|알려|알려줘|들려|들려줘|해줘|해|있어|있나요|뭐야|뭐지|볼래|줘|좀|어떻게\s*(?:해|하는|하지|물어|묻)|어떤\s*식으로\s*(?:해|하는|물어|묻))?|(?:압박|돌직구|꼬리|심층|심화)\s*질문\s*(?:해\s*(?:줘|봐|볼래)|하나\s*(?:줘|해줘|보여줘|들려줘)|보여줘|들려줘|알려줘)|(?:different|other|another|more)\s*question\s*(?:types?|formats?|versions?|variants?)|question\s*types?|how\s*(?:else|would|do)\s*(?:you|they)\s*ask\s*(?:this|it)|pressure\s*(?:version|question|type)|follow[\s-]*up\s*(?:version|question|type))(?:\s*(?:please|now|보여줘|알려줘|들려줘|줘|해줘))?\s*\??$/;
+const ROOM_SAMPLE_MORE_RE = /^(?:(?:네|응|어|그래|좀|지금|바로|또|그럼|아니|음|일단)\s+)*(?:(?:(?:또|또는|다른|딴|새|새로운|다음|그\s*다음)\s*(?:모범\s*답안|모범\s*답변|모법\s*답안|예시|답변|답안|사례|버전|각도|스타일|표현|문장)(?:\s*(?:은|는|이|가|도|을|를|의|으로|로))?\s*(?:보여|보여줘|보여주세요|알려|알려줘|알려주세요|들려|들려줘|들려주세요|해줘|해|있어|있나요|없어|없나요|없지|없어요|뭐야|뭐지|뭐가\s*있|있나|있어요|줘|좀|더|볼래|보기|보자)?|(?:또|또는|다른|딴|새|새로운|다음|그\s*다음)\s*(?:거|것|걸|게)(?:\s*(?:은|는|이|가|도|을|를|의|으로|로))?\s*(?:없어|없나요|없어요|없지|있어|있나요|알려|알려줘|알려주세요|보여|보여줘|보여주세요|들려|들려줘|들려주세요|해줘|해|줘|좀|더|볼래|보기|보자))|(?:모범\s*답안|모범\s*답변|예시|답변|답안|사례)\s*(?:은|는|이|가|도|을|를)?\s*(?:다른\s*(?:거|것|걸|게|것도|건|것은|예시|답안|답변|사례|각도|버전|스타일)\s*(?:없어|없나요|없어요|없지|있어|있나요|알려|알려줘|보여|보여줘|들려|들려줘|해줘|해|줘|좀|더|보기|볼래)?|더\s*(?:없어|없나요|없어요|없지|있어|있나요|보여|들려|알려|줘|해)|또\s*(?:없어|없나요|없어요|있어|하나|다른)|하나\s*더|한\s*개\s*더|한\s*번\s*더|추가|더\s*보여)|(?:또|더|다른|한\s*개|하나)\s*더\s*(?:없어|없나요|없어요|줘|보여줘|알려줘|들려줘|해줘|해)?|하나\s*더(?:\s*줘|\s*보여줘|\s*들려줘|\s*알려줘|\s*해줘|\s*해)?|한\s*개\s*더(?:\s*줘|\s*보여줘|\s*들려줘|\s*알려줘|\s*해줘|\s*해)?|한\s*번\s*더(?:\s*줘|\s*보여줘|\s*들려줘|\s*알려줘|\s*해줘|\s*해)?|또\s*다른\s*(?:거|것|걸|게|예시|모범\s*답안|답변|답안|사례|각도|버전|스타일)\s*(?:은|는|이|가|도|을|를)?\s*(?:없어|없나요|없어요|없지|있어|있나요|알려|알려줘|보여|보여줘|들려|들려줘|해줘|해|줘|좀)?|또\s*없어(?:\s*요)?|더\s*없어(?:\s*요)?|또\s*하나(?:\s*줘|\s*보여줘|\s*들려줘|\s*알려줘|\s*해줘|\s*해)?|다른\s*거\s*(?:없어|없나요|없어요|없지|줘|보여줘|들려줘|알려줘|해줘|해|있어|있나요)?|another(?:\s*one)?|one\s*more|next\s*(?:one|sample|answer|example|variant)|other\s*(?:samples?|answers?|examples?)|different\s*(?:sample|answer|example)(?:\s*(?:please|one))?|more\s*(?:samples?|answers?|examples?|please)|show\s*me\s*another(?:\s*one)?|give\s*me\s*another)(?:\s*(?:please|now|부탁해|부탁해요))?\s*\??$/;
+const ROOM_INTENT_RES = [
+  /^(?:(?:네|응|어|좀|지금|바로|그럼|잠깐|일단)\s+)*(?:이\s*질문(?:의)?|이|그|그\s*질문|질문(?:의)?|면접관(?:의|이)?)?\s*(?:면접관(?:의)?\s*)?(?:면접\s*의도|질문\s*의도|면접관\s*의도|의도)(?:\s*(?:은|는|이|가|도|을|를|으로|로))?\s*(?:뭐야|뭐지|뭐예요|뭐임|뭐냐|무엇|무슨|어떤|알려|알려줘|알려주세요|보여|보여줘|말해|말해줘|설명|설명해|설명해줘|들려|들려줘|해|해줘|해주세요|있어|있나요|궁금|궁금해|좀|줘)?\s*\??$/,
+  /^(?:(?:네|응|어|좀|지금|바로|그럼|잠깐|일단)\s+)*(?:질문\s*취지|질문의\s*취지|질문\s*의도|질문의\s*의도|출제\s*의도|출제\s*취지|면접관\s*의도|면접\s*의도|면접관\s*취지)(?:\s*(?:은|는|이|가|도|을|를|은요|는요))?\s*(?:뭐야|뭐지|뭐예요|뭐냐|뭐세요|무엇|무슨|어떤|알려|알려줘|알려주세요|보여|보여줘|말해|말해줘|설명|설명해|설명해줘|들려|들려줘|해|해줘|해주세요|있어|있나요|궁금|궁금해|좀|줘)?\s*\??$/,
+  /^(?:(?:네|응|어|좀|지금|바로|그럼)\s+)*(?:왜|무슨\s*이유로|어떤\s*이유로|어째서)\s*(?:이런|이|그런|그)?\s*(?:질문(?:을|은|이)?\s*(?:하(?:는|시는|나요|세요|지|시나요|시지)|물어(?:보(?:는|시는|나요|세요)|보시나요)|묻(?:는|나요|지|시나요))|물어(?:보(?:는|시는|나요|세요|시나요)|보시나요)|묻(?:는|나요|지|시나요)|질문이(?:야|에요|지|야요|죠))\s*(?:거(?:야|예요|지|에요|니|냐|죠|지요|임|입니까)?|건가요|건지|걸까|걸까요|나요|고요|죠|야|예요|지)?\s*\??$/,
+  /^(?:(?:네|응|어|좀|지금|바로|그럼)\s+)*(?:이|그|이런|그런)?\s*(?:질문(?:은|이)?\s*)?(?:왜\s*(?:물어(?:보|보시|보나요|보세요|보는|봐요|봐)|묻(?:는|나요|지|시나요|지요))|무슨\s*의도(?:야|예요|지|인가요|죠)?|어떤\s*의도(?:야|예요|지|인가요|죠)?|의도가\s*(?:뭐야|뭐지|뭐예요|뭐냐|뭔데|무엇))(?:\s*(?:거(?:야|예요|지|에요|니|냐)?|건가요|건지|걸까|걸까요))?\s*\??$/,
+  /^(?:(?:네|응|어|좀|지금|바로|그럼)\s+)*(?:이|그|이런|그런)?\s*질문(?:은|이|을)?\s*왜\s*(?:하(?:는|나요|세요|지|시나요|시지)|물어(?:보(?:는|나요|세요|시나요)|보시나요)|묻(?:는|나요|지|시나요))(?:\s*(?:거(?:야|예요|지|에요|니|냐)?|건가요|건지|걸까|걸까요))?\s*\??$/,
+  /^(?:(?:what\s*(?:is|are)|what's)\s*(?:the\s*)?(?:interviewer'?s?\s*)?(?:intent|point)(?:\s*(?:of|behind)\s*(?:this|the)\s*question)?|why\s*(?:are\s*you|do\s*you|would\s*you)\s*ask(?:ing)?\s*(?:this|that|me)?|what\s*is\s*the\s*intent(?:\s*of\s*this\s*question)?)(?:\s*(?:please|here))?\s*\??$/i
+];
+const ROOM_STRATEGY_RES = [
+  /^(?:(?:네|응|어|좀|지금|바로|그럼|잠깐|일단)\s+)*(?:답변\s*(?:전략|코칭|포인트|가이드|방법|접근)|대답\s*(?:전략|방법)|응답\s*전략|면접\s*전략|질문\s*전략)(?:\s*(?:은|는|이|가|도|을|를))?\s*(?:뭐야|뭐지|뭐예요|뭐냐|무엇|무슨|어떤|알려|알려줘|알려주세요|보여|보여줘|말해|말해줘|설명|설명해|설명해줘|들려|들려줘|해|해줘|해주세요|있어|있나요|좀|줘)?\s*\??$/,
+  /^(?:(?:네|응|어|좀|지금|바로|그럼|잠깐|일단)\s+)*(?:코칭|코칭\s*(?:해줘|해|해주세요|부탁해|부탁해요|좀|으로|로)|coaching)(?:\s*(?:좀|해줘|해|해주세요|주세요|줘))?\s*\??$/,
+  /^(?:(?:네|응|어|좀|지금|바로|그럼|잠깐|일단)\s+)*(?:어떻게\s*(?:답(?:해|하면|해야|할까|할지|해요|하나요|하지|하는|할까요)|대답(?:해|하면|해야|할까|할지|해요|하나요|하지|하는|할까요)|답변(?:해|하면|해야|할까|할지|해요|하나요|하지|하는|할까요))|어떤\s*(?:전략|방식|식)으로\s*(?:답(?:해|하면|해야|할까|할지|해요|하나요|하는)|대답|답변)|답변\s*(?:어떻게|어케)(?:\s*(?:해|하는|하지|할까|해요|하나요))?|뭐라고\s*(?:답(?:해|하면|해야|할까|할지|해요|하나요|하는|하죠)|대답|답변)(?:\s*(?:해|해요|하나요|할까|할까요|하지|하면|해야|할지))?)(?:\s*(?:해|해요|하나요|할까|할까요|할지|하죠|하나|돼|돼요|되나요|될까요|될까|되죠|되나|요|줘|줄래|주세요))?\s*\??$/,
+  /^(?:(?:네|응|어|좀|지금|바로|그럼|잠깐|일단)\s+)*(?:전략|답변\s*전략|답변\s*코칭)(?:\s*(?:은|는|이|가|도|을|를))?\s*(?:알려|알려줘|알려주세요|알려줄래|보여|보여줘|보여주세요|말해|말해줘|설명|설명해|설명해줘|들려|들려줘|들려주세요|해|해줘|해주세요|주세요|줘|좀|뭐야|뭐지|뭐예요)?\s*\??$/,
+  /^(?:(?:what\s*(?:is|are)|what's)\s*(?:the\s*)?(?:answer\s*)?(?:strategy|coaching(?:\s*points?)?|approach)|how\s*(?:should|do|would)\s*i\s*answer(?:\s*this)?|how\s*to\s*answer(?:\s*this(?:\s*question)?)?|coaching(?:\s*please)?)(?:\s*(?:please|for\s*this\s*question))?\s*\??$/i
+];
+function roomQvarTypeFromText(text){
+  const t = String(text || '');
+  if (/(압박|돌직구|직설|pressure)/i.test(t)) return 1;
+  if (/(꼬리|심층|심화|후속|follow[\s-]*up)/i.test(t)) return 2;
+  if (/(실전|확장|적용|시니어|applied|senior)/i.test(t)) return 3;
+  if (/(기본|standard)/i.test(t)) return 0;
+  return null;
+}
+
 const ROOM_GUIDE_RE = /^(?:(?:네|자|잠깐|지금)\s+)*(?:가이드|체크\s*리스트|체크리스트|guide|checklist|check\s*list)(?:\s*(?:좀|보여줘|보여주세요|보여|열어줘|열어|열어주세요|켜줘|틀어줘|보기|시트|화면|볼래|열어\s*볼래|보자|해줘|줘|해))*$/;
 /* v1.4.2 — 면접방 안에서 다른 직무·회사 면접으로 전환하는 요청 문장의 끝맺음 (“…면접 해줘”, “…인터뷰 준비해줘”) */
 const ROOM_START_TAIL_RE = /(?:준비해\s*(?:줘|줘요|주세요|볼래|볼래요)|시작해\s*(?:줘|줘요|주세요|볼래|볼래요)|시작|해\s*(?:줘|줘요|주세요|줄래|줄래요|볼래|볼래요)|돌려\s*(?:줘|주세요|줄래)|바꿔\s*(?:줘|주세요|줄래)|전환해\s*(?:줘|주세요)|틀어\s*(?:줘|주세요)|해봐|prepare|start|go)(?:\s*please)?$/;
@@ -3320,6 +3789,19 @@ function parseRoomVoiceCommand(raw){
   /* ① 언어 전환 (한국말·Korean·switch to Korean·hanguk 포함) */
   const lang = roomLangCommandIntent(text);
   if (lang){ out.intent = 'roomlang'; out.lang = lang; return out; }
+  /* ①-b v1.4.9 — 같은 의도의 질문 유형 변형 요청 (“이런 질문은 어떤 식으로 해?” · “다른 질문 유형” · “압박 질문은 어떻게 해?” · “꼬리질문은?”) */
+  if (ROOM_QVAR_RE.test(text)){
+    const qv = roomQvarTypeFromText(text);
+    out.intent = 'qvarhelp';
+    if (qv != null) out.qvar = qv;
+    return out;
+  }
+  /* ①-c v1.4.9 — 다른 모범답안 요청 (“또 다른 거 없어?” · “다른 예시” · “다른 모범답안” · “하나 더”) */
+  if (ROOM_SAMPLE_MORE_RE.test(text)){ out.intent = 'samplemore'; return out; }
+  /* ①-d v1.4.9 — 면접관의 의도 (“이 면접 의도가 뭐야” · “질문 취지” · “왜 물어보는 거야” · “의도 알려줘”) */
+  if (ROOM_INTENT_RES.some(re => re.test(text))){ out.intent = 'intenthelp'; return out; }
+  /* ①-e v1.4.9 — 답변 전략·코칭 (“답변 전략” · “코칭” · “어떻게 답해” · “전략 알려줘”) */
+  if (ROOM_STRATEGY_RES.some(re => re.test(text))){ out.intent = 'strategyhelp'; return out; }
   /* ② 모범답안·코칭 즉시 보기 (‘못 본 답안’ 같은 음성인식 오인식도 포함) */
   if (ROOM_SAMPLE_KW_RE.test(text)){
     const rest = text.replace(new RegExp(ROOM_SAMPLE_KW_RE.source, 'g'), ' ')
@@ -3328,6 +3810,10 @@ function parseRoomVoiceCommand(raw){
     if (!rest){ out.intent = 'sample'; return out; }
   }
   if (compact.length <= 16 && /^(?:(?:네|좀|지금|바로)\s+)?코칭(?:\s*(?:카드|보여줘|보여주세요|보여|보기|열어줘|열어|들려줘|들려|으로|로|해줘))?$/.test(text)){
+    out.intent = 'sample'; return out;
+  }
+  /* v1.4.9 — “예시 들려줘” · “예시 보여줘” (짧은 요청만) → 모범답안 재생 */
+  if (compact.length <= 16 && /^(?:(?:네|좀|지금|바로)\s+)?예시(?:\s*(?:하나|한\s*번|다시|좀|답|답변|보여줘|보여주세요|보여|들려줘|들려주세요|들려|알려줘|알려|해줘|해|줘))*$/.test(text)){
     out.intent = 'sample'; return out;
   }
   /* ③ 즉시 중단·종료 */
@@ -3402,6 +3888,10 @@ function executeRoomVoiceCommand(cmd, source){
   switch (cmd.intent){
     case 'roomlang': return switchRoomLang(cmd.lang);
     case 'sample': return showModelAnswerNow();
+    case 'samplemore': return nextModelAnswerNow();
+    case 'intenthelp': return speakCoachGuide('intent');
+    case 'strategyhelp': return speakCoachGuide('strategy');
+    case 'qvarhelp': return speakQvarHelp(cmd.qvar == null ? null : cmd.qvar);
     case 'roomstop': Flow.stopInterview(); return true;
     case 'roomnext': return skipRoomQuestion();
     case 'roomguide': return openRoomGuide(cmd.lang || ai.lang || interviewLang);
@@ -3498,9 +3988,12 @@ function nextAfterCurrentQuestion(){
   return { kind: 'main' };
 }
 
-/* ② 모범답안·코칭 즉시 보기 — 답변하지 않아도 코칭 카드로 전환, 다음 질문으로 강제로 넘기지 않는다 */
-function showModelAnswerNow(){
+/* ② 모범답안·코칭 즉시 보기 — 답변하지 않아도 코칭 카드로 전환, 다음 질문으로 강제로 넘기지 않는다
+   v1.4.9 — 모범답안 3종(1·2·3) + 🔄 다른 모범답안 더 보기(무한 변주) + 🔊 의도·전략 + 🔀 질문 유형 */
+function showModelAnswerNow(opt){
   const room = $('#aiRoom'); if (!room || room.hidden) return false;
+  const advance = !!(opt && opt.advance);
+  const en = ai.lang === 'en';
   if (ai.phase === 'coaching'){
     /* 이미 코칭/미리보기 카드가 떠 있으면 그 카드를 펼쳐서 보여준다 */
     const cards = $$('#chatLog .coach');
@@ -3512,8 +4005,10 @@ function showModelAnswerNow(){
     try { cur.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch(e){}
     /* v1.4.4 — 모범답안 미리보기(#coachPreview)라면 그 모범답안 전문을 다시 음성으로 시뮬레이션 */
     if (ai.preview && cur.id === 'coachPreview'){
-      const mp = cur.querySelector('.coach-model p');
-      const mtxt = mp ? mp.textContent.trim() : '';
+      if (advance) return nextModelAnswerNow();
+      const it = roomSampleItem();
+      const v = it ? SampleGen.current(it, ai.lang) : null;
+      const mtxt = v ? v.text : '';
       if (mtxt){ try { Flow.state = 'preview'; } catch(e){} simulateModelAnswer(mtxt, { lang: ai.lang }); }
     }
     return true;
@@ -3522,27 +4017,22 @@ function showModelAnswerNow(){
   TTS.cancel(); Flow._clear(); stopModelAudio();
   try { $('#qAudio').pause(); } catch(e){}
   if (Rec.active) Rec.cancel();
-  const en = ai.lang === 'en';
-  const it = (ai.mode === 'exec' && ai.execQueue) ? (ai.execQueue[ai.stage] || null) : null;
-  const qText = (ai.inTail && ai.pendingTail) ? ai.pendingTail.text : ai.currentMain;
-  let intent = '', strategy = '', pitfalls = '', model = '', modelLabel = '', grade = '';
-  if (it){
+  const it = roomSampleItem();
+  const isExec = (ai.mode === 'exec' && it && it.set !== 'std');
+  let intent = '', strategy = '', pitfalls = '', modelLabel = '', grade = '';
+  if (isExec){
     intent = it.intent || ''; strategy = it.strategy || ''; pitfalls = it.pitfalls || '';
-    model = it.sample || it.strategy || '';
     modelLabel = it.sample ? (en ? 'Peter Bang guide · sample answer' : '대표님 가이드 · 답변 예시 (모범답안)')
                            : (en ? 'Peter Bang guide · coaching point' : '대표님 가이드 · 코칭 포인트');
   } else {
-    const kind = ai.inTail ? 'tail' : 'main';
-    const rec = { stage: ai.stage, kind, q: qText, a: '', tailKey: ai.inTail && ai.pendingTail ? ai.pendingTail.key : null };
-    model = modelFor(rec, analyzeText('', ai.job, ai.lang));
+    const sc = standardCoachCopy(en);
+    strategy = sc.strategy; pitfalls = sc.pitfalls;
     modelLabel = en ? '100-point model answer' : '100점 모범답변 예시 (모범답안)';
-    strategy = en ? 'Lead with the conclusion, then Situation → Task → Action → Result (STAR). Put numbers and a timeframe on the result and keep it to 60–90 seconds.'
-                  : '결론(핵심 성과)부터 말하고, 상황 → 과제 → 행동 → 결과(STAR) 순서로. 성과에는 기간·전후 수치를 붙여 60~90초 분량으로 말해 보세요.';
-    pitfalls = en ? 'Avoid a chronological resume recital, unsupported self-praise, or presenting team results as your own.'
-                  : '이력서 나열, 근거 없는 자기평가, 팀 성과를 개인 성과처럼 말하기는 피하세요.';
     grade = en ? 'You have not answered yet — here is the model answer for this question.'
                : '아직 답변하지 않았어요 — 이 질문의 모범답안이에요.';
   }
+  const variant = it ? (advance ? SampleGen.next(it, ai.lang) : SampleGen.current(it, ai.lang)) : null;
+  const model = variant ? variant.text : '';
   const next = nextAfterCurrentQuestion();
   ai.pendingNext = next;
   ai.preview = true;
@@ -3573,7 +4063,7 @@ function showModelAnswerNow(){
       ${rows.length ? `<div class="cp-rows">${rows.map(r => `<div class="cp-row"><b>${esc(r[0])}</b><span>${esc(r[1])}</span></div>`).join('')}</div>` : ''}
       <div class="coach-model">
         <div class="coach-model-head"><b>${esc(modelLabel)}</b><span class="cm-hint">길게 눌러 복사</span></div>
-        <p>${esc(model)}</p>
+        ${variant ? buildPreviewSampleHTML(it, ai.lang, variant) : `<p>${esc(model)}</p>`}
       </div>
       <div class="coach-actions">
         <button type="button" class="btn btn-primary btn-block btn-lg coach-next" data-preview-next>${esc(nextLabel)}
@@ -3917,6 +4407,8 @@ const Rec = {
   async start(mode, opt){
     if (this.active){ this.stop('tap'); return; }
     if (this.starting) return;
+    /* v1.4.9 — 스마트 바지인 감시 스트림이 마이크를 잡고 있으면 즉시 놓아 SpeechRecognition 이 바로 쓸 수 있게 */
+    try { if (typeof SmartBarge !== 'undefined') SmartBarge.disarm(); } catch(e){}
     const wantMode = mode || 'answer';
     /* 직무 입력은 오디오 저장이 필요 없으므로 SpeechRecognition 단독 실행(getUserMedia 사용 안 함).
        안드로이드 답변 입력은 getUserMedia 와 SpeechRecognition 의 마이크 독점 충돌을 피하려
@@ -4939,6 +5431,10 @@ function executeRobotCommand(cmd, source){
     case 'special': return doRobotExecStart(cmd);
     case 'execguide': return robotInRoom() ? openRoomGuide(cmd.lang || ai.lang || interviewLang) : openExecGuide(cmd.lang || interviewLang);
     case 'sample': return robotInRoom() ? showModelAnswerNow() : Robot.say('면접 화면에서 “모범답안”이라고 말하면 바로 보여드릴게요.');
+    case 'samplemore': return robotInRoom() ? nextModelAnswerNow() : Robot.say('면접 화면에서 “또 다른 모범답안”이라고 말하면 새로운 예시를 들려드릴게요.');
+    case 'intenthelp': return robotInRoom() ? speakCoachGuide('intent') : Robot.say('면접 화면에서 “면접관의 의도가 뭐야?”라고 말하면 설명해 드릴게요.');
+    case 'strategyhelp': return robotInRoom() ? speakCoachGuide('strategy') : Robot.say('면접 화면에서 “답변 전략 알려줘”라고 말하면 코칭해 드릴게요.');
+    case 'qvarhelp': return robotInRoom() ? speakQvarHelp(cmd.qvar == null ? null : cmd.qvar) : Robot.say('면접 화면에서 “이런 질문은 어떤 식으로 해?”라고 말하면 같은 의도의 다른 질문 유형을 들려드릴게요.');
     case 'pause': return Flow.pause();
     case 'resume': return Flow.resume();
     case 'stop': return Flow.stopInterview();
@@ -5158,15 +5654,21 @@ function initWeb(){
   if (simBar) simBar.addEventListener('click', () => { try { stopModelSimulation(); } catch(e){} });
   const bargeBar = $('#bargeBar');
   if (bargeBar) bargeBar.addEventListener('click', () => { try { bargeInTap(); } catch(e){} });
+  /* v1.4.9 — 루브릭 카드·모범답안 미리보기 카드의 음성/변주 버튼 (동적 DOM 이라 위임) */
+  const coachChat = $('#chatLog');
+  if (coachChat) coachChat.addEventListener('click', e => {
+    const btn = e.target && e.target.closest ? e.target.closest('[data-er-act],[data-cp-act]') : null;
+    if (btn){ try { handleCoachUIAction(btn); } catch(err){} }
+  });
   const swHFHome = $('#swHFHome');
   if (swHFHome) swHFHome.addEventListener('change', e => setHandsFree(e.target.checked));
   const swHF2 = $('#swHF2');
   if (swHF2) swHF2.addEventListener('change', e => setHandsFree(e.target.checked));
   const qAudio = $('#qAudio');
   if (qAudio){
-    qAudio.addEventListener('ended', () => { setRobotMood(Rec.active ? 'answering' : 'idle'); Flow.onQuestionAudioEnd(); });
-    qAudio.addEventListener('play', () => { if (!Rec.active) setRobotMood('speaking'); syncRobotListen(); });
-    qAudio.addEventListener('pause', () => { if (!Rec.active && !(robotListenOn && robotCanListen())) setRobotMood('idle'); syncRobotListen(); });
+    qAudio.addEventListener('ended', () => { try { if (typeof SmartBarge !== 'undefined') SmartBarge.onMediaEnd(); } catch(e){} setRobotMood(Rec.active ? 'answering' : 'idle'); Flow.onQuestionAudioEnd(); });
+    qAudio.addEventListener('play', () => { if (!Rec.active) setRobotMood('speaking'); syncRobotListen(); try { if (typeof SmartBarge !== 'undefined') SmartBarge.onMediaStart(); } catch(e){} });
+    qAudio.addEventListener('pause', () => { try { if (typeof SmartBarge !== 'undefined') SmartBarge.onMediaEnd(); } catch(e){} if (!Rec.active && !(robotListenOn && robotCanListen())) setRobotMood('idle'); syncRobotListen(); });
   }
   const btnReplay = $('#btnReplay');
   if (btnReplay) btnReplay.addEventListener('click', () => {
@@ -5274,7 +5776,7 @@ function initWeb(){
   } catch(e){}
   /* 진단·테스트용 훅 */
   window.MO = {
-    version: '1.4.8',
+    version: '1.4.9',
     parseRobotCommand, silenceDecision, handleRobotChip, robotHear, toggleAnswerAudio, setAssistantChar,
     ttsMaxMs, shortVoiceLine, coachVoiceLine, REC_LIMITS, FLOW_DELAYS, ROOM_CMD_STABILIZE_MS,
     looseRoomCommand, coachOnboardingTurn, welcomeState,
@@ -5286,6 +5788,8 @@ function initWeb(){
     switchRoomJob, BARGE_HOLD_RE, ROOM_JOB_SWITCH_RE, BARGE_START_DELAY_MS, BARGE_RESTART_MS,
     BARGE_VAD_GUARD_MS, BARGE_CAPTURE_MS, isEnglishUtterance, autoEnglishFromKorean, resumeModelSim,
     BARGE_MIC_WATCH, BARGE_ECHO_RISK, ttsChunks, ttsChunkLimit, TTS_CHUNK_CHARS, TTS_CANCEL_GAP_MS,
+    smartBarge: SmartBarge, SMART_BARGE, SampleGen, EXEC_V149, nextModelAnswerNow, speakCoachGuide, speakQvarHelp, speakCoachScript,
+    handleCoachUIAction, roomSampleItem, coachIntentScript, coachStrategyScript, coachQvarScript,
     simulateRobotHeard(text, isFinal){ return applyRobotOneShotResult(isFinal ? String(text || '') : '', isFinal ? '' : String(text || '')); },
     simulateTranscript(text, isFinal){
       if (!Rec.active) return false;
@@ -5318,7 +5822,12 @@ function initWeb(){
         bargeWatch: !!BargeIn.running,
         bargeAttempts: BargeIn.attempts, bargeRecent: (BargeIn.recent || []).length,
         bargeCapturing: !!BargeIn.capturing,
-        bargeMicWatch: BARGE_MIC_WATCH, bargeEchoRisk: BARGE_ECHO_RISK, ttsChunks: (TTS._chunks || []).length
+        bargeMicWatch: BARGE_MIC_WATCH, bargeEchoRisk: BARGE_ECHO_RISK, ttsChunks: (TTS._chunks || []).length,
+        smartBargeEnabled: typeof SmartBarge !== 'undefined' && SmartBarge.enabled(),
+        smartBargeActive: !!SmartBarge.active, smartBargeArmed: !!SmartBarge.armed, smartBargeFires: SmartBarge.fires || 0,
+        smartBargeFloor: SmartBarge.echoFloor || 0, smartBargeThreshold: SmartBarge.threshold || 0,
+        smartBargeRms: SmartBarge.lastRms || 0, smartBargeReason: SmartBarge.reason || '',
+        smartBargeMedia: !!SmartBarge.media, simKind: ModelSim.kind || '', smartBargeGumCalls: SmartBarge.gumCalls || 0, smartBargeCalibrated: !!SmartBarge.calibrated, smartBargeSamples: SmartBarge.samples || 0
       };
     },
     flow: Flow, rec: Rec, tts: TTS, setHandsFree, setInterviewLang, setVoiceGender, doRobotStart,
@@ -5790,6 +6299,15 @@ const EXEC_BS_EXTRA = {
   }
 };
 
+
+/* ═══════════════════════════════════════════════════════════════════════
+   v1.4.9 — 질문별 모범답안 다중 사례(3종: 성과·확장형 / 문제해결·협업형 / 리더십·전략형)와
+            같은 의도의 질문 유형 변형(4종: 기본형 / 압박·돌직구형 / 꼬리질문·심층형 / 실전·확장형)
+   · EXEC_GUIDE.core 의 sample·q 는 그대로 두고, v1.4.9 확장 데이터를 문항 번호로 덧붙인다.
+   · 사용자가 말로 요청하면 SampleGen 이 프레임 조합으로 무한 변주를 생성한다.
+   ═══════════════════════════════════════════════════════════════════════ */
+const EXEC_V149 = {"ko":{"1":{"samples":[{"style":"성과·확장형","text":"저는 B2B SaaS 사업에서 제품 전략과 조직 성장을 이끌어 온 리더입니다. 이전 회사에서는 제품 출시와 고객 유지율 개선을 주도했습니다. 이러한 경험을 바탕으로 귀사의 제품 경쟁력과 지속 가능한 성장에 기여하고 싶습니다."},{"style":"문제해결·협업형","text":"저는 복잡하게 얽힌 업무 문제를 데이터로 풀어내는 데 강점이 있는 사업가입니다. 지난 조직에서는 부서 간 우선순위가 엇갈려 출시가 지연되던 프로젝트에 들어가, 고객 영향 기준으로 과제를 다시 정리하고 개발·영업과 함께 석 달 만에 출시를 앞당겼습니다. 같은 방식으로 귀사의 복잡한 과제를 풀어내고 싶습니다."},{"style":"리더십·전략형","text":"저는 전략을 세우는 데서 멈추지 않고 조직이 실행하게 만드는 리더입니다. 기존 사업의 성장이 멈춘 시점에 신규 사업의 방향을 잡고, 다섯 명의 태스크포스를 이끌어 첫해 매출 기반을 만들었습니다. 이제 그 경험을 귀사의 다음 성장 단계에 쓰고 싶습니다."}],"qVariants":[{"type":"기본형","text":"자기소개를 부탁드립니다."},{"type":"압박·돌직구형","text":"시간이 없으니 30초 안에 요약해 보세요. 본인이 누구이고, 왜 우리와 일해야 하는지만 말씀하시면 됩니다."},{"type":"꼬리질문·심층형","text":"방금 말씀하신 경험 중 이 역할과 가장 직접적으로 연결되는 한 가지를 더 구체적으로 말씀해 주시겠어요?"},{"type":"실전·확장형","text":"이력서를 보지 않고 기억에 남는 소개를 하신다면, 첫 문장을 무엇으로 시작하시겠습니까?"}]},"2":{"samples":[{"style":"성과·확장형","text":"현재 조직에서 신규 사업을 안착시키며 많은 경험을 쌓았습니다. 이제는 사업 전략부터 실행까지 더 넓은 책임을 맡고 싶습니다. 이번 포지션은 그동안 축적한 역량을 더 큰 문제 해결에 활용할 수 있다는 점에서 관심을 갖게 되었습니다."},{"style":"문제해결·협업형","text":"지난 3년간 신규 사업을 런칭하고 안정 궤도까지 올려놓는 경험을 했습니다. 다만 이제는 그 사업의 다음 단계보다 더 큰 판단이 필요하다는 생각이 들었습니다. 이직은 불만 때문이 아니라, 지금까지 쌓은 역량을 더 넓은 책임에 연결하고 싶어서입니다."},{"style":"리더십·전략형","text":"현재 조직은 안정적이지만 의사결정 권한이 제 역할 범위에 머물러 있습니다. 저는 전략 수립부터 실행과 조직 성장까지 하나의 흐름으로 책임지는 리더로 성장하고 싶습니다. 이 포지션은 그 범위를 함께 만들어 갈 수 있는 자리라고 보았습니다."}],"qVariants":[{"type":"기본형","text":"왜 이직을 고려하고 계십니까?"},{"type":"압박·돌직구형","text":"솔직히 지금 회사에서 어디가 불만입니까? 불만 때문에 나가시는 거라면 그대로 말씀하셔도 됩니다."},{"type":"꼬리질문·심층형","text":"이직한 뒤 지금 회사에서 겪은 그 문제가 다시 나타난다면, 그때는 어떻게 하시겠습니까?"},{"type":"실전·확장형","text":"이직을 결심하게 된 결정적인 순간 하나를 말씀해 주세요. 지금 회사가 잘 나가고 있다면 왜 나가시는지 더 궁금합니다."}]},"3":{"samples":[{"style":"성과·확장형","text":"귀사가 기존 고객 기반을 바탕으로 새로운 시장을 확장하고 있다는 점에 주목했습니다. 저도 시장 진입 전략과 사업 개발을 경험했기에 그 과정에 기여할 수 있다고 생각합니다. 특히 확장 과정에서 가장 우선하는 과제를 이해하고 싶습니다."},{"style":"문제해결·협업형","text":"귀사의 서비스를 직접 써 보며 고객 관점에서 궁금한 점이 생겼습니다. 사용 초반의 이탈 지점을 어떻게 관리하는지가 특히 궁금했는데, 제가 이전에 고객 여정을 분석해 이탈률을 낮춘 경험과 맞닿아 있었습니다. 그 경험으로 귀사의 고객 유지 성과에 기여하고 싶습니다."},{"style":"리더십·전략형","text":"귀사가 새로운 시장으로 사업을 확장하는 시점에 주목했습니다. 확장기는 전략의 방향이 매출을 크게 가른다고 생각합니다. 저는 시장 진입 전략과 파트너십을 설계해 본 경험이 있어, 초기 방향을 잡는 데 함께하고 싶습니다."}],"qVariants":[{"type":"기본형","text":"우리 회사에 지원한 이유는 무엇입니까?"},{"type":"압박·돌직구형","text":"그 말은 어느 회사에나 할 수 있을 것 같습니다. 우리가 아니면 안 되는 이유 하나만 말씀해 주세요."},{"type":"꼬리질문·심층형","text":"우리 제품이나 서비스를 직접 써 보셨습니까? 부족하다고 느낀 점이 있다면 어떻게 바꾸시겠습니까?"},{"type":"실전·확장형","text":"본인 경험은 잠시 내려놓고, 우리 회사가 지금 처한 과제 기준으로 지원 이유를 다시 말씀해 주세요."}]},"4":{"samples":[{"style":"성과·확장형","text":"이 역할에 필요한 것은 성장 전략 수립과 실행력이라고 이해했습니다. 저는 이전 조직에서 영업 프로세스를 재설계하고 팀과 함께 매출을 개선한 경험이 있습니다. 그 경험을 귀사의 상황에 맞춰 적용하겠습니다."},{"style":"문제해결·협업형","text":"이 역할의 핵심은 고객과 이해관계자가 엇갈리는 상황을 조율하는 것이라고 봤습니다. 저는 이전 조직에서 세 부서의 요구가 충돌한 프로젝트를 맡아, 우선순위 기준을 합의하고 일정을 지켜낸 경험이 있습니다. 팀의 실행을 함께 끌어올릴 수 있다고 생각합니다."},{"style":"리더십·전략형","text":"이 역할은 성장 전략과 조직의 실행력을 동시에 요구한다고 이해했습니다. 저는 사업 전략을 세우고, 팀의 성과 기준과 역할을 재정리해 결과로 연결한 경험이 있습니다. 귀사의 과제가 무엇인지 더 듣고, 제 경험이 어디에 맞는지 구체적으로 말씀드리고 싶습니다."}],"qVariants":[{"type":"기본형","text":"왜 당신이 적임자라고 생각하십니까?"},{"type":"압박·돌직구형","text":"비슷한 경력을 가진 후보가 세 명 더 있습니다. 그분들이 아니라 당신이어야 하는 이유가 무엇입니까?"},{"type":"꼬리질문·심층형","text":"그 강점이 이 역할에서 오히려 실패로 이어질 수 있는 상황은 어떤 경우라고 생각하십니까?"},{"type":"실전·확장형","text":"이 역할에 합류해 첫 90일 동안 만들 성과를 숫자와 함께 말씀해 주세요."}]},"5":{"samples":[{"style":"성과·확장형","text":"전환율이 정체된 상황에서 저는 고객 여정을 분석하고 개선 과제를 우선순위화했습니다. 개발·영업과 함께 실험을 운영해 6개월간 전환율을 15% 상대 개선했습니다. 이후 이 실험 체계를 다른 팀에도 확산했습니다."},{"style":"문제해결·협업형","text":"고객 이탈이 늘어나던 시점에 원인을 데이터로 나눠 보니, 온보딩 단계의 혼란이 가장 컸습니다. 저는 고객 성공팀과 함께 온보딩 절차를 재설계했고, 석 달 만에 초기 이탈률을 20% 낮췄습니다. 이 경험으로 원인을 좁히고 협업으로 해결하는 방식을 보여드렸습니다."},{"style":"리더십·전략형","text":"성장이 정체된 사업의 방향을 다시 잡아야 했을 때, 시장·고객 데이터를 근거로 두 개의 전략을 세우고 팀을 나눠 검증했습니다. 그 결과 하나의 축에 집중하기로 결정했고, 다음 해 매출이 두 자릿수로 성장했습니다. 판단의 근거와 실행을 함께 챙긴 성과였다고 생각합니다."}],"qVariants":[{"type":"기본형","text":"가장 의미 있는 성과는 무엇입니까?"},{"type":"압박·돌직구형","text":"그 성과 중 본인이 직접 했다고 100% 말할 수 있는 부분은 어디까지입니까? 팀 성과 아닙니까?"},{"type":"꼬리질문·심층형","text":"그 수치는 어떻게 측정했습니까? 같은 기간 시장이 좋아서 생긴 결과는 아닌가요?"},{"type":"실전·확장형","text":"같은 성과를 한 번 더 내야 한다면, 이 역할에서 어떻게 다른 방식으로 만드시겠습니까?"}]},"6":{"samples":[{"style":"성과·확장형","text":"저의 강점은 복잡한 문제의 구조를 잡는 능력과 이해관계자를 움직이는 실행력입니다. 이전 프로젝트에서 고객 이탈의 원인을 데이터로 분류하고, 조직별 책임과 우선순위를 정해 개선안을 실행했습니다."},{"style":"문제해결·협업형","text":"저는 문제를 구조화해 팀이 같은 그림을 보게 만드는 데 강점이 있습니다. 복잡한 이슈가 여럿 얽혔을 때 원인과 해결 과제를 정리해 공유하는 습관이 있어, 동료들이 우선순위를 빠르게 맞출 수 있었습니다. 협업의 속도가 올라가는 것을 직접 여러 번 확인했습니다."},{"style":"리더십·전략형","text":"제 강점은 전략을 실행 단계까지 끌고 가는 추진력입니다. 목표를 세우는 데서 끝내지 않고, 담당자·기한·성과 기준을 정해 팀이 움직이게 합니다. 이전 사업에서 연초 계획의 80%를 상반기 안에 실행으로 옮긴 경험이 있습니다."}],"qVariants":[{"type":"기본형","text":"본인의 강점은 무엇입니까?"},{"type":"압박·돌직구형","text":"그 강점은 누구나 말합니다. 본인만의 차이가 무엇이라고 생각하십니까?"},{"type":"꼬리질문·심층형","text":"그 강점이 통하지 않았던 가장 답답한 경험은 무엇이었습니까?"},{"type":"실전·확장형","text":"그 강점을 이 직무의 어떤 과제에 가장 먼저 써 보시겠습니까?"}]},"7":{"samples":[{"style":"성과·확장형","text":"과거에는 완성도를 높이기 위해 의사결정을 늦추는 경향이 있었습니다. 지금은 결정의 가역성과 영향도를 구분하고, 필요한 데이터와 마감 시점을 먼저 합의합니다. 덕분에 의사결정 속도가 개선되었습니다."},{"style":"문제해결·협업형","text":"저는 일을 직접 챙기려는 경향이 강해, 과거에는 팀원에게 위임하지 못하고 혼자 병목이 되곤 했습니다. 지금은 업무별로 담당자를 명확히 정하고 결과 기준만 공유한 뒤 맡기는 연습을 하고 있습니다. 덕분에 제가 더 큰 판단에 시간을 쓸 수 있게 됐습니다."},{"style":"리더십·전략형","text":"제 약점은 발표나 회의에서 논리를 너무 촘촘하게 준비하다 보니, 현장에서 즉흥적인 질문에 답이 늦어지는 점입니다. 이를 보완하려고 주요 회의 전에 예상 질문과 핵심 메시지를 세 줄로 정리하고, 동료에게 피드백을 받으며 연습하고 있습니다. 최근에는 답변 속도가 눈에 띄게 빨라졌습니다."}],"qVariants":[{"type":"기본형","text":"개선하고 싶은 약점은 무엇입니까?"},{"type":"압박·돌직구형","text":"그건 약점이 아니라 장점처럼 들립니다. 주변이 실제로 지적하는 약점은 무엇입니까?"},{"type":"꼬리질문·심층형","text":"최근 1년간 그 약점을 고치려고 무엇을 하셨고, 좋아졌다는 것은 어떻게 확인하셨습니까?"},{"type":"실전·확장형","text":"치명적인 약점이 하나 있다면 면접관에게 말씀하시겠습니까? 솔직하게 답해 보세요."}]},"8":{"samples":[{"style":"성과·확장형","text":"이전 프로젝트를 마친 뒤 다음 커리어의 방향을 재정비하는 시간을 가졌습니다. 그 기간 동안 관련 산업 동향을 학습하고 전문성을 보완했습니다. 현재는 제 경험을 가장 잘 활용할 수 있는 역할을 찾고 있습니다."},{"style":"문제해결·협업형","text":"퇴사 후 가족의 간병으로 석 달을 온전히 가정에 썼습니다. 그 기간에도 실무 감각을 잃지 않으려고 짧은 프로젝트 자문과 온라인 강의를 병행했습니다. 지금은 가정 상황이 정리되어, 이전처럼 온전히 일에 몰입할 준비가 되어 있습니다."},{"style":"리더십·전략형","text":"이직과 이직 사이에 시장을 다시 살펴보는 시간을 의도적으로 가졌습니다. 관심 있는 산업의 보고서와 기업 자료를 읽고, 전환하려는 분야의 사람들을 만나며 방향을 구체화했습니다. 그 결과 지금 지원하는 이 영역이 제 경험과 가장 잘 맞는다는 확신을 갖게 됐습니다."}],"qVariants":[{"type":"기본형","text":"경력 공백 기간에는 무엇을 하셨습니까?"},{"type":"압박·돌직구형","text":"공백이 길어요. 그동안 실무에서 손을 떼고 계셨다는 뜻 아닙니까? 지금 속도를 따라올 수 있습니까?"},{"type":"꼬리질문·심층형","text":"왜 지금이어야 합니까? 석 달 전이나 여섯 달 뒤가 아니라 왜 지금인가요?"},{"type":"실전·확장형","text":"그 공백을 리스크로 보는 사람도 있습니다. 리스크가 아니라 투자였다고 설득해 보세요."}]},"9":{"samples":[{"style":"성과·확장형","text":"저는 각자의 전문성과 책임을 존중하되 목표와 판단 기준은 함께 맞추는 편입니다. 제품 출시 때 개발과 영업의 요구가 충돌했지만 고객 영향과 일정에 따라 우선순위를 합의해 출시에 성공했습니다."},{"style":"문제해결·협업형","text":"저는 팀의 목표가 맞으면 역할은 최대한 자율에 맡기는 편입니다. 이전에 마감 직전에 일정이 틀어졌을 때, 각자 맡은 일을 먼저 투명하게 공유하고, 내가 잘하는 부분을 먼저 도와주자고 제안했습니다. 결과적으로 팀 모두가 하나의 목표를 위해 움직였습니다."},{"style":"리더십·전략형","text":"저는 갈등이 생기면 사람보다 목표와 기준으로 돌아가서 이야기합니다. 의견이 팽팽할 때는 고객과 회사에 미치는 영향, 실행 가능성, 기한을 기준으로 선택지를 정리해 팀이 결정하게 돕습니다. 결정이 나면 반대했던 의견도 함께 실행합니다."}],"qVariants":[{"type":"기본형","text":"팀으로 일하는 방식은 어떻습니까?"},{"type":"압박·돌직구형","text":"내가 옳다고 확신하는데 팀원이 끝까지 물러서지 않는다면, 밀어붙이십니까, 양보하십니까?"},{"type":"꼬리질문·심층형","text":"동료와 크게 충돌했던 경험 하나를 말씀해 주세요. 그때 본인의 잘못은 무엇이었습니까?"},{"type":"실전·확장형","text":"상위 리더가 팀의 결정을 무시하고 본인 방식을 고집할 때는 어떻게 하시겠습니까?"}]},"10":{"samples":[{"style":"성과·확장형","text":"이전 상사께서는 결과뿐 아니라 판단의 근거를 중요하게 여기셨습니다. 처음에는 보고 기준을 맞추기 어려웠지만 주요 결정에 대해 선택지와 리스크를 함께 제시하면서 신뢰를 쌓았습니다."},{"style":"문제해결·협업형","text":"상사와 좋은 관계만 있었던 것은 아닙니다. 보고 방식에서 자주 부딪혔지만, 제가 상사의 우선순위와 기준을 먼저 이해하려고 노력했고, 두 달쯤 지나자 서로의 기대가 맞춰졌습니다. 그 경험으로 상사의 기준을 먼저 묻는 습관이 생겼습니다."},{"style":"리더십·전략형","text":"이전 상사는 위임을 잘하는 편이라 제가 큰 프로젝트를 맡을 수 있었습니다. 다만 중간 보고가 적으면 불안해하셔서, 주간 진행 보고를 먼저 정례화했습니다. 그 뒤로는 신뢰가 쌓여 더 큰 권한을 맡을 수 있었습니다."}],"qVariants":[{"type":"기본형","text":"이전 상사와의 관계는 어떠했습니까?"},{"type":"압박·돌직구형","text":"솔직히 그 상사와 잘 맞지 않아 힘들었던 점이 있었을 겁니다. 지금 말씀해 보세요."},{"type":"꼬리질문·심층형","text":"그 상사가 당신을 평가한다면 어떤 점이 아쉽다고 말할까요?"},{"type":"실전·확장형","text":"상사가 부당한 지시를 내렸을 때 구체적으로 어떻게 대처하셨습니까?"}]},"11":{"samples":[{"style":"성과·확장형","text":"먼저 이 역할에서 회사의 중요한 과제를 해결하고 조직의 성과를 만드는 데 집중하겠습니다. 중장기적으로는 사업과 사람 모두를 성장시키며 더 복잡한 문제를 책임질 수 있는 리더가 되고 싶습니다."},{"style":"문제해결·협업형","text":"5년 뒤에는 이 분야에서 ‘이 사람에겐 이 일을 맡긴다’는 신뢰를 받는 전문가가 되고 싶습니다. 가까운 2년은 이 역할의 핵심 성과를 내는 데 집중하고, 그 뒤에는 후배를 키우며 조직의 역량을 넓히고 싶습니다."},{"style":"리더십·전략형","text":"장기적으로는 단일 사업이 아니라, 사업·조직·시장을 함께 보는 리더로 성장하고 싶습니다. 그러기 위해 지금 이 역할에서 현장의 문제를 가장 먼저 해결하는 경험을 쌓고 싶습니다. 5년 뒤에는 회사의 성장 방향을 함께 설계하는 자리에 있고 싶습니다."}],"qVariants":[{"type":"기본형","text":"5년 후 어떤 모습이고 싶습니까?"},{"type":"압박·돌직구형","text":"5년 뒤에는 지금 이 자리를 떠나 있을 것 같은데요. 왜 우리가 당신에게 투자해야 합니까?"},{"type":"꼬리질문·심층형","text":"그 목표에 도달하려면 올해 안에 반드시 배워야 할 역량 하나는 무엇입니까?"},{"type":"실전·확장형","text":"5년 뒤 우리 회사에서 당신이 없으면 안 되는 이유는 무엇이라고 말씀하시겠습니까?"}]},"12":{"samples":[{"style":"성과·확장형","text":"역할과 책임, 기대 성과에 상응하는 합리적인 총보상을 기대합니다. 현재 논의 중인 포지션의 범위와 회사의 보상 구조를 좀 더 이해한 뒤 구체적으로 협의하고 싶습니다."},{"style":"문제해결·협업형","text":"현재 기본급과 성과급을 합해 총보상 기준으로 말씀드리겠습니다. 지금 수준에서 역할의 책임 범위가 넓어지는 만큼 합리적인 인상과 성과 연동 구조를 기대합니다. 구체적인 금액은 포지션의 책임과 평가 기준을 조금 더 이해한 뒤 맞춰 보고 싶습니다."},{"style":"리더십·전략형","text":"보상은 총보상 관점에서 접근하고 싶습니다. 기본급뿐 아니라 성과급, 주식, 복지까지 포함해 역할에 상응하는 수준을 기대합니다. 회사의 보상 철학과 평가 기준을 먼저 듣고, 서로 납득할 수 있는 지점을 찾겠습니다."}],"qVariants":[{"type":"기본형","text":"희망 보상 수준은 어느 정도입니까?"},{"type":"압박·돌직구형","text":"구체적인 숫자로 말씀해 주세요. ‘협의’ 같은 대답은 필요 없습니다."},{"type":"꼬리질문·심층형","text":"제시된 금액이 기대에 못 미친다면, 어떤 조건이면 오실 수 있습니까?"},{"type":"실전·확장형","text":"현재 받는 총보상을 말씀해 주시고, 어느 정도면 이 모험을 결정하시겠습니까?"}]},"13":{"samples":[{"style":"성과·확장형","text":"이 포지션이 합류 후 가장 먼저 해결해야 할 과제는 무엇인가요? 6개월 또는 1년 후 성공적인 합류를 어떻게 평가하실까요? 그 과정에서 리더에게 어느 정도의 의사결정 권한이 주어지나요?"},{"style":"문제해결·협업형","text":"이 역할을 처음 맡은 분 중 가장 성과를 낸 분은 무엇이 달랐는지 궁금합니다. 그리고 현재 팀에서 가장 해결이 어려운 과제가 무엇인지도 여쭙고 싶습니다. 제가 준비한 경험이 그 과제에 닿아 있는지 확인하고 싶습니다."},{"style":"리더십·전략형","text":"앞으로 1년 동안 이 포지션의 성공을 어떤 지표로 보시는지가 가장 궁금합니다. 또한 의사결정 구조에서 이 역할에 주어지는 권한과 협업해야 할 주요 부서는 어디인지 알고 싶습니다. 그 기준을 알고 출발하고 싶습니다."}],"qVariants":[{"type":"기본형","text":"저희에게 궁금한 점이 있으신가요?"},{"type":"압박·돌직구형","text":"질문 시간이 1분 남았습니다. 정말 꼭 알아야 할 것 한 가지를 지금 말씀해 주세요."},{"type":"꼬리질문·심층형","text":"그 질문을 하신 이유가 있습니까? 우리 회사에 어떤 의문이 남아 있어서죠?"},{"type":"실전·확장형","text":"오늘 대화에서 아직 확인되지 않은 부분을 오히려 저에게 질문해 주시겠습니까?"}]}},"en":{"1":{"samples":[{"style":"Result & Growth","text":"I am a B2B SaaS leader with experience driving product strategy and organizational growth. In my previous role, I led product launches and initiatives to improve customer retention. I would like to apply that experience to strengthen your product competitiveness and support sustainable growth."},{"style":"Problem-solving & Collaboration","text":"I am a business leader who turns tangled operational problems into measurable results. In my last organization, a cross-team launch was stalled by conflicting priorities. I helped refocus the teams on customer impact and timeline, and we shipped three months earlier than planned. I would like to bring that same problem-solving approach to your challenges."},{"style":"Leadership & Strategy","text":"I am a leader who turns strategy into execution. When growth stalled in a mature business line, I set the direction for a new business and led a five-person task force that built its first-year revenue base. I now want to apply that experience to your next stage of growth."}],"qVariants":[{"type":"Standard","text":"Tell me about yourself."},{"type":"Pressure / Direct","text":"We only have 30 seconds. Tell me who you are and why we should work with you — right now."},{"type":"Follow-up / Deep-dive","text":"Of the experience you just described, which single example connects most directly to this role, and how?"},{"type":"Applied / Senior","text":"Without walking through your resume, what is the first sentence you want us to remember?"}]},"2":{"samples":[{"style":"Result & Growth","text":"I have gained valuable experience launching and stabilizing a new business in my current organization. I am now ready to take broader responsibility, from strategy to execution. This opportunity appeals to me because it would allow me to apply my experience to larger, more complex challenges."},{"style":"Problem-solving & Collaboration","text":"Over the last three years I have launched and stabilized a new business. I am proud of that, but I feel ready for a broader scope of decisions. This move is not about leaving a problem behind — it is about connecting what I have built to a larger responsibility."},{"style":"Leadership & Strategy","text":"My current organization is stable, but my decision-making authority stays within my current scope. I want to grow into a leader who owns strategy, execution and organizational growth end to end. This role looks like a place where I can build that scope together with the team."}],"qVariants":[{"type":"Standard","text":"Why are you considering a career move?"},{"type":"Pressure / Direct","text":"What do you dislike about your current company? Be honest — are you leaving because of a problem?"},{"type":"Follow-up / Deep-dive","text":"If the problem you are leaving returns in your next role, how will you handle it?"},{"type":"Applied / Senior","text":"Tell me about the single moment you decided to move. If your current company is doing well, why leave at all?"}]},"3":{"samples":[{"style":"Result & Growth","text":"I was interested to learn that your company is expanding into new markets from its established customer base. Having worked on market entry and business development, I believe I could contribute to that growth. I would particularly like to understand your current priorities for expansion."},{"style":"Problem-solving & Collaboration","text":"I used your product myself and noticed questions I would ask as a customer — especially how you manage early drop-offs. That connects to my experience analyzing customer journeys and reducing churn. I would like to contribute that experience to your retention results."},{"style":"Leadership & Strategy","text":"I noticed that your company is expanding into new markets from a strong base. Expansion is a moment when strategic direction makes a large difference. I have designed market-entry strategies and partnerships before, and I would like to help set that early direction."}],"qVariants":[{"type":"Standard","text":"Why do you want to work here?"},{"type":"Pressure / Direct","text":"That could apply to almost any company. Give me one reason it has to be us."},{"type":"Follow-up / Deep-dive","text":"Have you actually used our product? What is missing, and what would you change?"},{"type":"Applied / Senior","text":"Set your own background aside — from the company's challenges, why do you want in?"}]},"4":{"samples":[{"style":"Result & Growth","text":"I understand that this role requires both growth strategy and strong execution. In a previous organization, I helped redesign the sales process and worked with the team to improve revenue. I would bring that experience to your specific circumstances rather than assume a one-size-fits-all approach."},{"style":"Problem-solving & Collaboration","text":"I understand the core of this role is aligning customers and stakeholders when priorities conflict. In a previous organization, I led a project with three teams whose demands clashed — I helped agree on the criteria, and we delivered on time. I believe I can raise the team's execution together."},{"style":"Leadership & Strategy","text":"This role demands both growth strategy and organizational execution. I have set business strategy and then realigned team goals and roles to turn it into results. I would like to hear more about your specific challenges and show where my experience fits."}],"qVariants":[{"type":"Standard","text":"Why should we hire you?"},{"type":"Pressure / Direct","text":"We have three other candidates with similar experience. Why you instead of them?"},{"type":"Follow-up / Deep-dive","text":"In this role, when could your strength actually become a weakness?"},{"type":"Applied / Senior","text":"What will you deliver in your first 90 days — and how will you measure it?"}]},"5":{"samples":[{"style":"Result & Growth","text":"When conversion rates stalled, I analyzed the customer journey and prioritized improvement initiatives. Working with engineering and sales, I ran experiments that increased the conversion rate by 15% relative to baseline over six months. We subsequently extended the experiment process to other teams."},{"style":"Problem-solving & Collaboration","text":"When customer churn was rising, I broke the causes down by data and found that onboarding confusion was the biggest driver. Working with the customer success team, I redesigned the onboarding process and reduced early churn by 20% in three months. It shows how I narrow down a cause and solve it with others."},{"style":"Leadership & Strategy","text":"When growth stalled, I rebuilt the direction of the business: I set two strategic options based on market and customer data, split the team to test both, and then focused on the stronger axis. Revenue grew by double digits the following year. I am proud that the judgment and execution came together."}],"qVariants":[{"type":"Standard","text":"What are your most meaningful achievements?"},{"type":"Pressure / Direct","text":"How much of that result was truly yours? Wasn't it the team's?"},{"type":"Follow-up / Deep-dive","text":"How was that number measured — could it just be market tailwind?"},{"type":"Applied / Senior","text":"If you had to create that result again in this role, how would you do it differently?"}]},"6":{"samples":[{"style":"Result & Growth","text":"My strengths are structuring complex problems and mobilizing stakeholders to take action. On a previous project, I used data to categorize the causes of customer churn, clarified responsibilities and priorities across teams, and put an improvement plan into action."},{"style":"Problem-solving & Collaboration","text":"My strength is structuring complex problems so the team shares one picture. When several issues are tangled, I organize causes and priorities clearly, which helps colleagues align faster. I have seen collaboration speed up because of it more than once."},{"style":"Leadership & Strategy","text":"My strength is driving strategy into execution. I do not stop at setting goals — I define owners, deadlines and success criteria so the team moves. In a previous business, we executed 80% of the annual plan within the first half of the year."}],"qVariants":[{"type":"Standard","text":"What are your strengths?"},{"type":"Pressure / Direct","text":"Everyone says that. What makes your version of this strength different?"},{"type":"Follow-up / Deep-dive","text":"Tell me about a time your strength was not enough — how did you notice?"},{"type":"Applied / Senior","text":"Which challenge in this role would you apply that strength to first?"}]},"7":{"samples":[{"style":"Result & Growth","text":"In the past, I sometimes delayed decisions to improve the quality of the outcome. I now assess the reversibility and impact of decisions, and agree in advance on the data required and the decision deadline. This has improved my decision-making speed."},{"style":"Problem-solving & Collaboration","text":"I have a strong tendency to handle things myself, and in the past I failed to delegate, becoming a bottleneck. Now I assign clear owners and share only the outcome criteria, then let them run. It has freed me to spend more time on bigger decisions."},{"style":"Leadership & Strategy","text":"My weakness is that I prepare my reasoning so thoroughly that I can be slow to answer unexpected questions in the moment. To improve, I now write my key messages and likely questions in three lines before important meetings and practice with peers for feedback. My response speed has noticeably improved recently."}],"qVariants":[{"type":"Standard","text":"What are your areas for development?"},{"type":"Pressure / Direct","text":"That sounds like a disguised strength. What do colleagues actually criticize?"},{"type":"Follow-up / Deep-dive","text":"What did you do about it in the last year, and how did you measure the improvement?"},{"type":"Applied / Senior","text":"If you had a serious weakness, would you tell me? Be honest."}]},"8":{"samples":[{"style":"Result & Growth","text":"After completing my previous project, I took time to reassess my career direction. During that period, I followed industry developments and strengthened my professional knowledge. I am now looking for a role where I can make the best use of my experience."},{"style":"Problem-solving & Collaboration","text":"After leaving my job, I spent three months caring for a family member. To keep my practical skills sharp, I did short consulting projects and took online courses alongside it. Now the family situation is settled, and I am ready to commit fully to work again."},{"style":"Leadership & Strategy","text":"Between roles, I deliberately took time to reassess the market. I read industry reports, studied companies I admired and met people in the field I wanted to move into. As a result, I am confident this area is the best fit for my experience."}],"qVariants":[{"type":"Standard","text":"How did you spend your career break?"},{"type":"Pressure / Direct","text":"A gap that long means you were out of the game. Can you still move at our pace?"},{"type":"Follow-up / Deep-dive","text":"Why now — not six months ago or six months from now?"},{"type":"Applied / Senior","text":"Some will see this gap as a risk. Convince me it was an investment, not a hole."}]},"9":{"samples":[{"style":"Result & Growth","text":"I respect each person's expertise and accountability while aligning the team on goals and decision criteria. During a product launch, engineering and sales had conflicting requirements. We agreed on priorities based on customer impact and timing, and successfully launched the product."},{"style":"Problem-solving & Collaboration","text":"When the team's goal is clear, I give people as much autonomy as possible over their roles. When a deadline slipped once, I suggested sharing everyone's work openly and offering help where each of us was strongest. In the end the whole team moved toward one goal."},{"style":"Leadership & Strategy","text":"When conflict arises, I go back to the goal and criteria rather than the people. If opinions are split, I lay out the options by customer impact, feasibility and timeline and help the team decide. Once a decision is made, I execute it together with those who disagreed."}],"qVariants":[{"type":"Standard","text":"How do you work with a team?"},{"type":"Pressure / Direct","text":"When you are sure you are right and a teammate will not budge, do you push or yield?"},{"type":"Follow-up / Deep-dive","text":"Tell me about a real conflict with a colleague. What was your part in it?"},{"type":"Applied / Senior","text":"What do you do when a senior leader overrides the team's decision?"}]},"10":{"samples":[{"style":"Result & Growth","text":"My previous manager valued the reasoning behind decisions as much as the results. Initially, it took time to align on reporting standards. I built trust by presenting options, evidence and risks together whenever a key decision was needed."},{"style":"Problem-solving & Collaboration","text":"My relationship with my manager was not always smooth. We often disagreed on reporting style, so I worked to understand his priorities and standards first. Within about two months our expectations aligned. Since then, I have made it a habit to ask about my manager's criteria early."},{"style":"Leadership & Strategy","text":"My previous manager delegated well, which allowed me to lead large projects. However, he worried when interim updates were sparse, so I set up a weekly progress report. Trust grew, and I was given broader authority."}],"qVariants":[{"type":"Standard","text":"How was your relationship with your previous manager?"},{"type":"Pressure / Direct","text":"Be honest — what did you find difficult about your last manager?"},{"type":"Follow-up / Deep-dive","text":"What would your manager say was the one thing you should improve?"},{"type":"Applied / Senior","text":"Tell me about a time you pushed back on a manager's instruction."}]},"11":{"samples":[{"style":"Result & Growth","text":"My first priority is to deliver meaningful results in this role and solve the company's important challenges. Over the longer term, I hope to develop into a leader who grows both the business and its people while taking responsibility for increasingly complex problems."},{"style":"Problem-solving & Collaboration","text":"In five years, I want to be a trusted expert in this field — someone people say, 'Give that challenge to them.' For the next two years I will focus on delivering in this role, and after that I want to develop others and broaden the team's capabilities."},{"style":"Leadership & Strategy","text":"Longer term, I want to grow into a leader who looks at business, organization and market together — not a single function. To get there, I want to build hands-on experience solving frontline problems in this role. In five years I hope to be helping shape the company's growth direction."}],"qVariants":[{"type":"Standard","text":"Where do you see yourself in five years?"},{"type":"Pressure / Direct","text":"In five years you will probably have moved on — why should we invest in you?"},{"type":"Follow-up / Deep-dive","text":"What is one capability you must learn this year to get there?"},{"type":"Applied / Senior","text":"Five years from now, what can only you do in our company?"}]},"12":{"samples":[{"style":"Result & Growth","text":"I am looking for a fair total compensation package reflecting the responsibilities and expected outcomes. I would like to better understand the scope of the role and the company's compensation structure before discussing specific terms."},{"style":"Problem-solving & Collaboration","text":"Let me speak in terms of total compensation including base and bonus. Given the broader responsibility of this role, I would expect a reasonable increase and performance-linked structure. I would like to align on the specific number after better understanding the scope and evaluation criteria."},{"style":"Leadership & Strategy","text":"I approach compensation as a total package — base salary, bonus, equity and benefits — and I expect a level that reflects the responsibility. I would first like to hear the company's compensation philosophy and evaluation criteria, then find a point that works for both sides."}],"qVariants":[{"type":"Standard","text":"What are your compensation expectations?"},{"type":"Pressure / Direct","text":"Give me a number — not \"it is negotiable.\""},{"type":"Follow-up / Deep-dive","text":"If our offer falls short, what would make it a yes?"},{"type":"Applied / Senior","text":"What is your current total package, and what number makes this move worthwhile?"}]},"13":{"samples":[{"style":"Result & Growth","text":"What is the most important challenge for this role to address after joining? How would you evaluate a successful hire after six months or a year? What level of decision-making authority would the leader have?"},{"style":"Problem-solving & Collaboration","text":"I am curious what distinguished the people who succeeded most in this role. I would also like to know which challenge is hardest for the team right now, so I can see how my experience connects to it."},{"style":"Leadership & Strategy","text":"My main question is how you will measure success in this role over the next year. I would also like to understand the decision-making authority of the role and the key partners it works with. Knowing those criteria would help me start well."}],"qVariants":[{"type":"Standard","text":"Do you have any questions for us?"},{"type":"Pressure / Direct","text":"You have one minute left. What is the one thing you really need to know?"},{"type":"Follow-up / Deep-dive","text":"What prompted that question — what are you still unsure about?"},{"type":"Applied / Senior","text":"From your side, what has not been clarified today? May I ask about that?"}]}}};
+
 function execLk(lang){ return lang === 'en' ? 'en' : 'ko'; }
 function execIsEn(){ return ai.lang === 'en'; }
 
@@ -5824,47 +6342,326 @@ function execDays90Item(lang){
 /* 가이드 데이터 → 연습 큐 (core 13 · deep 30 · bspe 4축 + 90일 가설) */
 function buildExecQueue(lang, setKey){
   const lk = execLk(lang); const g = EXEC_GUIDE[lk]; const L = lk === 'en';
+  const vit = it => {
+    if (!it) return it;
+    if (!Array.isArray(it.samples) || !it.samples.length){
+      it.samples = it.sample ? [{ style: L ? 'Sample' : '예시', text: it.sample }] : [];
+    }
+    if (!Array.isArray(it.qVariants) || !it.qVariants.length){
+      it.qVariants = it.q ? [{ type: L ? 'Standard' : '기본형', text: it.q }] : [];
+    }
+    return it;
+  };
   if (setKey === 'deep'){
     const gm = {}; (g.deepGroups || []).forEach(gr => { gm[gr.id] = gr; });
     return g.deep.map(d => {
       const gr = gm[d.group] || { title: '', sub: '' };
-      return {
+      return vit({
         set: 'deep', no: d.no, group: d.group,
         label: (L ? 'Deep ' : '심화 ') + pad2(d.no), tag: (L ? 'Deep Dive ' : '심화 30 · ') + pad2(d.no),
         q: d.q,
         intent: (L ? 'Deep-dive area · ' : '심화 영역 · ') + (gr.title || '') + (gr.sub ? ' — ' + gr.sub : ''),
         strategy: d.tip || '', sample: '', pitfalls: '',
         groupTitle: gr.title || '', qEn: ''
-      };
+      });
     });
   }
   if (setKey === 'bspe'){
-    return g.bspe.map(b => execBspeItem(lk, b)).concat([execDays90Item(lk)]);
+    return g.bspe.map(b => execBspeItem(lk, b)).concat([execDays90Item(lk)]).map(vit);
   }
-  return g.core.map(c => ({
-    set: 'core', no: c.no,
-    label: (L ? 'Core ' : '핵심 ') + pad2(c.no), tag: (L ? 'Core 13 · ' : '핵심 13 · ') + pad2(c.no),
-    q: c.q, qEn: c.qEn || '',
-    intent: c.intent, strategy: c.strategy, sample: c.sample, pitfalls: c.pitfalls
-  }));
+  return g.core.map(c => {
+    const x = (typeof EXEC_V149 !== 'undefined' && EXEC_V149[lk] && EXEC_V149[lk][c.no]) || null;
+    const samples = (x && Array.isArray(x.samples) && x.samples.length ? x.samples : [{ style: L ? 'Result & Growth' : '성과·확장형', text: c.sample }])
+      .map(s => ({ style: (s && s.style) || '', text: (s && s.text) || '' })).filter(s => s.text);
+    const qVariants = (x && Array.isArray(x.qVariants) && x.qVariants.length ? x.qVariants : [{ type: L ? 'Standard' : '기본형', text: c.q }])
+      .map(v => ({ type: (v && v.type) || '', text: (v && v.text) || '' })).filter(v => v.text);
+    return {
+      set: 'core', no: c.no,
+      label: (L ? 'Core ' : '핵심 ') + pad2(c.no), tag: (L ? 'Core 13 · ' : '핵심 13 · ') + pad2(c.no),
+      q: c.q, qEn: c.qEn || '',
+      intent: c.intent, strategy: c.strategy, sample: c.sample, pitfalls: c.pitfalls,
+      samples, qVariants
+    };
+  });
 }
 
-/* 질문 말풍선 아래에 붙는 대표님 가이드 코칭 루브릭 */
-function execRubricHTML(it){
+/* ═══════════════════════════════════════════════════════════════════════
+   v1.4.9 — SampleGen: 모범답안 다중 사례(3종) + 무한 변주 생성기
+   · bases: 문항의 samples 3종(성과·확장형 / 문제해결·협업형 / 리더십·전략형, 영문 동일)
+   · frames: 말머리(pre) × 맺음(post) 조합을 겹쳐 새로운 각도·톤의 변주를 계속 생성
+   · 히스토리로 중복을 막고, 모든 조합을 쓰면 현재 것만 남기고 리셋해 무한 변주가 이어진다.
+   ═══════════════════════════════════════════════════════════════════════ */
+const SAMPLE_FRAMES = {
+  ko: {
+    pre: ['', '먼저 말씀드리면, ', '조금 더 구체적으로 말씀드리면, ', '제 경험을 바탕으로 말씀드리면, ', '솔직하게 말씀드리면, '],
+    post: ['', ' 이런 점에서 귀사에 기여할 수 있다고 생각합니다.', ' 이 경험을 바탕으로 바로 실행에 옮기겠습니다.', ' 필요하시면 구체적인 수치와 과정을 더 말씀드리겠습니다.', ' 이것이 제가 이 역할을 준비한 이유입니다.']
+  },
+  en: {
+    pre: ['', 'To put it simply, ', 'More specifically, ', 'Based on my experience, ', 'To be direct, '],
+    post: ['', ' That is how I would contribute from day one.', ' I would bring the same approach to your team.', ' I am happy to share the specific numbers and process.', ' That is why I have prepared for this role.']
+  }
+};
+const SAMPLE_STATE = {};
+const SampleGen = {
+  frames(lang){ return SAMPLE_FRAMES[lang === 'en' ? 'en' : 'ko']; },
+  keyFor(it, lang){
+    const l = lang === 'en' ? 'en' : 'ko';
+    if (!it) return l + ':std';
+    const id = (it.set || 'core') + ':' + (it.no != null ? it.no : (it.key != null ? it.key : String(it.q || '').slice(0, 12)));
+    return l + ':' + id;
+  },
+  bases(it, lang){
+    const en = lang === 'en';
+    const out = [];
+    if (it && Array.isArray(it.samples)){
+      it.samples.forEach((s, i) => {
+        const text = typeof s === 'string' ? s : ((s && s.text) || '');
+        if (!text) return;
+        const style = (typeof s === 'object' && s && s.style) ? s.style : (en ? 'Sample ' + (i + 1) : '예시 ' + (i + 1));
+        out.push({ style, text });
+      });
+    }
+    if (!out.length && it){
+      const t = it.sample || it.strategy || it.tip || '';
+      if (t) out.push({ style: en ? 'Guide strategy' : '가이드 전략', text: t });
+    }
+    return out;
+  },
+  state(key){ return SAMPLE_STATE[key] || (SAMPLE_STATE[key] = { seq: 0, hist: [], cur: null, baseSel: 0 }); },
+  vid(b, pi, qi){ return b + '-' + pi + '-' + qi; },
+  make(st, it, lang, b, pi, qi, isFrame){
+    const bases = this.bases(it, lang);
+    if (!bases.length) return null;
+    const base = bases[Math.max(0, Math.min(bases.length - 1, b))];
+    const f = this.frames(lang);
+    const pre = f.pre[pi] || ''; const post = f.post[qi] || '';
+    const id = this.vid(b, pi, qi);
+    st.seq = (st.seq || 0) + 1;
+    st.baseSel = b;
+    const v = { id, seq: st.seq, base: b, pre: pi, post: qi, style: base.style, frame: !!isFrame, text: (pre + base.text + post).trim() };
+    v.label = (lang === 'en' ? 'Sample ' : '모범답안 ') + v.seq + (v.style ? ' · ' + v.style : '') + (v.frame ? (lang === 'en' ? ' · variation' : ' · 변주') : '');
+    st.hist.push(id);
+    if (st.hist.length > 400) st.hist = st.hist.slice(-200);
+    st.cur = v;
+    return v;
+  },
+  current(it, lang){
+    const st = this.state(this.keyFor(it, lang));
+    if (st.cur) return st.cur;
+    return this.make(st, it, lang, 0, 0, 0, false);
+  },
+  selectBase(it, lang, idx){
+    const st = this.state(this.keyFor(it, lang));
+    const bases = this.bases(it, lang);
+    if (!bases.length) return null;
+    const b = Math.max(0, Math.min(bases.length - 1, idx | 0));
+    return this.make(st, it, lang, b, 0, 0, false);
+  },
+  next(it, lang){
+    const st = this.state(this.keyFor(it, lang));
+    const bases = this.bases(it, lang);
+    if (!bases.length) return null;
+    const f = this.frames(lang);
+    const B = bases.length, P = f.pre.length, Q = f.post.length, total = B * P * Q;
+    const enc = (b, pi, qi) => (pi * Q + qi) * B + b;   /* 스타일→프레임 순으로 돌려 변주가 다양하게 보이게 */
+    const dec = n => { const b = n % B; const rest = Math.floor(n / B); return { b, pi: Math.floor(rest / Q), qi: rest % Q }; };
+    const cur = st.cur || this.current(it, lang);
+    const curId = cur ? cur.id : '';
+    const curN = cur ? enc(cur.base, cur.pre, cur.post) : -1;
+    let pick = -1;
+    for (let s = 1; s <= total; s++){
+      const n = (curN + s + total) % total;
+      const d = dec(n);
+      const id = this.vid(d.b, d.pi, d.qi);
+      if (id === curId) continue;
+      if (st.hist.indexOf(id) === -1){ pick = n; break; }
+    }
+    if (pick === -1){
+      /* 모든 조합을 쓴 뒤에는 현재 것만 남기고 히스토리를 비워 무한 변주를 이어간다 */
+      st.hist = curId ? [curId] : [];
+      pick = (curN + 1 + total) % total;
+      const d0 = dec(pick);
+      if (this.vid(d0.b, d0.pi, d0.qi) === curId) pick = (pick + 1) % total;
+    }
+    const d = dec(pick);
+    return this.make(st, it, lang, d.b, d.pi, d.qi, true);
+  },
+  total(it, lang){
+    const f = this.frames(lang); const bases = this.bases(it, lang);
+    return bases.length * f.pre.length * f.post.length;
+  },
+  reset(){ for (const k in SAMPLE_STATE) delete SAMPLE_STATE[k]; }
+};
+
+/* 현재 질문의 코칭 아이템 — exec 는 가이드 문항 그대로, standard 는 100점 모범답변을 감싼 가상 아이템 */
+function standardCoachCopy(en){
+  return {
+    strategy: en ? 'Lead with the conclusion, then Situation → Task → Action → Result (STAR). Put numbers and a timeframe on the result and keep it to 60–90 seconds.'
+                 : '결론(핵심 성과)부터 말하고, 상황 → 과제 → 행동 → 결과(STAR) 순서로. 성과에는 기간·전후 수치를 붙여 60~90초 분량으로 말해 보세요.',
+    pitfalls: en ? 'Avoid a chronological resume recital, unsupported self-praise, or presenting team results as your own.'
+                 : '이력서 나열, 근거 없는 자기평가, 팀 성과를 개인 성과처럼 말하기는 피하세요.'
+  };
+}
+function roomSampleItem(){
+  const en = ai.lang === 'en';
+  if (ai.mode === 'exec' && ai.execQueue && ai.execQueue[ai.stage]) return ai.execQueue[ai.stage];
+  const qText = (ai.inTail && ai.pendingTail) ? ai.pendingTail.text : ai.currentMain;
+  const kind = ai.inTail ? 'tail' : 'main';
+  const rec = { stage: ai.stage, kind, q: qText, a: '', tailKey: ai.inTail && ai.pendingTail ? ai.pendingTail.key : null };
+  let model = '';
+  try { model = modelFor(rec, analyzeText('', ai.job, ai.lang)); } catch(e){}
+  const sc = standardCoachCopy(en);
+  return {
+    set: 'std', no: ai.stage, key: kind, q: qText,
+    sample: model,
+    samples: [{ style: en ? '100-point model answer' : '100점 모범답변', text: model }],
+    qVariants: [{ type: en ? 'Standard' : '기본형', text: qText }],
+    intent: '',
+    strategy: sc.strategy, pitfalls: sc.pitfalls
+  };
+}
+function execItemByIdx(idx){
+  if (ai.mode !== 'exec' || !ai.execQueue) return null;
+  return ai.execQueue[idx] || null;
+}
+function coachIntentScript(it, en){
+  const intent = (it && it.intent) || '';
+  const strategy = (it && it.strategy) || '';
+  if (!intent && !strategy) return '';
+  if (en){
+    let s = '';
+    if (intent) s += 'What the interviewer wants to know: ' + intent + ' ';
+    if (strategy) s += 'Your answer strategy: ' + strategy;
+    return s.trim();
+  }
+  let s = '';
+  if (intent) s += '면접관의 의도입니다. ' + intent + ' ';
+  if (strategy) s += '답변 전략입니다. ' + strategy;
+  return s.trim();
+}
+function coachStrategyScript(it, en){
+  const strategy = (it && it.strategy) || '';
+  const pitfalls = (it && it.pitfalls) || '';
+  if (!strategy && !pitfalls) return '';
+  if (en){
+    let s = '';
+    if (strategy) s += 'Answer strategy: ' + strategy + ' ';
+    if (pitfalls) s += 'Watch out for this: ' + pitfalls;
+    return s.trim();
+  }
+  let s = '';
+  if (strategy) s += '답변 전략입니다. ' + strategy + ' ';
+  if (pitfalls) s += '주의할 점입니다. ' + pitfalls;
+  return s.trim();
+}
+function coachIntentStrategyScript(it, en){
+  const parts = [];
+  if (it && it.intent) parts.push((en ? 'Interviewer intent: ' : '면접관의 의도입니다. ') + it.intent);
+  if (it && it.strategy) parts.push((en ? 'Response strategy: ' : '답변 전략입니다. ') + it.strategy);
+  if (it && it.pitfalls) parts.push((en ? 'Pitfalls: ' : '주의할 점입니다. ') + it.pitfalls);
+  return parts.join(' ').trim();
+}
+function coachQvarScript(it, en, onlyIdx){
+  const qvs = (it && Array.isArray(it.qVariants)) ? it.qVariants : [];
+  if (!qvs.length) return '';
+  const list = (onlyIdx != null && qvs[onlyIdx]) ? [qvs[onlyIdx]] : qvs.slice(0, 4);
+  const parts = list.map(q => (q.type ? q.type + '. ' : '') + (q.text || '')).filter(Boolean);
+  if (!parts.length) return '';
+  const intro = (onlyIdx != null && list.length === 1)
+    ? (en ? 'Here is the question in that format. ' : '요청하신 유형의 질문입니다. ')
+    : (en ? 'With the same intent, the question can be asked in these ways. ' : '같은 의도로 이런 질문 유형이 나올 수 있습니다. ');
+  return intro + parts.join(' ');
+}
+
+/* 질문 말풍선 아래에 붙는 대표님 가이드 코칭 루브릭
+   v1.4.9 — 모범답안 3종 전환(1·2·3) + 🔄 다른 모범답안 더 보기 + 🔊 의도·전략 / 🔊 모범답안 / 🔀 질문 유형 */
+function execRubricHTML(it, idx){
   const L = execIsEn();
   if (!it) return '';
+  const lang = L ? 'en' : 'ko';
+  const i = (idx != null) ? idx : Math.max(0, ai.stage | 0);
+  const cur = SampleGen.current(it, lang);
+  const bases = SampleGen.bases(it, lang);
+  const qvs = (Array.isArray(it.qVariants) && it.qVariants.length) ? it.qVariants : [{ type: L ? 'Standard' : '기본형', text: it.q || '' }];
   const rows = [];
   if (it.intent) rows.push([L ? 'Interviewer intent' : '면접관의 의도', it.intent]);
   if (it.strategy) rows.push([L ? 'Response strategy' : '답변 전략', it.strategy]);
-  if (it.sample) rows.push([L ? 'Sample answer' : '답변 예시', it.sample]);
-  if (it.pitfalls) rows.push([L ? 'Pitfalls' : '주의할 점', it.pitfalls]);
-  return `<details class="exec-rubric" open>` +
+  const pits = it.pitfalls || '';
+  const chips = bases.map((b, bi) => `<button type="button" class="er-chip${cur && cur.base === bi && !cur.frame ? ' is-on' : ''}" data-er-act="sample-base" data-sample-base="${bi}" aria-label="${esc((L ? 'Sample ' : '예시 ') + (bi + 1))}">${bi + 1}</button>`).join('');
+  const qchips = qvs.map((q, qi) => `<button type="button" class="er-chip qv${qi === 0 ? ' is-on' : ''}" data-er-act="qv" data-qv="${qi}">${esc(q.type || (L ? 'Type ' + (qi + 1) : '유형 ' + (qi + 1)))}</button>`).join('');
+  return `<details class="exec-rubric" open data-er-idx="${i}" data-er-set="${esc(it.set || '')}" data-er-lang="${lang}">` +
     `<summary>📋 ${L ? 'Peter Bang Guide coaching rubric' : 'Peter Bang 가이드 코칭 루브릭'}${it.tag ? `<span class="er-tag">${esc(it.tag)}</span>` : ''}</summary>` +
     `<div class="er-body">` +
-    (it.groupTitle ? `<div class="er-group">${esc(it.groupTitle)}</div>` : '') +
-    (it.qEn && !L ? `<div class="er-en">EN · ${esc(it.qEn)}</div>` : '') +
-    rows.map(r => `<div class="er-row"><b>${esc(r[0])}</b><span>${esc(r[1])}</span></div>`).join('') +
+      `<div class="er-quick" role="group" aria-label="${L ? 'Coaching voice controls' : '코칭 음성 듣기'}">` +
+        `<button type="button" class="er-vbtn" data-er-act="listen-intent">🔊 ${L ? 'Intent · Strategy' : '의도·전략'}</button>` +
+        `<button type="button" class="er-vbtn" data-er-act="listen-sample">🔊 ${L ? 'Sample' : '모범답안'}</button>` +
+        `<button type="button" class="er-vbtn" data-er-act="qvar-open">🔀 ${L ? 'Question types' : '질문 유형'}</button>` +
+      `</div>` +
+      (it.groupTitle ? `<div class="er-group">${esc(it.groupTitle)}</div>` : '') +
+      (it.qEn && !L ? `<div class="er-en">EN · ${esc(it.qEn)}</div>` : '') +
+      rows.map(r => `<div class="er-row${r[2] ? ' ' + r[2] : ''}"><b>${esc(r[0])}</b><span>${esc(r[1])}</span></div>`).join('') +
+      (cur ? `<div class="er-row er-row-sample"><b>${L ? 'Sample answer' : '답변 예시'}</b>` +
+        `<div class="er-sample">` +
+          `<div class="er-sample-bar"><span class="er-sample-label">${esc(cur.label || '')}</span>` +
+            (bases.length > 1 ? `<span class="er-sample-chips">${chips}</span>` : '') + `</div>` +
+          `<span class="er-sample-text">${esc(cur.text)}</span>` +
+          `<button type="button" class="er-more" data-er-act="next-sample">🔄 ${L ? 'More sample answers' : '다른 모범답안 더 보기'}</button>` +
+        `</div></div>` : '') +
+      (pits ? `<div class="er-row er-row-pit"><b>${L ? 'Pitfalls' : '주의할 점'}</b><span>${esc(pits)}</span></div>` : '') +
+      `<div class="er-qvar" hidden>` +
+        `<div class="er-qvar-head"><b>🔀 ${L ? 'Same intent, different question types' : '같은 의도, 다른 질문 유형'}</b></div>` +
+        `<div class="er-qvar-chips">${qchips}</div>` +
+        `<p class="er-qvar-text">${esc((qvs[0] && qvs[0].text) || '')}</p>` +
+        `<div class="er-qvar-actions">` +
+          `<button type="button" class="er-vbtn" data-er-act="qv-listen">🔊 ${L ? 'Hear this type' : '이 질문 듣기'}</button>` +
+          `<button type="button" class="er-vbtn" data-er-act="qv-all">🔊 ${L ? 'Hear all types' : '유형별 질문 모두 듣기'}</button>` +
+        `</div>` +
+      `</div>` +
     `</div></details>`;
+}
+function rubricElByIdx(idx){
+  const list = $$('#chatLog .exec-rubric');
+  for (let i = list.length - 1; i >= 0; i--){
+    if (Number(list[i].getAttribute('data-er-idx')) === Number(idx)) return list[i];
+  }
+  return null;
+}
+function paintRubricSample(rubric, variant){
+  if (!rubric || !variant) return;
+  const lab = rubric.querySelector('.er-sample-label'); if (lab) lab.textContent = variant.label || '';
+  const txt = rubric.querySelector('.er-sample-text'); if (txt) txt.textContent = variant.text || '';
+  $$('.er-chip[data-er-act="sample-base"]', rubric).forEach(ch => {
+    ch.classList.toggle('is-on', Number(ch.getAttribute('data-sample-base')) === variant.base && !variant.frame);
+  });
+}
+function paintPreviewSample(variant){
+  const card = $('#coachPreview'); if (!card || !variant) return;
+  const p = card.querySelector('.coach-model p'); if (p) p.textContent = variant.text || '';
+  const lab = card.querySelector('.cp-sample-label'); if (lab) lab.textContent = variant.label || '';
+  $$('.cp-chip[data-cp-act="base"]', card).forEach(ch => {
+    ch.classList.toggle('is-on', Number(ch.getAttribute('data-cp-base')) === variant.base && !variant.frame);
+  });
+}
+function paintRubricQvar(rubric, qIdx){
+  if (!rubric) return;
+  const idx = Number(rubric.getAttribute('data-er-idx'));
+  const item = execItemByIdx(idx); if (!item) return;
+  const qvs = Array.isArray(item.qVariants) ? item.qVariants : [];
+  const q = qvs[qIdx] || qvs[0]; if (!q) return;
+  rubric.dataset.qvarSel = String(qIdx);
+  const box = rubric.querySelector('.er-qvar'); if (box) box.hidden = false;
+  $$('.er-chip.qv', rubric).forEach(ch => ch.classList.toggle('is-on', Number(ch.getAttribute('data-qv')) === Number(qIdx)));
+  const txt = rubric.querySelector('.er-qvar-text'); if (txt) txt.textContent = q.text || '';
+}
+function paintPreviewQvar(qIdx){
+  const card = $('#coachPreview'); if (!card) return;
+  const item = roomSampleItem();
+  const qvs = (item && Array.isArray(item.qVariants)) ? item.qVariants : [];
+  const q = qvs[qIdx] || qvs[0]; if (!q) return;
+  card.dataset.qvarSel = String(qIdx);
+  const box = card.querySelector('.cp-qvar'); if (box) box.hidden = false;
+  $$('.cp-chip[data-cp-act="qv"]', card).forEach(ch => ch.classList.toggle('is-on', Number(ch.getAttribute('data-cp-qv')) === Number(qIdx)));
+  const txt = card.querySelector('.cp-qvar-text'); if (txt) txt.textContent = q.text || '';
 }
 
 /* ── 실시간 AI 코칭(스페셜) — STAR + 대표님 가이드 핵심 포인트(수치·개인 기여·비난 금지 등) ── */
@@ -6449,6 +7246,7 @@ const Welcome = {
     try { setRobotMood('listening'); } catch(e){}
     /* 백그라운드 ‘항상 듣기’가 켜져 있으면 잠시 내려 인식기 1개 제한 충돌을 막는다 */
     try { if (robotSRRunning) stopRobotSR(); } catch(e){}
+    try { if (typeof SmartBarge !== 'undefined') SmartBarge.disarm(); } catch(e){}
     this.startSR();
   },
 
