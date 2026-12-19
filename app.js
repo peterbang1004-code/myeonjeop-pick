@@ -5951,7 +5951,7 @@ function initWeb(){
   } catch(e){}
   /* 진단·테스트용 훅 */
   window.MO = {
-    version: '1.4.14',
+    version: '1.4.15',
     parseRobotCommand, silenceDecision, handleRobotChip, robotHear, toggleAnswerAudio, setAssistantChar,
     ttsMaxMs, shortVoiceLine, coachVoiceLine, REC_LIMITS, FLOW_DELAYS, ROOM_CMD_STABILIZE_MS, REC_SR_RESTART_MS, REC_SR_RESUME_MS,
     looseRoomCommand, coachOnboardingTurn, welcomeState,
@@ -7597,14 +7597,19 @@ const Welcome = {
 /* ══════════ v1.4.13 — 인라인 브랜드 스테이지 (피키(PICKY) 단독 5초 클립 1종 고정 · 자동 재생 + 다시 보기)
    · v1.4.12 의 전면 고정(fixed) 오버레이·자동재생 영상·건너뛰기 버튼 조합이 모바일 광고 차단기에
      전면 동영상 광고로 오인되던 문제를 해결: 홈 본문 최상단의 인라인 카드(#brandStage)에서 재생한다.
-   · v1.4.14 — 페이지에 들어갈 때마다(첫 방문·재방문·새로고침 구분 없이 항상) muted 자동 재생 →
+   · v1.4.14 — 페이지에 들어갈 때마다(첫 방문·재방문·새로고침 구분 없이 항상) 자동 재생 →
      5초 후 또는 '접기' / '바로 면접 시작하기 →' 탭 시 부드럽게 접힘
-   · 히어로의 '🎬 오프닝' 버튼으로 같은 자리에서 다시 펼쳐 재생 */
+   · v1.4.15 — 소리 자동 켜기: 진입 시 먼저 muted 해제 상태로 play() 시도(브라우저가 허용하면 처음부터 소리 켜짐).
+     정책으로 거부(NotAllowedError 등)되면 즉시 muted=true 로 폴백해 영상이 멈추지 않게 이어 재생하고,
+     화면 어디든 첫 터치/포인터/클릭 순간 capture 1회 리스너로 즉시 muted=false
+     (접기·바로 면접 시작하기·소리 토글 버튼 제외). '🎬 오프닝' 다시 보기는 사용자 클릭으로 열리므로 항상 muted=false 즉시 소리 켜짐.
+     버튼 라벨(🔇 소리 켜기 / 🔊 소리 끄기)은 실제 video.muted 와 항상 동기화 */
 const INTRO_CLIP = { key: 'picky', src: 'assets/intro-picky.mp4', label: '피키(PICKY) 단독' };
 const INTRO_KEY_SEEN = 'mp_intro_seen';
 
 const Intro = {
   open: false, reason: '', deferredWelcome: false, playAttempts: 0, playFails: 0, closeTimer: null,
+  playSeq: 0, soundBlocked: false, firstTouchBound: false, tryingUnmuted: false, _firstTouchHandler: null,
 
   isOpen(){ return !!this.open; },
   seen(){ return LS.get(INTRO_KEY_SEEN) === '1'; },
@@ -7620,6 +7625,10 @@ const Intro = {
     const v = $('#brandVideo'); if (!v) return false;
     const clip = INTRO_CLIP;
     clearTimeout(this.closeTimer); this.closeTimer = null;
+    this.clearFirstTouch();
+    this.playSeq++;
+    this.tryingUnmuted = false;
+    this.soundBlocked = false;
     this.reason = reason || 'replay';
     this.deferredWelcome = (this.reason === 'load');
     this.open = true;
@@ -7631,10 +7640,13 @@ const Intro = {
     try { if (typeof TTS !== 'undefined') TTS.cancel(); } catch(e){}
     try { v.pause(); } catch(e){}
     if (v.getAttribute('src') !== clip.src) v.src = clip.src;
-    v.muted = true;
     try { v.currentTime = 0; } catch(e){}
     try { v.load(); } catch(e){}
-    this.setSoundUI(false);
+    /* v1.4.15 — 먼저 소리를 켠 상태(muted=false)로 재생을 시도한다.
+       페이지 진입(load)에서 브라우저 정책으로 거부되면 muted=true 로 즉시 폴백하고 첫 터치에서 소리를 켠다.
+       '🎬 오프닝' 다시 보기(replay)는 사용자 클릭으로 열리므로 항상 muted=false 로 즉시 소리 켜짐 */
+    v.muted = false;
+    this.syncSoundUI();
     this.setPlayHint(false);
     /* 다시 보기일 때만 그 자리로 부드럽게 스크롤(상단 고정 헤더에 가리지 않게 scroll-margin-top).
        v1.4.14 — 페이지 진입 로드는 새로고침 뒤 브라우저가 이전 스크롤을 복원해 스테이지가 화면 밖으로 밀리지 않도록
@@ -7645,22 +7657,86 @@ const Intro = {
       try { if (window.scrollY > 0) window.scrollTo(0, 0); } catch(e){}
       try { window.addEventListener('load', () => { if (this.open && this.reason === 'load') { try { window.scrollTo(0, 0); } catch(e){} } }, { once: true }); } catch(e){}
     }
-    this.tryPlay();
+    this.tryPlay(this.reason === 'load');
     return true;
   },
 
-  tryPlay(){
+  /* v1.4.15 — 소리 켠 상태로 재생 시도(allowMutedFallback: 페이지 진입 load).
+     브라우저 자동 재생 정책으로 muted=false 재생이 거부(NotAllowedError 등)되면 즉시 muted=true 로 폴백해
+     영상이 멈추지 않게 이어 재생하고, 화면 어디든 첫 터치/포인터/클릭에서 소리를 켠다.
+     muted 재생까지 막히면 가운데 ▶ 버튼 폴백 */
+  tryPlay(allowMutedFallback){
     const v = $('#brandVideo'); if (!v) return;
+    const seq = this.playSeq;
     this.playAttempts++;
+    this.tryingUnmuted = !v.muted;
     let pr = null;
     try { pr = v.play(); } catch(e){ pr = null; }
     if (pr && typeof pr.then === 'function'){
-      pr.then(() => { this.setPlayHint(false); }).catch(() => {
+      pr.then(() => {
+        if (seq !== this.playSeq) return;
+        this.tryingUnmuted = false;
+        this.setPlayHint(false);
+        this.syncSoundUI();
+      }).catch(() => {
+        if (seq !== this.playSeq) return;
+        const wasUnmutedAttempt = this.tryingUnmuted;
+        this.tryingUnmuted = false;
+        if (wasUnmutedAttempt && allowMutedFallback && this.open){
+          /* 자동 재생 정책: 소리를 켠 재생이 거부됨 → 음소거 폴백으로 재생을 이어가고 첫 터치에 소리를 켠다 */
+          this.soundBlocked = true;
+          try { v.muted = true; } catch(e){}
+          this.syncSoundUI();
+          this.bindFirstTouchToUnmute();
+          this.tryPlay(false);
+          return;
+        }
         /* 자동 재생이 막힌 브라우저 — 가운데 ▶ 버튼으로 한 번에 재생 */
         this.playFails++;
         this.setPlayHint(true);
       });
     }
+  },
+
+  /* v1.4.15 — 화면 어디든 첫 터치/포인터/클릭(capture, 1회)에서 즉시 소리를 켠다.
+     접기·바로 면접 시작하기(닫는 버튼)와 소리 토글 버튼은 각자 동작에 맡긴다 */
+  bindFirstTouchToUnmute(){
+    if (this.firstTouchBound || !this.open) return;
+    const handler = (e) => {
+      const t = e.target && e.target.closest ? e.target.closest('#brandCollapseBtn, #brandStartBtn, #brandSoundBtn') : null;
+      if (t) return;
+      this.unmuteFromFirstTouch();
+    };
+    this._firstTouchHandler = handler;
+    this.firstTouchBound = true;
+    try {
+      document.addEventListener('pointerdown', handler, true);
+      document.addEventListener('touchstart', handler, true);
+      document.addEventListener('click', handler, true);
+    } catch(e){}
+  },
+
+  clearFirstTouch(){
+    const handler = this._firstTouchHandler;
+    if (handler){
+      try {
+        document.removeEventListener('pointerdown', handler, true);
+        document.removeEventListener('touchstart', handler, true);
+        document.removeEventListener('click', handler, true);
+      } catch(e){}
+    }
+    this._firstTouchHandler = null;
+    this.firstTouchBound = false;
+  },
+
+  unmuteFromFirstTouch(){
+    this.clearFirstTouch();
+    const v = $('#brandVideo'); if (!v || !this.open) return;
+    if (v.muted){
+      v.muted = false;
+      if (v.paused) this.tryPlay(false);
+    }
+    this.syncSoundUI();
   },
 
   setPlayHint(on){ const b = $('#brandPlayBtn'); if (b) b.hidden = !on; },
@@ -7672,23 +7748,32 @@ const Intro = {
     b.classList.toggle('is-on', !!on);
   },
 
+  /* v1.4.15 — 버튼 라벨(🔇 소리 켜기 / 🔊 소리 끄기)을 실제 video.muted 상태와 항상 정확히 일치시킨다 */
+  syncSoundUI(){
+    const v = $('#brandVideo');
+    this.setSoundUI(v ? !v.muted : false);
+  },
+
   toggleSound(){
     const v = $('#brandVideo'); if (!v || !this.open) return;
+    this.clearFirstTouch();
     v.muted = !v.muted;
-    this.setSoundUI(!v.muted);
-    if (!v.muted && v.paused) this.tryPlay();
+    this.syncSoundUI();
+    if (!v.muted && v.paused) this.tryPlay(false);
   },
 
   tapPlay(){
     const v = $('#brandVideo'); if (!v) return;
     this.setPlayHint(false);
-    try { if (v.paused) v.play(); } catch(e){}
+    if (v.paused) this.tryPlay(false);
   },
 
   /* 스테이지 접기 — mp_intro_seen 기록 저장 후 부드럽게 접어 메인 히어로가 바로 보이게 */
   close(reason){
     if (!this.open) return;
     const why = reason || 'collapse';
+    this.clearFirstTouch();
+    this.playSeq++;
     const v = $('#brandVideo'); if (v){ try { v.pause(); } catch(e){} }
     const stage = $('#brandStage');
     LS.set(INTRO_KEY_SEEN, '1');
@@ -7742,6 +7827,8 @@ function bindIntro(){
   if (v){
     v.addEventListener('ended', () => { if (Intro.isOpen()) Intro.close('ended'); });
     v.addEventListener('playing', () => { Intro.setPlayHint(false); });
+    /* v1.4.15 — 실제 video.muted 가 바뀔 때마다 버튼 라벨을 즉시 동기화 */
+    v.addEventListener('volumechange', () => { Intro.syncSoundUI(); });
   }
   const rb = $('#btnIntroReplay');
   if (rb) rb.addEventListener('click', e => { e.preventDefault(); Intro.replay(); });
