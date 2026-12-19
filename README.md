@@ -1,7 +1,15 @@
-# 면접픽 (MYEONJEOP PICK) — 독립 웹앱 v1.4.1
+# 면접픽 (MYEONJEOP PICK) — 독립 웹앱 v1.4.2
 
 > **“말하듯 면접 보고, 1초 만에 픽(PICK) 받기.”**
 > 피클 미니앱 샌드박스 밖, 실제 브라우저(Chrome · Edge · Safari, 모바일/PC)에서 바로 동작하는 독립 웹앱(PWA)입니다.
+
+### v1.4.2 (2026-12-19) — 한국말 전환·영어 방 명령 인식·실시간 즉시 반응 + “나 그만하고 싶어” 100% 종료 + 면접방 직무/회사 전환
+- **“한국말·한국말로·Korean·switch to Korean·hanguk” → 한국어 전환**: `roomLangCommandIntent`·`parseRoomVoiceCommand`·`parseRobotCommand` 모두에 `한국말`·`한국말로`·`한국어`·`Korean`·`hanguk/hangul/korea` 등 en-US 오인식까지 `lang: 'ko'`로 인식하도록 보완. “한국말로 바꿔 줘”, “한국말로 바꿔”, “switch to Korean”, “in korean” 모두 즉시 KO 전환.
+- **종료 표현 100% 최우선 가로채기**: “나 그만하고 싶어”, “그만할래”, “그만하자”, “그만두고 싶어”, “관둘래”, “안 할래”, “그만하고 싶어요”, “한국말로 그만하고 싶어” 등 인칭·부사가 붙은 모든 종료 표현을 `ROOM_STOP_RE`가 통째로 잡아 **답변으로 채점하지 않고(37점 채점 금지) 즉시 종료**. “그만둔 뒤에 새로운 프로젝트를 시작했습니다” 같은 답변 문장은 그대로 답변으로 통과.
+- **영어 방 명령 인식 근본 해결**: ① `#robotBtn` AI 코치 1회 듣기는 영어 방에서도 **항상 `ko-KR`**로 듣습니다(한국어 명령 정확 인식 + ko-KR 에서도 English·stop·sample answer·next question 인식). ② 영어 방(`lang === 'en'`) 상단에 **🇰🇷 한국어로 바꾸기 원탭 버튼(`#btnRoomKo`)** 배치 — 같은 문항 인덱스 유지한 채 0.1초 만에 KO 복귀. ③ en-US `Rec` 에서도 **Korean·stop·quit·exit·sample answer·model answer·next question·next question please·i want to stop·stop it** 및 한국어→영어 오인식(**kuman·kuman hago sipeo·hanguk·hangul·korea**)을 안전 범위에서 즉시 포착.
+- **실시간 즉시 반응(1.2초 침묵 대기 생략)**: `Rec.sr.onresult`·`robotOneShotSR.onresult` 의 **interim 단계**에서 명령이 완성되어 보이면 **250ms 안정화(`ROOM_CMD_STABILIZE_MS`) 뒤 추가 단어가 없으면 즉시 `Rec.stop('roomcmd')` → 실행** (실측 255~260ms). 안정화 시간 안에 말이 이어지면 타이머를 취소·재판정해 답변 문장 오탐을 막습니다. final 결과는 기존처럼 즉시 실행.
+- **면접방 안에서 다른 직무·회사 면접으로 즉시 전환**: “나는 인사 담당자 인터뷰 준비해줘”, “인사 직무 면접 해줘”, “경영 직무 면접 해줘”, “토스 마케팅 면접 시작해줘”, “삼성전자 백엔드 면접 준비해줘”, “마케팅 면접 다시 시작해줘”, “인사 면접으로 바꿔줘” → 답변으로 채점하지 않고 `parseRobotCommand` 의 직무/회사/문항수 파서를 그대로 써서 **즉시 새 면접(예: HR·인사, 경영지원)으로 전환**(`roomstart` → `doRobotStart`/`doRobotExecStart`). ‘담당자’ 등 직책 단어는 회사명으로 잡히지 않게 `COMPANY_STOP` 보강.
+- `sw.js` 캐시 `myeonjeop-pick-web-v1.4.2` · `tests/verify_web.py` **TOTAL 419 · PASS 419 · FAIL 0** (스크린샷 42장 — 신규 `36_v142_inroom_hr_switch.png`·`37_v142_en_room_ko_button.png`).
 
 ### v1.4.1 (2026-12-19) — 면접방 실시간 음성 명령 인터셉트 + 로봇 버튼 + 무한 루프 방지
 - **면접방 실시간 음성 명령 인터셉트 (`parseRoomVoiceCommand` · `interceptRoomVoiceCommand`)**: 답변 칸에 답변으로 올라가기 전에 `Rec`의 `final`·`interim`(승격 포함) 발화를 먼저 명령어 파서로 검사합니다. 짧은 발화이거나 문장 전체가 명령 의도일 때만 명령으로 처리하고, 실제 답변 문장 속 단어(‘영어’, ‘모범답안’ 등)는 가로채지 않습니다.
@@ -12,7 +20,7 @@
   - **⑤ 가이드·체크리스트 열기** `가이드` · `체크리스트` → `#ovExec` 가이드 시트, 닫으면 면접방 흐름 재개.
 - **`#robotBtn` 면접방 동작 개선**: 질문 TTS·답변 듣기 중 로봇 버튼을 누르면 진행 중인 TTS/질문 루프·녹음을 즉시 멈추고 AI 비서 말풍선(“영어로 바꿔줘”, “모범답안 알려줘”, “다음 질문”, “그만”)으로 바로 명령을 듣고 실행합니다.
 - **무음 무한 루프 방지**: 아무 말 없이 `onend`가 반복될 때 다음 질문으로 강제 진행하지 않고 “들리지 않았어요. 말씀하시거나 ‘모범답안’, ‘그만’이라고 해주세요” 안내 후 **1회만 재청취**, 그래도 비면 대기합니다.
-- `sw.js` 캐시 `myeonjeop-pick-web-v1.4.1` · `tests/verify_web.py` **TOTAL 391 · PASS 391 · FAIL 0**
+- `sw.js` 캐시 `myeonjeop-pick-web-v1.4.1` · `tests/verify_web.py` TOTAL 391 · PASS 391 · FAIL 0
 
 ### v1.4.0 (2026-12-19) — 스페셜 경력·임원 트랙 + 접속 즉시 환영인사
 - **👔 스페셜 · 경력직·임원 실전 면접 (Peter Bang Executive Guide, 한·영)** — 홈 최상단 전용 카드에서 클릭 한 번(또는 음성 `경력직 면접 시작` · `임원 면접 시작` · `Executive interview`)으로 입장. 방지용 대표 가이드 그대로 **핵심 질문 13**(면접관 의도·답변 전략·답변 예시·주의할 점 코칭 루브릭) · **심화 예상 질문 30**(A~E 5개 영역) · **임원 BSPE 4축 + 합류 후 90일 가설** · **추천 역질문 5** · **면접 직전 체크리스트 10**(localStorage 저장). 실시간 AI 코칭은 STAR 구조 + 대표님 가이드 핵심 포인트(수치·기간·기준, 개인 기여 구분, 비난 금지 등)를 짚어줍니다.
@@ -34,7 +42,7 @@
 | `app.js` | 전체 로직 (면접 진행 · 원탭 녹음 · AI 비서 · 회사/문항수 파서 · 기업 브리핑 · 강의) |
 | `audio/` | 임원 면접관 음성 80개 MP3 (남/여 × 한/영 × 면접관 3종 × 질문/꼬리질문 + 모범답안) |
 | `manifest.webmanifest` · `sw.js` · `icon-*.png` · `icon.svg` | PWA(홈 화면에 추가 · 오프라인 캐시) |
-| `tests/verify_web.py` | Playwright 자동 검증 (391개 PASS/FAIL 체크) + `tests/screenshots/` 결과 스크린샷 |
+| `tests/verify_web.py` | Playwright 자동 검증 (419개 PASS/FAIL 체크) + `tests/screenshots/` 결과 스크린샷 |
 
 ---
 
@@ -122,7 +130,7 @@ LD_LIBRARY_PATH=<syslibs> PLAYWRIGHT_BROWSERS_PATH=<ms-playwright> \
   python3 myeonjeop-on-web/tests/verify_web.py
 ```
 
-최근 결과: **TOTAL 391 · PASS 391 · FAIL 0** (정적 검사 + 파서 49케이스 + v1.4 스페셜 파서 7케이스 + 브라우저 E2E + Fake SpeechRecognition 충돌/재시도 + SpeechRecognition 미지원 브라우저 안내 + v1.3.3 전환 타이밍·interim 승격·TTS 안전 타임아웃 + v1.4 스페셜 경력·임원 트랙·가이드 시트·체크리스트·BSPE·한·영 + 접속 즉시 환영인사(자동 재생 허용/차단·탭 1회 흐름) + v1.4.1 면접방 실시간 음성 명령 인터셉트(언어전환·모범답안·즉시중단·다음질문·가이드)·로봇 버튼·무음 무한루프 방지 + 스크린샷 40장).
+최근 결과: **TOTAL 419 · PASS 419 · FAIL 0** (정적 검사 + 파서 49케이스 + v1.4 스페셜 파서 7케이스 + 브라우저 E2E + Fake SpeechRecognition 충돌/재시도 + SpeechRecognition 미지원 브라우저 안내 + v1.3.3 전환 타이밍·interim 승격·TTS 안전 타임아웃 + v1.4 스페셜 경력·임원 트랙·가이드 시트·체크리스트·BSPE·한·영 + 접속 즉시 환영인사(자동 재생 허용/차단·탭 1회 흐름) + v1.4.1 면접방 실시간 음성 명령 인터셉트(언어전환·모범답안·즉시중단·다음질문·가이드)·로봇 버튼·무음 무한루프 방지 + v1.4.2 한국말 전환·영어 방 ko-KR 1회 듣기·🇰🇷 원탭 버튼·interim 즉시 실행(400ms 이내)·“나 그만하고 싶어” 100% 종료·면접방 직무/회사 전환 + 스크린샷 42장).
 
 검증 범위: 파일/오디오 80개 경로, manifest, 파서 단위 테스트, 원탭 녹음(가짜 마이크) → 실시간 자막 → 침묵 종료 → 자동 제출 → 코칭 카드 → 자동 다음 질문(핸즈프리), 내 답변 다시 듣기(Blob), 멈춤/계속/그만, 한·영 전환, 남·여 목소리·캐릭터, 수동 모드, 10문항 집중(확장 질문 풀·TTS 폴백), 기업 브리핑(모달·02탭·음성), 직무 2단계 드릴다운, 강의·특강 신청, 4탭, 모바일/데스크톱 가로 넘침·겹침 없음, AI 비서 탭→말풍선 대화(실시간 글→자연스러운 대답 TTS→바로 이동), 면접 방에서 로봇 백그라운드 듣기 차단, 답변 인식기 `aborted`/`audio-capture` 재시도·안내, 로봇 깜빡임 제거, SpeechRecognition 미지원 안내 문구·위치. v1.4: 스페셜 경력·임원 트랙(한·영 핵심 13·심화 30·BSPE 4축+90일 가설·역질문 5·체크리스트 10·4부 루브릭·가이드 코칭), 접속 즉시 환영인사·탭 1회 대화 전환·자동 재생 허용 시 무터치 전환.
 

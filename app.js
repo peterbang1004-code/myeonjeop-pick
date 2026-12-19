@@ -381,6 +381,8 @@ function mainQ(persona, stage, job){
 }
 
 function roomHeader(){
+  /* v1.4.2 — 영어 방(lang === 'en')에서만 상단 🇰🇷 한국어로 바꾸기 원탭 버튼 */
+  const koBar = $('#roomKoBar'); if (koBar) koBar.hidden = ai.lang !== 'en';
   if (ai.mode === 'exec'){
     const ex = ai.execQueue || [];
     const n = Math.max(1, ex.length);
@@ -2064,6 +2066,8 @@ let robotOneShotLingerTimer = null;
 let robotOneShotAttempts = 0;
 let robotOneShotCleanTries = 0;
 let robotOneShotInterim = '';
+let robotOneShotCmdTimer = null;
+let robotOneShotCmdPending = '';
 let robotVoiceTurn = false;
 let ansAudioEl = null;
 let ansAudioBtn = null;
@@ -2183,7 +2187,7 @@ const ROBOT_JOB_MAP = [
   [/서비스\s*기획|기획|프로덕트|product|\bpm\b|\bpo\b|planner/, '서비스기획(PM·PO)', 'Service Planner (PM/PO)'],
   [/회계|재무|finance|account/, '회계·재무', 'Finance & Accounting'],
   [/총무|법무|legal/, '총무·법무', 'General Affairs & Legal'],
-  [/경영\s*지원|운영|operations/, '경영지원', 'Business Operations'],
+  [/경영\s*지원|경영|운영|operations/, '경영지원', 'Business Operations'],
   [/콘텐츠|content/, '콘텐츠 기획', 'Content Planner'],
   [/\bpd\b|영상|video|producer/, 'PD·영상', 'Producer / Video'],
   [/광고|퍼포먼스|performance/, '광고·퍼포먼스', 'Performance Marketing'],
@@ -2284,10 +2288,10 @@ function extractCount(text){
   if (m && KO_NUM[m[1]]) return KO_NUM[m[1]];
   return null;
 }
-const COMPANY_STOP = /^(면접|면접인데|면접이고|면접에서|면접을|면접이|면접은|인터뷰|interview|질문|문항|문제|집중|집중해줘|집중해|집중해요|집중하자|집중해서|시작|시작해|시작해줘|시작해요|시작하자|해줘|해주세요|해봐|줘|좀|제발|빨리|지금|바로|당장|모드|으로|로|에서|인데|이고|이면|이야|야|이요|요|with|for|at|in|the|a|an|and|of|please|mode|focus|questions?|question|start|begin|go|to|on|me|my|do|case|스터디|study|맞춤|맞춤형|준비|준비해줘|준비해|면접관|직무|포지션|position|role|회사|기업|케이스|정보|브리핑|소개|평판|기사|보여줘|보여|알려줘|요약|주요|어때|경영|비즈니스|프로덕트|콘텐츠|미디어|신입|인턴|공공|금융|해외|글로벌|개발|스타트업|대기업|네카라쿠베|빅테크|주니어|공채|플랫폼|스타트|초기|부서|팀|에|도|만|는|은|이|가|을|를|와|과)$/;
+const COMPANY_STOP = /^(면접|면접인데|면접이고|면접에서|면접을|면접이|면접은|인터뷰|interview|질문|문항|문제|집중|집중해줘|집중해|집중해요|집중하자|집중해서|시작|시작해|시작해줘|시작해요|시작하자|해줘|해주세요|해봐|줘|좀|제발|빨리|지금|바로|당장|모드|으로|로|에서|인데|이고|이면|이야|야|이요|요|with|for|at|in|the|a|an|and|of|please|mode|focus|questions?|question|start|begin|go|to|on|me|my|do|case|스터디|study|맞춤|맞춤형|준비|준비해줘|준비해|담당자|담당|매니저|실무자|리더|책임자|체험|연습|바꿔|바꿔줘|바꿔주세요|전환|전환해|전환해줘|돌려|돌려줘|틀어줘|면접관|직무|포지션|position|role|회사|기업|케이스|정보|브리핑|소개|평판|기사|보여줘|보여|알려줘|요약|주요|어때|경영|비즈니스|프로덕트|콘텐츠|미디어|신입|인턴|공공|금융|해외|글로벌|개발|스타트업|대기업|네카라쿠베|빅테크|주니어|공채|플랫폼|스타트|초기|부서|팀|에|도|만|는|은|이|가|을|를|와|과)$/;
 function extractCompany(text, jobMatch){
   let t = String(text || '');
-  t = t.replace(/영어|english|한국어|한글|korean/gi, ' ');
+  t = t.replace(/영어|english|한국어|한국말|한글|korean|hanguk|hangook|hankuk|hankook/gi, ' ');
   if (jobMatch) t = t.replace(jobMatch, ' ');
   t = t.replace(/(?:질문|문항|문제)?\s*\d+\s*(?:개|문항|문제|question|questions)?/g, ' ');
   t = t.replace(/(?:열|아홉|여덟|일곱|여섯|다섯|네|세|두|한|스무|스물)\s*(?:개|문항|문제)/g, ' ');
@@ -2338,21 +2342,22 @@ function parseRobotCommand(raw){
   if (execWord && (has(/(면접|interview|가이드|guide|체크리스트|checklist|시작|start|begin|연습|practice)/) || compact === '임원' || compact === '경력직' || compact === 'executive')){
     if (has(/(가이드|guide|체크리스트|checklist|질문\s*목록|문항\s*목록|목록|리스트)/) && !has(/(시작|start|begin|연습|practice)/)){
       out.intent = 'execguide';
-      out.lang = has(/(영어|english|in english)/) ? 'en' : (has(/(한국어|한글|korean)/) ? 'ko' : (hasHangul ? null : 'en'));
+      out.lang = has(/(영어|english|in english)/) ? 'en' : (has(/(한국어|한국말|한글|국문|우리말|korean|hanguk|hangook|hankuk|hankook)/) ? 'ko' : (hasHangul ? null : 'en'));
       return out;
     }
     out.intent = 'special';
-    out.lang = has(/(영어|english|in english)/) ? 'en' : (has(/(한국어|한글|korean)/) ? 'ko' : (hasHangul ? null : 'en'));
+    out.lang = has(/(영어|english|in english)/) ? 'en' : (has(/(한국어|한국말|한글|국문|우리말|korean|hanguk|hangook|hankuk|hankook)/) ? 'ko' : (hasHangul ? null : 'en'));
     out.execSet = has(/(심화|deep|30)/) ? 'deep' : has(/(bspe|임원\s*핵심|90일|90\s*day)/) ? 'bspe' : 'core';
     return out;
   }
   /* 면접 시작 (회사명 · 문항 수 · 직무 · 언어 · 면접관 유형 추출) */
-  const startWord = has(/(시작|시작해|시작해줘|스타트|start|begin|켜줘|틀어|해줘|해봐|go\b)/);
   const interviewWord = has(/(면접|interview|인터뷰)/);
+  const startWord = has(/(시작|시작해|시작해줘|스타트|start|begin|켜줘|틀어|해줘|해봐|go\b)/)
+    || (interviewWord && has(/(바꿔\s*줘|바꿔\s*주세요|전환해\s*줘|전환해\s*주세요|돌려\s*줘|돌려\s*주세요|틀어\s*줘|틀어\s*주세요)/));
   if (interviewWord && startWord){
     out.intent = 'start';
     if (has(/(영어|english|in english)/)) out.lang = 'en';
-    else if (has(/(한국어|한글|korean)/)) out.lang = 'ko';
+    else if (has(/(한국어|한국말|한글|국문|우리말|korean|hanguk|hangook|hankuk|hankook)/)) out.lang = 'ko';
     let jobMatch = null;
     for (const [re, ko, en] of ROBOT_JOB_MAP){ const mm = text.match(re); if (mm){ out.job = ko; out.jobEn = en; jobMatch = mm[0]; break; } }
     out.count = extractCount(text);
@@ -2362,6 +2367,9 @@ function parseRobotCommand(raw){
     else if (has(/(스타트업|startup|초기\s*기업)/)) out.persona = 'ceo';
     return out;
   }
+  /* 언어만 바꾸기 (v1.4.2 — “한국말·한국말로·Korean·switch to Korean·hanguk” 포함, edit의 ‘바꿀게’보다 먼저) */
+  if (has(/(영어|english)/)) { out.intent = 'lang'; out.lang = 'en'; return out; }
+  if (has(/(한국어|한국말|한글|국문|우리말|korean|hangul|hanguk|hangook|hankuk|hankook)/)) { out.intent = 'lang'; out.lang = 'ko'; return out; }
   /* ── 키보드 없이 조작하는 음성 명령들 ── */
   if (isShort && has(/^(다음|다음\s*질문|다음\s*질문으로|다음으로|다음\s*문제|넘어가|넘어가줘|스킵|skip|next)(\s|$)/)) { out.intent = 'next'; return out; }
   if (has(/(다시\s*(들려|말해|틀어|재생)|질문\s*(다시|한\s*번\s*더)|한\s*번\s*더\s*(들려|말해)|repeat|say (it )?again|play (the )?question)/)) { out.intent = 'repeat'; return out; }
@@ -2380,17 +2388,14 @@ function parseRobotCommand(raw){
     return out;
   }
   /* v1.4.1 — 면접방 즉시 모범답안·코칭 보기 */
-  if (has(/(모범\s*답안|모범\s*답변|모법\s*답안|모법\s*답변|못\s*본\s*답안|못본\s*답안|모든\s*답안|예시\s*답변|답변\s*예시|예시\s*답|샘플\s*답변|sample\s*answer|model\s*answer|example\s*answer)/)
+  if (has(/(모범\s*답안|모범\s*답변|모법\s*답안|모법\s*답변|못\s*본\s*답안|못본\s*답안|모든\s*답안|예시\s*답변|답변\s*예시|예시\s*답|샘플\s*답변|sample\s*answers?|model\s*answers?|example\s*answers?|mobeom|mot\s*bon\s*(?:dahan|dapan|dab\s*an)|sample\s*dahan|model\s*dahan)/)
       || (isShort && has(/(^|\s)코칭\s*(보여|보기|카드|열어|들려|으로|로|해)?(\s|$)/))) { out.intent = 'sample'; return out; }
   /* v1.4.1 — 가이드·체크리스트 열기 (#ovExec) */
   if (isShort && has(/(^|\s)(가이드|체크\s*리스트|체크리스트|guide|checklist|check\s*list)(\s|$)/)) {
     out.intent = 'execguide';
-    out.lang = has(/(영어|english)/) ? 'en' : (has(/(한국어|한글|korean)/) ? 'ko' : null);
+    out.lang = has(/(영어|english)/) ? 'en' : (has(/(한국어|한국말|한글|국문|우리말|korean|hanguk|hangook|hankuk|hankook)/) ? 'ko' : null);
     return out;
   }
-  /* 언어만 바꾸기 */
-  if (has(/(영어|english)/)) { out.intent = 'lang'; out.lang = 'en'; return out; }
-  if (has(/(한국어|한글|국문|우리말|korean)/)) { out.intent = 'lang'; out.lang = 'ko'; return out; }
   /* 탭 이동 */
   if (has(/(면접\s*후기|후기|톡|talk)/)) { out.intent = 'tab'; out.tab = 'talk'; return out; }
   if (has(/(실전\s*면접관|현직자|라이브|live)/)) { out.intent = 'tab'; out.tab = 'live'; return out; }
@@ -2416,22 +2421,34 @@ function parseRobotCommand(raw){
      ⑤ 가이드·체크리스트 열기 (가이드 · 체크리스트 → #ovExec)
    ═══════════════════════════════════════════════════════════════════════ */
 const ROOM_CMD_MAX = 44;
-const ROOM_STOP_RE = /^(?:(?:아|아이|아니|음|이제|그냥|잠깐|지금|일단|면접|좀|수고\s*하셨습니다|수고\s*했어요|수고\s*했어|고생\s*했어요|고생\s*했어|여기까지|이만)\s+)*(?:그\s*만(?:\s*(?:해|해요|해줘|해주세요|하고\s*싶어|하고\s*싶어요|하고\s*싶습니다|하고\s*싶다|할래|할래요|할게|할게요|둘래|둘게|하자))*|멈춰(?:\s*(?:줘|줘요|주세요))?|중단(?:\s*(?:해|해요|해줘|해주세요|할래|할게))?|중지(?:\s*(?:해|해요|해줘|해주세요))?|끝내(?:\s*(?:줘|줘요|주세요|줄래|줄게))?|끝낼래|종료(?:\s*(?:해|해요|해줘|해주세요|할래))?|스톱|스탑|stop(?:\s*(?:it|now|please))?|quit|exit)(?:\s*(?:please|now|부탁해|부탁해요|제발))?$/;
-const ROOM_NEXT_RE = /^(?:(?:네|응|어|좋아|좋아요|그래|그래요|자|그럼|바로|지금|잠깐)\s+)*(?:다음(?:\s*(?:질문|문제|문항|걸음|단계|것|거|으로|로|넘어가|넘어가줘|넘어가요|넘어가주세요|가|가자|가요|해|해줘|해요|해주세요|틀어|틀어줘|보여줘|보여|시작|할래|할게))*|넘어가(?:\s*(?:줘|요|주세요|볼게|볼래))?|패스(?:\s*(?:할래|할게|해|해줘|해요))?|건너\s*뛰(?:\s*(?:기|어|어줘|어요|어주세요|자|어\s*볼래))?|스킵(?:\s*(?:해|해줘|해요|할래))?|skip(?:\s*(?:it|this|please|now))?|next(?:\s*(?:question|one|please|now))?)$/;
-const ROOM_SAMPLE_KW_RE = /(모범\s*답안|모범\s*답변|모법\s*답안|모법\s*답변|못\s*본\s*답안|못본\s*답안|모든\s*답안|예시\s*답변|답변\s*예시|예시\s*답|샘플\s*답변|가이드\s*답안|sample\s*answer|model\s*answer|example\s*answer)/;
-const ROOM_SAMPLE_FILLER_RE = /(알려줘|알려|보여줘|보여주세요|보여|보기|들려줘|들려|열어줘|열어|켜줘|해줘|주세요|줘|좀|지금|바로|다시|한번|한\s*번|please|show|me|the|a|let|see|what|is|부탁해|부탁해요)/g;
+/* v1.4.2 — 면접방 언어 전환 키워드: 한국말·한국말로·Korean·switch to Korean + en-US 오인식(hanguk/hangul/korea) */
+const ROOM_LANG_KO_WORD = '(?:한국말로|한국말|한국어로|한국어|한글로|한글|국문으로|국문|우리말로|우리말|korean\\s*mal|hanguk\\s*mal|hangook\\s*mal|hankuk\\s*mal|hankook\\s*mal|korean|hangul|hanguk|hangook|hankuk|hankook|korea)';
+const ROOM_LANG_EN_WORD = '(?:영어로|영어|영문으로|영문|english)';
+const ROOM_LANG_KO_RE = new RegExp(ROOM_LANG_KO_WORD);
+const ROOM_LANG_EN_RE = new RegExp(ROOM_LANG_EN_WORD);
+const ROOM_LANG_WORD_RE = new RegExp(ROOM_LANG_KO_WORD + '|' + ROOM_LANG_EN_WORD);
+const ROOM_LANG_STRIP_RE = new RegExp('(?:' + ROOM_LANG_KO_WORD + '|' + ROOM_LANG_EN_WORD + ')(?:\\s*(?:로|으로))?', 'g');
+/* v1.4.2 — interim 명령 확정 안정화(ms): 이 시간 안에 추가 단어가 없으면 1.2초 침묵을 기다리지 않고 즉시 실행 */
+const ROOM_CMD_STABILIZE_MS = 250;
+const ROOM_STOP_RE = /^(?:(?:아|아이|아니|어|음|이제|그냥|잠깐|잠시|잠시만|지금|지금은|이제는|일단|면접|좀|나|난|내가|저|저는|제가|저기|저기요|여보세요|이봐|이봐요|자|근데|그런데|그래서|아무튼|암튼|수고\s*하셨습니다|수고\s*했어요|수고\s*했어|고생\s*했어요|고생\s*했어|여기까지|이만|ok|okay|now|alright|all\s*right|um|uh|well|so|then|just|please|hey|peter)\s+)*(?:그\s*만(?:\s*(?:해|해요|해줘|해주세요|하고\s*싶어[가-힣]*|하고\s*싶습니다|하고\s*싶다|하고\s*싶은데[가-힣]*|하고\s*싶어서|할래[가-힣]*|할게[가-힣]*|할까[가-힣]*|둘래[가-힣]*|둘게[가-힣]*|하자[가-힣]*|두고\s*싶어[가-힣]*|두겠[가-힣]*))*|그만두고\s*싶어[가-힣]*|그만둘래[가-힣]*|그만둘게[가-힣]*|그만두겠[가-힣]*|그만두자[가-힣]*|관두고\s*싶어[가-힣]*|관둘래[가-힣]*|관둘게[가-힣]*|안\s*할래[가-힣]*|안할래[가-힣]*|하지\s*않을래[가-힣]*|접을래[가-힣]*|때려\s*칠래[가-힣]*|때려칠래[가-힣]*|이제\s*됐어[가-힣]*|됐어\s*그만|이만\s*그만|그만\s*이만|멈춰(?:\s*(?:줘|줘요|주세요))?|그만해(?:\s*(?:줘|요|주세요))?|중단(?:\s*(?:해|해요|해줘|해주세요|할래|할게))?|중지(?:\s*(?:해|해요|해줘|해주세요))?|끝내(?:\s*(?:줘|줘요|주세요|줄래|줄게))?|끝낼래|종료(?:\s*(?:해|해요|해줘|해주세요|할래))?|스톱|스탑|stop(?:\s*(?:it|this|now|please|the\s*interview))?|quit|exit|(?:i\s*(?:want|wanna|would\s*like)\s*to|let\s*me)\s*(?:stop|quit|end)(?:\s*(?:it|this|the\s*interview))?|i\s*dont\s*want\s*to\s*(?:continue|do\s*this|go\s*on)|thats\s*enough|that\s*is\s*enough|end\s*(?:it|this|the\s*interview)|(?:ku|gu|geu|keu)\s*man(?:\s*(?:hae|haeyo|hago\s*(?:sipeo|shipeo|shipo|sippo)|hal\s*lae|hal\s*ge|dul\s*lae|dul\s*ge))?)(?:\s*(?:please|now|부탁해|부탁해요|제발))?$/;
+const ROOM_NEXT_RE = /^(?:(?:네|응|어|좋아|좋아요|그래|그래요|자|그럼|바로|지금|잠깐|ok|okay|now|alright|please|yeah|yes)\s+)*(?:다음(?:\s*(?:질문|문제|문항|걸음|단계|것|거|으로|로|넘어가|넘어가줘|넘어가요|넘어가주세요|가|가자|가요|해|해줘|해요|해주세요|틀어|틀어줘|보여줘|보여|시작|할래|할게))*|넘어가(?:\s*(?:줘|요|주세요|볼게|볼래))?|패스(?:\s*(?:할래|할게|해|해줘|해요))?|건너\s*뛰(?:\s*(?:기|어|어줘|어요|어주세요|자|어\s*볼래))?|스킵(?:\s*(?:해|해줘|해요|할래))?|skip(?:\s*(?:it|this|one|please|now))*|next(?:\s*(?:question|one|please|now|go))*|pass(?:\s*(?:it|this|please|now))*|go\s*next|move\s*on)(?:\s*(?:please|now|부탁해|부탁해요|제발))?$/;
+const ROOM_SAMPLE_KW_RE = /(모범\s*답안|모범\s*답변|모법\s*답안|모법\s*답변|못\s*본\s*답안|못본\s*답안|모든\s*답안|예시\s*답변|답변\s*예시|예시\s*답|샘플\s*답변|가이드\s*답안|(?:sample|model|example)\s*answers?|mobeom|mobeom\s*dahan|mot\s*bon\s*(?:dahan|dapan|dab\s*an)|sample\s*dahan|model\s*dahan)/;
+const ROOM_SAMPLE_FILLER_RE = /(알려줘|알려|보여줘|보여주세요|보여|보기|들려줘|들려|열어줘|열어|켜줘|해줘|주세요|줘|좀|지금|바로|다시|한번|한\s*번|please|show|me|the|a|let|see|what|is|whats|s|to|tell|give|read|can|could|would|you|now|again|for|it|question|부탁해|부탁해요|말해|말해줘|대답해줘|대답)/g;
 const ROOM_GUIDE_RE = /^(?:(?:네|자|잠깐|지금)\s+)*(?:가이드|체크\s*리스트|체크리스트|guide|checklist|check\s*list)(?:\s*(?:좀|보여줘|보여주세요|보여|열어줘|열어|열어주세요|켜줘|틀어줘|보기|시트|화면|볼래|열어\s*볼래|보자|해줘|줘|해))*$/;
+/* v1.4.2 — 면접방 안에서 다른 직무·회사 면접으로 전환하는 요청 문장의 끝맺음 (“…면접 해줘”, “…인터뷰 준비해줘”) */
+const ROOM_START_TAIL_RE = /(?:준비해\s*(?:줘|줘요|주세요|볼래|볼래요)|시작해\s*(?:줘|줘요|주세요|볼래|볼래요)|시작|해\s*(?:줘|줘요|주세요|줄래|줄래요|볼래|볼래요)|돌려\s*(?:줘|주세요|줄래)|바꿔\s*(?:줘|주세요|줄래)|전환해\s*(?:줘|주세요)|틀어\s*(?:줘|주세요)|해봐|prepare|start|go)(?:\s*please)?$/;
 const ROBOT_ROOM_LISTEN_HINT = '“영어로 바꿔줘”, “모범답안 알려줘”, “다음 질문”, “그만”처럼 편하게 말 걸어 주세요.';
 
-/* 언어 전환: 언어 키워드와 명령 어미만 남기고 전부 지워지면 명령으로 판정 (답변 문장 속 ‘영어’ 오인 방지) */
+/* 언어 전환: 언어 키워드와 명령 어미만 남기고 전부 지워지면 명령으로 판정 (답변 문장 속 ‘영어’ 오인 방지)
+   v1.4.2 — “한국말·한국말로·한국어·Korean·switch to Korean·hanguk” 등 한국말 전환 표현 전부 포함 */
 function roomLangCommandIntent(text){
-  const isEn = /(영어|영문|english)/.test(text);
-  const isKo = /(한국어|한글|국문|우리말|korean)/.test(text);
+  const isEn = ROOM_LANG_EN_RE.test(text);
+  const isKo = ROOM_LANG_KO_RE.test(text);
   if (isEn === isKo) return null; /* 둘 다 없거나 둘 다 있으면 명령이 아니다 */
   const rest = text
-    .replace(/(영어|영문|english|한국어|한글|국문|우리말|korean)/g, ' ')
-    .replace(/(버전|면접|인터뷰|질문|모드|version|interview|mode|switch|change|turn|let|lets|speak|start|now|please|in|to|it|do)/g, ' ')
-    .replace(/(으로|로|을|를|은|는|이|가|좀|지금|바로|잠깐|다시|면접을|질문을|답변을|부탁해요|부탁해|주세요|줘|해줘|해주세요|해요|해|바꿔|바꾸어|변경|전환|돌려|시작|할래|할게|볼래|해볼래)/g, ' ')
+    .replace(new RegExp(ROOM_LANG_KO_WORD + '|' + ROOM_LANG_EN_WORD, 'g'), ' ')
+    .replace(/(버전|면접|인터뷰|질문|문항|모드|interview|version|question|switch|change|turn|back|speak|talk|say|tell|start|lets|let|us|please|kindly|just|can|could|would|will|you|into|in|to|it|do|the|an|a|now|again|okay|ok|peter|hey|want|wanna|like|prefer|we|me|my|i|go|그만|그냥|이제)/g, ' ')
+    .replace(/(으로|로|을|를|은|는|이|가|좀|지금|바로|잠깐|다시|한\s*번|한번|살짝|그냥|이제|면접을|질문을|답변을|부탁해요|부탁해|제발|주세요|줘|해줘|해주세요|해요|해|바꿔주세요|바꿔줘|바꿔|바꾸어|바꾸고|바꿀래|바꿀게|변경|전환|돌려|시작|할래|할게|볼래|해볼래|말해줘|말해주세요|말해|말하자|말할게|말할래|말해봐|말하고\s*싶어\w*|말하고|싶어\w*|대답해줘|대답해|답해줘|답해|주실래|해\s*줘|할까|볼까)/g, ' ')
     .replace(/\s+/g, '');
   if (rest) return null;
   return isEn ? 'en' : 'ko';
@@ -2443,7 +2460,13 @@ function parseRoomVoiceCommand(raw){
   if (!text) return out;
   const compact = text.replace(/\s+/g, '');
   if (compact.length > ROOM_CMD_MAX) return out; /* 긴 문장은 답변으로 본다 */
-  /* ① 언어 전환 */
+  /* ⓪ v1.4.2 — 언어 키워드가 붙어도 종료 의사가 분명하면 종료를 먼저 처리 (예: “한국말로 그만하고 싶어” → roomstop).
+        “그만 한국말로 바꿔줘”처럼 바꿔줘가 남으면 종료가 아니므로 언어 전환이 그대로 잡힌다. */
+  if (ROOM_LANG_WORD_RE.test(text)){
+    const stopPart = text.replace(ROOM_LANG_STRIP_RE, ' ').replace(/\s+/g, ' ').trim();
+    if (stopPart && stopPart !== text && ROOM_STOP_RE.test(stopPart)){ out.intent = 'roomstop'; return out; }
+  }
+  /* ① 언어 전환 (한국말·Korean·switch to Korean·hanguk 포함) */
   const lang = roomLangCommandIntent(text);
   if (lang){ out.intent = 'roomlang'; out.lang = lang; return out; }
   /* ② 모범답안·코칭 즉시 보기 (‘못 본 답안’ 같은 음성인식 오인식도 포함) */
@@ -2462,6 +2485,23 @@ function parseRoomVoiceCommand(raw){
   if (ROOM_NEXT_RE.test(text)){ out.intent = 'roomnext'; return out; }
   /* ⑤ 가이드·체크리스트 */
   if (ROOM_GUIDE_RE.test(text)){ out.intent = 'roomguide'; return out; }
+  /* ⑥ v1.4.2 — 면접방 안에서 다른 직무·회사 면접으로 즉시 전환 (“나는 인사 담당자 인터뷰 준비해줘”, “인사 직무 면접 해줘”)
+        · 짧은 요청 문장(…해줘·준비해줘·시작해줘·시작·바꿔줘로 끝) + 면접/인터뷰 단어가 있을 때만. 답변 문장은 꼬리맺음이 달라 걸리지 않는다.
+        · parseRobotCommand 의 직무·회사·문항수 파서를 그대로 재사용한다. */
+  if (compact.length <= 30 && /(면접|인터뷰|interview)/.test(text)
+      && (ROOM_START_TAIL_RE.test(text) || /^(?:start|begin|switch|change|do|prepare|take)\b/.test(text))){
+    let rb = parseRobotCommand(raw);
+    /* “마케팅 면접 다시 시작해줘”는 parseRobotCommand 에서 resume(‘다시 시작’)으로 잡히므로, 직무가 있으면 ‘다시’를 뺀 문장으로 다시 본다 */
+    if (rb.intent !== 'start' && rb.intent !== 'special'){
+      const rbAlt = parseRobotCommand(text.replace(/다시\s*/g, ' '));
+      if (rbAlt.intent === 'start') rb = rbAlt;
+    }
+    if ((rb.intent === 'start' || rb.intent === 'special')
+        && (rb.job || rb.company || rb.count || rb.persona || rb.execSet || rb.lang
+            || /(다시|새로|처음부터|다른|바꿔|전환|change|switch|another|new)/.test(text))){
+      out.intent = 'roomstart'; out.lang = rb.lang || null; out.robot = rb; return out;
+    }
+  }
   return out;
 }
 
@@ -2490,8 +2530,18 @@ function executeRoomVoiceCommand(cmd, source){
     case 'roomstop': Flow.stopInterview(); return true;
     case 'roomnext': return skipRoomQuestion();
     case 'roomguide': return openRoomGuide(cmd.lang || ai.lang || interviewLang);
+    case 'roomstart': return executeRoomStart(cmd);
   }
   return false;
+}
+
+/* ⑥ v1.4.2 — 면접방 안에서 다른 직무·회사 면접으로 즉시 전환 (parseRobotCommand 결과를 그대로 실행) */
+function executeRoomStart(cmd){
+  const rb = cmd && cmd.robot;
+  if (!rb) return false;
+  if (rb.intent === 'special'){ doRobotExecStart(rb); return true; }
+  doRobotStart(rb);
+  return true;
 }
 
 /* ① 언어 전환 — 현재 질문 인덱스·스페셜 트랙 상태를 그대로 유지한 채 KO↔EN */
@@ -2800,6 +2850,7 @@ const Rec = {
   audioCtx: null, analyser: null, srcNode: null, buf: null,
   timer: null, startedAt: 0, lastVoiceAt: 0, speechStarted: false, level: 0,
   lastUrl: null, lastSec: 0, fresh: false, stopReason: '', cancelNext: false, _roomCmd: null,
+  _roomCmdTimer: null, _roomCmdPending: '',
 
   readLevel(){
     if (!this.analyser) return 0;
@@ -2850,6 +2901,7 @@ const Rec = {
   _onSRResult(ev){
     let interim = '';
     let gotText = false;
+    let sawFinal = false;
     try {
       const results = (ev && ev.results) || [];
       const ri = (ev && typeof ev.resultIndex === 'number' && isFinite(ev.resultIndex)) ? ev.resultIndex : 0;
@@ -2866,6 +2918,7 @@ const Rec = {
             const prevFinal = String(this.srFinal || '').trim();
             this.srFinal = prevFinal ? (prevFinal + ' ' + piece) : piece;
             this.srNextIdx = i + 1;
+            sawFinal = true;
           }
         } else if (String(t).trim()){
           interim += ' ' + t;
@@ -2878,6 +2931,32 @@ const Rec = {
        srFinal / srInterim 이 들어오면 발화 시작·마지막 음성 시각을 갱신한다. */
     if (gotText || this.srInterim || String(this.srFinal || '').trim()) this.markSpeechFromSR();
     this.applyTranscript();
+    /* v1.4.2 — final 이면 즉시, interim 이면 250ms 안정화 뒤 즉시 명령 실행(1.2초 침묵 대기 없음) */
+    this._checkRoomCmdFromSR(sawFinal);
+  },
+  _clearRoomCmd(){
+    if (this._roomCmdTimer){ clearTimeout(this._roomCmdTimer); this._roomCmdTimer = null; }
+    this._roomCmdPending = '';
+  },
+  _checkRoomCmdFromSR(sawFinal){
+    if (this.mode !== 'answer' || !this.active || this.stopping) return;
+    const text = this.composedText();
+    const rc = text ? parseRoomVoiceCommand(text) : null;
+    if (!rc || !rc.intent){ this._clearRoomCmd(); return; }
+    if (sawFinal && !String(this.srInterim || '').trim()){
+      this._clearRoomCmd(); this._roomCmd = rc; this.stop('roomcmd'); return;
+    }
+    const key = text + '|' + rc.intent + '|' + (rc.lang || '');
+    if (this._roomCmdPending === key && this._roomCmdTimer) return; /* 같은 interim 반복 — 안정화 타이머 유지 */
+    this._clearRoomCmd();
+    this._roomCmdPending = key;
+    this._roomCmdTimer = setTimeout(() => {
+      this._roomCmdTimer = null; this._roomCmdPending = '';
+      if (!this.active || this.stopping) return;
+      const cur = this.composedText();
+      const rc2 = cur ? parseRoomVoiceCommand(cur) : null;
+      if (rc2 && rc2.intent){ this._roomCmd = rc2; this.stop('roomcmd'); }
+    }, ROOM_CMD_STABILIZE_MS);
   },
   markSpeechFromSR(){
     this.speechStarted = true;
@@ -2895,16 +2974,16 @@ const Rec = {
     try { this.applyTranscript(); } catch(e){}
     return true;
   },
-  applyTranscript(){
+  applyTranscript(immediateCmd){
     const text = this.composedText();
     const target = this.mode === 'answer' ? $('#ansInput') : $('#aiJob');
     if (target) target.value = text;
     const lt = $('#liveText'); if (lt) lt.textContent = text || '듣고 있어요…';
     if (this.mode === 'answer'){
       if (typeof updateCount === 'function') updateCount();
-      /* v1.4.1 — 답변으로 저장하기 전에 실시간 음성 명령을 최우선 인터셉트.
-         final 뿐 아니라 interim 에서도 완성된 명령(영어로 바꿔줘 · 모범답안 · 그만 · 다음 질문 · 가이드)이 들어오면 즉시 실행한다. */
-      if (text){
+      /* v1.4.2 — 즉시 실행 경로(테스트 훅 등 immediateCmd=true)만 여기서 바로 인터셉트.
+         실시간 SR 결과는 _checkRoomCmdFromSR 이 final=즉시 / interim=250ms 안정화 뒤 실행한다. */
+      if (immediateCmd && text){
         const roomCmd = parseRoomVoiceCommand(text);
         if (roomCmd.intent){ this._roomCmd = roomCmd; this.stop('roomcmd'); return; }
       }
@@ -3053,6 +3132,7 @@ const Rec = {
     this.active = true; this.stopping = false; this.starting = false;
     this.startedAt = Date.now(); this.lastVoiceAt = 0; this.speechStarted = false; this.level = 0;
     this.stopReason = '';
+    this._clearRoomCmd();
     this.setUI(true);
     syncRobotListen();
     this.timer = setInterval(() => this.poll(), 100);
@@ -3073,6 +3153,7 @@ const Rec = {
     if (!this.active || this.stopping) return;
     this.stopping = true;
     this.stopReason = reason || 'tap';
+    this._clearRoomCmd();
     /* 마지막 어절이 interim 에만 남아 있어도 버리지 않고 답변 텍스트로 승격한다 */
     if (this.mode === 'answer' && reason !== 'cancel' && reason !== 'pause' && reason !== 'stop'){
       try { this.commitInterim(); } catch(e){}
@@ -3646,6 +3727,7 @@ function stopRobotOneShot(skipResume){
   const was = robotOneShotActive;
   robotOneShotActive = false;
   robotOneShotInterim = '';
+  clearTimeout(robotOneShotCmdTimer); robotOneShotCmdTimer = null; robotOneShotCmdPending = '';
   clearTimeout(robotOneShotTimer); robotOneShotTimer = null;
   clearTimeout(robotOneShotStartTimer); robotOneShotStartTimer = null;
   try { if (robotOneShotSR){ robotOneShotSR.onresult = null; robotOneShotSR.onend = null; robotOneShotSR.onerror = null; robotOneShotSR.abort(); } } catch(e){}
@@ -3706,6 +3788,7 @@ function startRobotOneShot(){
     return;
   }
   clearTimeout(robotOneShotLingerTimer); robotOneShotLingerTimer = null;
+  clearTimeout(robotOneShotCmdTimer); robotOneShotCmdTimer = null; robotOneShotCmdPending = '';
   robotOneShotActive = true;
   robotOneShotAttempts = 0;
   robotOneShotCleanTries = 0;
@@ -3742,7 +3825,9 @@ function beginRobotOneShotSR(){
       robotOneShotSR.interimResults = true;
       robotOneShotSR.maxAlternatives = 1;
     }
-    robotOneShotSR.lang = interviewLang === 'en' ? 'en-US' : 'ko-KR';
+    /* v1.4.2 — #robotBtn 1회 듣기는 영어 방에서도 항상 ko-KR: 한국인의 한국어 명령(한국말로 바꿔줘·그만하고 싶어)을
+       정확히 듣고, ko-KR 인식기에서도 ‘English·stop·sample answer·next question’ 같은 기초 영단어는 잘 인식된다 */
+    robotOneShotSR.lang = 'ko-KR';
     robotOneShotSR.onresult = ev => {
       if (!robotOneShotActive) return;
       let interim = '', finalText = '';
@@ -3785,6 +3870,7 @@ function applyRobotOneShotResult(finalText, interim){
   const live = (finalText || interim || '').trim();
   if (!live) return false;
   if (finalText){
+    clearTimeout(robotOneShotCmdTimer); robotOneShotCmdTimer = null; robotOneShotCmdPending = '';
     robotOneShotInterim = '';
     robotListenBubble(true, live, '', '🎙️ 들었어요!');
     handleRobotOneShotText(finalText);
@@ -3792,7 +3878,25 @@ function applyRobotOneShotResult(finalText, interim){
   }
   robotOneShotInterim = live; /* onend 가 final 없이 끝나면 이 말을 그대로 명령으로 실행한다 */
   robotListenBubble(true, live, '듣고 있어요… 이어서 편하게 말씀하세요.', '🎙️ 듣고 있어요…');
+  /* v1.4.2 — 면접방 명령이 interim 에서 완성되어 보이면 250ms 안정화 뒤 즉시 실행(추가 단어가 오면 취소·재판정) */
+  scheduleRobotOneShotInterimCmd(live);
   return false;
+}
+function scheduleRobotOneShotInterimCmd(live){
+  if (!robotInRoom()) return;
+  const rc = parseRoomVoiceCommand(live);
+  if (!rc || !rc.intent){ clearTimeout(robotOneShotCmdTimer); robotOneShotCmdTimer = null; robotOneShotCmdPending = ''; return; }
+  if (robotOneShotCmdPending === live && robotOneShotCmdTimer) return;
+  clearTimeout(robotOneShotCmdTimer);
+  robotOneShotCmdPending = live;
+  robotOneShotCmdTimer = setTimeout(() => {
+    robotOneShotCmdTimer = null; robotOneShotCmdPending = '';
+    if (!robotOneShotActive) return;
+    const cur = String(robotOneShotInterim || '').trim();
+    if (!cur) return;
+    const rc2 = parseRoomVoiceCommand(cur);
+    if (rc2 && rc2.intent) handleRobotOneShotText(cur);
+  }, ROOM_CMD_STABILIZE_MS);
 }
 function handleRobotOneShotText(text){
   /* 알 수 없는 말도 "못 알아들었다"고 하지 않고 방금 들린 말을 확인해 주며 안내한다 (executeRobotCommand 의 unknown) */
@@ -3817,6 +3921,7 @@ function finishRobotOneShot(reason, code){
   const msg = baseMsg + (code ? ' (' + code + ')' : '');
   robotOneShotActive = false;
   robotOneShotInterim = '';
+  clearTimeout(robotOneShotCmdTimer); robotOneShotCmdTimer = null; robotOneShotCmdPending = '';
   clearTimeout(robotOneShotTimer); robotOneShotTimer = null;
   clearTimeout(robotOneShotStartTimer); robotOneShotStartTimer = null;
   try { if (robotOneShotSR){ robotOneShotSR.onresult = null; robotOneShotSR.onend = null; robotOneShotSR.onerror = null; robotOneShotSR.abort(); } } catch(e){}
@@ -4123,6 +4228,9 @@ function initWeb(){
   if (btnJobMic) btnJobMic.addEventListener('click', () => Rec.start('job'));
   const btnHF = $('#btnHF');
   if (btnHF) btnHF.addEventListener('click', () => setHandsFree(!handsFree));
+  /* v1.4.2 — 영어 면접방 상단 🇰🇷 한국어로 바꾸기 원탭 버튼 */
+  const btnRoomKo = $('#btnRoomKo');
+  if (btnRoomKo) btnRoomKo.addEventListener('click', () => switchRoomLang('ko'));
   const swHFHome = $('#swHFHome');
   if (swHFHome) swHFHome.addEventListener('change', e => setHandsFree(e.target.checked));
   const swHF2 = $('#swHF2');
@@ -4222,9 +4330,9 @@ function initWeb(){
   } catch(e){}
   /* 진단·테스트용 훅 */
   window.MO = {
-    version: '1.4.1',
+    version: '1.4.2',
     parseRobotCommand, silenceDecision, handleRobotChip, robotHear, toggleAnswerAudio, setAssistantChar,
-    ttsMaxMs, shortVoiceLine, coachVoiceLine, REC_LIMITS, FLOW_DELAYS,
+    ttsMaxMs, shortVoiceLine, coachVoiceLine, REC_LIMITS, FLOW_DELAYS, ROOM_CMD_STABILIZE_MS,
     startRobotOneShot, stopRobotOneShot,
     parseRoomVoiceCommand, interceptRoomVoiceCommand, executeRoomVoiceCommand, switchRoomLang,
     showModelAnswerNow, skipRoomQuestion, resumeAnsweringFromPreview, acceptAnswerFromPreview, openRoomGuide,
@@ -4233,7 +4341,7 @@ function initWeb(){
       if (!Rec.active) return false;
       if (isFinal) Rec.srFinal += ' ' + text; else Rec.srInterim = text;
       Rec.markSpeechFromSR();
-      Rec.applyTranscript();
+      Rec.applyTranscript(true);
       return true;
     },
     isAndroid: IS_ANDROID, srOnlyAndroid: SR_ONLY_ANDROID,
