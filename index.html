@@ -6,14 +6,15 @@
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#F2EEE4" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0E1013" media="(prefers-color-scheme: dark)">
-<title>면접픽 · AI 모의면접</title>
-<meta name="description" content="면접픽 — 말하듯 면접 보고, AI 로봇과 핸즈프리로 면접 연습하고 내 목소리로 다시 듣는 AI 모의면접.">
+<title>면접픽</title>
+<meta name="description" content="면접픽 — 말하듯 면접 보고, AI 코치 피키(PICKY)와 핸즈프리로 면접 연습하고 내 목소리로 다시 듣는 AI 모의면접.">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="면접픽">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -26,8 +27,8 @@
 <header class="topbar">
   <div class="topbar-in">
     <div class="brand">
-      <div class="wordmark">면접픽<span class="on">PICK</span></div>
-      <div class="tagline">당신의 면접을 켜다 <span class="ver-badge" id="verBadge" title="앱 버전" aria-label="앱 버전 v1.4.5">v1.4.5</span></div>
+      <div class="wordmark"><span class="wm-mascot" aria-hidden="true"><img src="assets/pickmon.png" alt="" draggable="false"></span>면접픽<span class="on">PICK</span></div>
+      <div class="tagline">당신의 면접을 켜다 <span class="ver-badge" id="verBadge" title="앱 버전" aria-label="앱 버전 v1.4.6">v1.4.6</span></div>
     </div>
     <div class="dial" id="dial" aria-hidden="true">
       <span class="dial-lamp"></span>
@@ -74,9 +75,9 @@
         <div class="hero-copy">
           <div class="hero-badge"><span class="hb-lamp" aria-hidden="true"></span><span>MYEONJEOP <b>PICK</b></span><em>AI 면접 슈퍼앱</em></div>
           <h1 class="hero-title">말하듯 면접 보고,<br><span class="hero-grad">1초 만에 픽(PICK) 받기.</span></h1>
-          <p class="hero-sub">직무만 톡 고르면 바로 시작. <b>“삼성전자 면접인데 질문 10개 집중 해줘”</b>처럼 말하면 회사명·문항 수까지 알아듣는 <b>정장 입은 AI 비서</b>가 바로 시작해요. <b>빨간 🎤 버튼 한 번</b>으로 말하면 글이 되고 내 목소리도 녹음되고 — 질문→답변→코칭→다음 질문이 <b>핸즈프리</b>로 자동 진행됩니다. 키보드 타자 0%, 전부 말로 조작하세요.</p>
+          <p class="hero-sub">직무만 톡 고르면 바로 시작. <b>“삼성전자 면접인데 질문 10개 집중 해줘”</b>처럼 말하면 회사명·문항 수까지 알아듣는 <b>AI 코치 피키</b>가 바로 시작해요. <b>빨간 🎤 버튼 한 번</b>으로 말하면 글이 되고 내 목소리도 녹음되고 — 질문→답변→코칭→다음 질문이 <b>핸즈프리</b>로 자동 진행됩니다. 키보드 타자 0%, 전부 말로 조작하세요.</p>
           <div class="hero-pills" aria-hidden="true">
-            <span>🎤 원탭 녹음</span><span>🤖 정장 AI 비서</span><span>🔊 내 목소리 다시 듣기</span><span>🏢 기업 브리핑</span>
+            <span>🎤 원탭 녹음</span><span>🦉 AI 코치 피키</span><span>🔊 내 목소리 다시 듣기</span><span>🏢 기업 브리핑</span>
           </div>
           <div class="hero-foot">
             <div class="hero-steps" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
@@ -85,8 +86,7 @@
         </div>
         <div class="hero-seal" aria-hidden="true">
           <span class="hs-ring"></span>
-          <b>PICK</b>
-          <em>면접픽</em>
+          <img class="hs-mascot" src="assets/pickmon.png" alt="" draggable="false">
         </div>
       </section>
 
@@ -95,7 +95,7 @@
           <input type="checkbox" id="swHFHome" checked>
           <span class="sw-txt"><b>🤖 핸즈프리 자동 진행</b><em>질문이 끝나면 마이크가 저절로 켜지고, 말을 멈추면 코칭 음성 후 다음 질문으로 넘어가요. 끄면 수동 모드로 🎤 버튼을 직접 눌러 조작해요.</em></span>
         </label>
-        <p class="hf-tip">말로 시작해 보세요 — 우측 아래 <b>정장 입은 AI 비서</b>에게 <b>“삼성전자 면접인데 질문 10개 집중 해줘”</b>, <b>“토스 마케팅 면접 10개 해줘”</b>처럼 말하면 회사·문항 수까지 맞춰 바로 시작됩니다.</p>
+        <p class="hf-tip">말로 시작해 보세요 — 우측 아래 <b>AI 코치 피키</b>에게 <b>“삼성전자 면접인데 질문 10개 집중 해줘”</b>, <b>“토스 마케팅 면접 10개 해줘”</b>처럼 말하면 회사·문항 수까지 맞춰 바로 시작됩니다.</p>
       </div>
 
       <div class="last-card" id="lastCard" hidden>
@@ -135,14 +135,14 @@
         <div class="voice-pick" id="voiceChips" role="group" aria-labelledby="voiceLab">
           <button type="button" class="voice-opt" data-voice="male" aria-pressed="true">
             <span class="vo-face char-wrap" id="voFaceMale" data-char="male" aria-hidden="true"></span>
-            <span class="vo-t"><span class="vo-title">남성 임원</span><span class="vo-desc">네이비 정장 비서 · 카리스마</span></span>
+            <span class="vo-t"><span class="vo-title">남성 임원</span><span class="vo-desc">피키 코치 · 카리스마</span></span>
           </button>
           <button type="button" class="voice-opt" data-voice="female" aria-pressed="false">
             <span class="vo-face char-wrap" id="voFaceFemale" data-char="female" aria-hidden="true"></span>
-            <span class="vo-t"><span class="vo-title">여성 임원</span><span class="vo-desc">다크 정장 비서 · 프로페셔널</span></span>
+            <span class="vo-t"><span class="vo-title">여성 임원</span><span class="vo-desc">피키 코치 · 프로페셔널</span></span>
           </button>
         </div>
-        <p class="hf-tip" style="margin-top:6px">선택한 성별에 맞춰 <b>남성/여성 정장 AI 비서 캐릭터</b>와 임원 면접관 목소리가 함께 바뀌어요.</p>
+        <p class="hf-tip" style="margin-top:6px">선택한 성별에 맞춰 <b>AI 코치 피키</b>의 임원 면접관 목소리가 바뀌어요.</p>
 
         <details class="qs-more">
           <summary>면접관 유형 · 경력 한 줄 <b id="personaNow">대기업 신입 면접관</b></summary>
@@ -496,8 +496,8 @@
   <div class="welcome-card" role="dialog" aria-modal="true" aria-labelledby="welcomeTitle">
     <div class="welcome-glow" aria-hidden="true"></div>
     <div class="welcome-avatar char-wrap" id="welcomeChar" data-char="male" aria-hidden="true"></div>
-    <span class="welcome-kicker"><span class="wk-lamp" aria-hidden="true"></span>면접픽 AI 코치</span>
-    <h2 class="welcome-title" id="welcomeTitle">안녕하세요! 면접픽 AI 코치입니다.</h2>
+    <span class="welcome-kicker"><span class="wk-lamp" aria-hidden="true"></span>면접픽 AI 코치 · 피키</span>
+    <h2 class="welcome-title" id="welcomeTitle">안녕하세요! 면접픽 AI 코치 피키입니다.</h2>
     <p class="welcome-msg" id="welcomeMsg">오늘 어떤 면접을 연습해 볼까요? 경력직·임원 면접이나 원하시는 직무를 편하게 말씀해 주세요.</p>
     <div class="welcome-live" id="welcomeLive" hidden aria-live="polite">
       <span class="wl-dot" aria-hidden="true"></span><span id="welcomeLiveText"></span>
@@ -514,7 +514,7 @@
 <!-- ══ v1.4.5 AI 발화 중 원탭 중단(Barge-in) 바 — TTS가 말하는 동안 탭하면 즉시 끊고 마이크 ON ══ -->
 <button type="button" class="barge-bar" id="bargeBar" hidden aria-label="AI 말을 끊고 말하기">🛑 말 끊고 말하기 / 그만</button>
 
-<!-- ══ 상주형 AI 비서 '면접픽 AI 비서' (남성/여성 정장 캐릭터) ══ -->
+<!-- ══ 상주형 AI 코치 '피키(PICKY)' — 남성/여성 임원 목소리 선택 ══ -->
 <div class="robot-dock" id="robotDock">
   <div class="robot-bubble" id="robotBubble" hidden></div>
   <div class="robot-listen" id="robotListenBubble" hidden role="status" aria-live="polite">
@@ -526,9 +526,9 @@
       <button type="button" class="rl-btn rl-set" id="robotSettingsBtn">⚙️ 설정</button>
     </div>
   </div>
-  <button type="button" class="robot-btn assistant-btn" id="robotBtn" data-mood="idle" data-char="male" aria-label="면접픽 AI 비서에게 말로 명령하기">
+  <button type="button" class="robot-btn assistant-btn" id="robotBtn" data-mood="idle" data-char="male" aria-label="면접픽 AI 코치 피키에게 말로 명령하기">
     <span class="char-wrap" id="dockChar" data-char="male"></span>
-    <span class="robot-state" id="robotState">AI 비서</span>
+    <span class="robot-state" id="robotState">피키</span>
   </button>
 </div>
 
@@ -536,7 +536,7 @@
 <div class="overlay" id="ovRobot" hidden>
   <div class="sheet robot-sheet" role="dialog" aria-modal="true" aria-labelledby="robotSheetTitle">
     <div class="sheet-head">
-      <h3 class="sheet-title" id="robotSheetTitle">👔 면접픽 AI 비서</h3>
+      <h3 class="sheet-title" id="robotSheetTitle">🦉 면접픽 AI 코치 피키</h3>
       <button type="button" class="icon-btn" data-close="ovRobot" aria-label="닫기">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
       </button>
@@ -545,19 +545,19 @@
       <div class="rb-top">
         <div class="rb-avatar char-wrap" id="sheetAvatar" data-char="male" aria-hidden="true"></div>
         <div>
-          <b class="rb-name">면접픽 AI 비서</b>
+          <b class="rb-name">피키 (PICKY)</b>
           <p class="rb-status" id="robotSheetStatus">대기 중 · “항상 듣기”를 켜면 말로 명령할 수 있어요.</p>
         </div>
       </div>
-      <p class="fine" style="margin:0 0 10px">💬 <b>로봇을 탭하면</b> 바로 말 걸 수 있어요 — 내가 한 말이 말풍선에 실시간으로 보이고, 비서가 대답하며 해당 화면으로 이동해요. 아래 명령 칩을 탭해 체험할 수도 있어요.</p>
-      <div class="char-pick" id="charPick" role="group" aria-label="AI 비서 캐릭터 선택">
+      <p class="fine" style="margin:0 0 10px">💬 <b>피키를 탭하면</b> 바로 말 걸 수 있어요 — 내가 한 말이 말풍선에 실시간으로 보이고, 피키가 대답하며 해당 화면으로 이동해요. 아래 명령 칩을 탭해 체험할 수도 있어요.</p>
+      <div class="char-pick" id="charPick" role="group" aria-label="면접픽 AI 코치 피키 목소리 선택">
         <button type="button" class="char-opt" data-char="male" aria-pressed="true">
           <span class="co-face char-wrap" data-char="male" aria-hidden="true"></span>
-          <span class="co-t"><b>남성 비서</b><em>네이비 정장 · 남성 임원 목소리</em></span>
+          <span class="co-t"><b>남성 임원 목소리</b><em>피키 코치 · 카리스마</em></span>
         </button>
         <button type="button" class="char-opt" data-char="female" aria-pressed="false">
           <span class="co-face char-wrap" data-char="female" aria-hidden="true"></span>
-          <span class="co-t"><b>여성 비서</b><em>다크 정장 · 여성 임원 목소리</em></span>
+          <span class="co-t"><b>여성 임원 목소리</b><em>피키 코치 · 프로</em></span>
         </button>
       </div>
       <div class="rb-toggles">
@@ -571,7 +571,7 @@
         </label>
         <label class="switch-row">
           <input type="checkbox" id="swRobotVoice" checked>
-          <span class="sw-txt"><b>🔊 비서 음성 안내</b><em>비서가 TTS로 대답하고 코칭 요약을 읽어드려요.</em></span>
+          <span class="sw-txt"><b>🔊 피키 음성 안내</b><em>피키가 TTS로 대답하고 코칭 요약을 읽어드려요.</em></span>
         </label>
       </div>
       <h4 class="rb-h">이렇게 말해 보세요 <span class="opt">(탭하면 바로 실행 · 체험)</span></h4>
