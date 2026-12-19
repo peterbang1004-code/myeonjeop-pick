@@ -5922,7 +5922,7 @@ function initWeb(){
 
   setRobotMood('idle');
   try { refreshSpeechRecNotice(); } catch(e){}
-  /* v1.4.12 — 첫 방문이면 피키 단독 5초 경량 오프닝 먼저(웰컴 TTS 는 오프닝이 닫힌 뒤), 재방문은 곧바로 기존 흐름 */
+  /* v1.4.14 — 페이지에 들어갈 때마다 피키 오프닝 먼저(첫 방문·재방문 구분 없이 항상) · 웰컴 TTS·환영 오버레이는 오프닝이 닫힌 뒤에만 */
   let introShown = false;
   try { if (typeof Intro !== 'undefined') introShown = Intro.openOnLoad(); } catch(e){ introShown = false; }
   try { if (!introShown && typeof Welcome !== 'undefined') Welcome.start(); } catch(e){}
@@ -5951,7 +5951,7 @@ function initWeb(){
   } catch(e){}
   /* 진단·테스트용 훅 */
   window.MO = {
-    version: '1.4.13',
+    version: '1.4.14',
     parseRobotCommand, silenceDecision, handleRobotChip, robotHear, toggleAnswerAudio, setAssistantChar,
     ttsMaxMs, shortVoiceLine, coachVoiceLine, REC_LIMITS, FLOW_DELAYS, ROOM_CMD_STABILIZE_MS, REC_SR_RESTART_MS, REC_SR_RESUME_MS,
     looseRoomCommand, coachOnboardingTurn, welcomeState,
@@ -7335,6 +7335,7 @@ const Welcome = {
 
   start(){
     if (typeof MINI_APP !== 'undefined' && MINI_APP) return; /* 피클 미니앱: 실시간 마이크·자동 대화 없음 */
+    if (typeof Intro !== 'undefined' && Intro.isOpen()) return; /* v1.4.14 — 피키 오프닝(#brandStage)이 열려 있는 동안에는 환영 오버레이가 먼저 덮지 않는다 */
     if (currentTab !== 'ai') return;
     const ov = $('#welcomeOverlay'); if (!ov) return;
     this.open = true; this.dismissed = false; this.phase = 'idle'; this.tapped = false; this.autoTried = false;
@@ -7593,11 +7594,12 @@ const Welcome = {
   }
 };
 
-/* ══════════ v1.4.13 — 인라인 브랜드 스테이지 (피키(PICKY) 단독 5초 클립 1종 고정 · 첫 방문 1회 자동 + 다시 보기)
+/* ══════════ v1.4.13 — 인라인 브랜드 스테이지 (피키(PICKY) 단독 5초 클립 1종 고정 · 자동 재생 + 다시 보기)
    · v1.4.12 의 전면 고정(fixed) 오버레이·자동재생 영상·건너뛰기 버튼 조합이 모바일 광고 차단기에
      전면 동영상 광고로 오인되던 문제를 해결: 홈 본문 최상단의 인라인 카드(#brandStage)에서 재생한다.
-   · 첫 방문 1회 muted 자동 재생 → 5초 후 또는 '접기' / '바로 면접 시작하기 →' 탭 시 부드럽게 접힘
-   · 재방문 0초: 숨김 상태로 시작, 히어로의 '🎬 오프닝' 버튼으로 같은 자리에서 다시 펼쳐 재생 */
+   · v1.4.14 — 페이지에 들어갈 때마다(첫 방문·재방문·새로고침 구분 없이 항상) muted 자동 재생 →
+     5초 후 또는 '접기' / '바로 면접 시작하기 →' 탭 시 부드럽게 접힘
+   · 히어로의 '🎬 오프닝' 버튼으로 같은 자리에서 다시 펼쳐 재생 */
 const INTRO_CLIP = { key: 'picky', src: 'assets/intro-picky.mp4', label: '피키(PICKY) 단독' };
 const INTRO_KEY_SEEN = 'mp_intro_seen';
 
@@ -7607,9 +7609,9 @@ const Intro = {
   isOpen(){ return !!this.open; },
   seen(){ return LS.get(INTRO_KEY_SEEN) === '1'; },
 
-  /* 첫 방문(!mp_intro_seen)이면 인라인 스테이지를 펼쳐 자동 재생 — 열렸으면 true */
+  /* v1.4.14 — 페이지에 들어갈 때마다 항상 인라인 스테이지를 펼쳐 피키 오프닝 자동 재생
+     (mp_intro_seen 으로 재방문을 건너뛰던 조건 제거) — 열렸으면 true */
   openOnLoad(){
-    if (this.seen()) return false;
     return this.show('load');
   },
 
@@ -7634,7 +7636,7 @@ const Intro = {
     try { v.load(); } catch(e){}
     this.setSoundUI(false);
     this.setPlayHint(false);
-    /* 첫 방문 로드는 현재 화면 최상단 그대로 — 다시 보기일 때만 그 자리로 부드럽게 스크롤(상단 고정 헤더에 가리지 않게 scroll-margin-top) */
+    /* 페이지 진입 로드는 현재 화면 최상단 그대로 — 다시 보기일 때만 그 자리로 부드럽게 스크롤(상단 고정 헤더에 가리지 않게 scroll-margin-top) */
     if (reason === 'replay'){ try { if (stage.scrollIntoView) stage.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch(e){} }
     this.tryPlay();
     return true;
@@ -7676,7 +7678,7 @@ const Intro = {
     try { if (v.paused) v.play(); } catch(e){}
   },
 
-  /* 스테이지 접기 — 첫 방문 기록(mp_intro_seen) 저장 후 부드럽게 접어 메인 히어로가 바로 보이게 */
+  /* 스테이지 접기 — mp_intro_seen 기록 저장 후 부드럽게 접어 메인 히어로가 바로 보이게 */
   close(reason){
     if (!this.open) return;
     const why = reason || 'collapse';
@@ -7697,7 +7699,7 @@ const Intro = {
         try { if (typeof Welcome !== 'undefined' && Welcome.isOpen()) Welcome.skip(false); } catch(e){}
         return;
       }
-      /* 첫 방문에서 스테이지가 끝나거나 접히면 기존 환영 인사(웰컴 TTS) 흐름을 이어서 시작 */
+      /* 페이지 진입에서 스테이지가 끝나거나 접히면 기존 환영 인사(웰컴 TTS) 흐름을 이어서 시작 */
       if (wasLoad){
         try { if (typeof Welcome !== 'undefined' && !Welcome.isOpen()) Welcome.start(); } catch(e){}
       }
