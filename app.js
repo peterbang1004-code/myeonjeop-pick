@@ -7636,8 +7636,15 @@ const Intro = {
     try { v.load(); } catch(e){}
     this.setSoundUI(false);
     this.setPlayHint(false);
-    /* 페이지 진입 로드는 현재 화면 최상단 그대로 — 다시 보기일 때만 그 자리로 부드럽게 스크롤(상단 고정 헤더에 가리지 않게 scroll-margin-top) */
+    /* 다시 보기일 때만 그 자리로 부드럽게 스크롤(상단 고정 헤더에 가리지 않게 scroll-margin-top).
+       v1.4.14 — 페이지 진입 로드는 새로고침 뒤 브라우저가 이전 스크롤을 복원해 스테이지가 화면 밖으로 밀리지 않도록
+       스크롤 복원을 끄고 맨 위(스테이지 첫 화면)로 올린다 */
     if (reason === 'replay'){ try { if (stage.scrollIntoView) stage.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch(e){} }
+    else {
+      try { if ('scrollRestoration' in history) history.scrollRestoration = 'manual'; } catch(e){}
+      try { if (window.scrollY > 0) window.scrollTo(0, 0); } catch(e){}
+      try { window.addEventListener('load', () => { if (this.open && this.reason === 'load') { try { window.scrollTo(0, 0); } catch(e){} } }, { once: true }); } catch(e){}
+    }
     this.tryPlay();
     return true;
   },
