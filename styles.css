@@ -1271,7 +1271,7 @@ body.welcome-open{overflow:hidden}
 .rec-status[hidden]{display:none}
 
 /* v1.4.4 — 모범답안 음성 시뮬레이션 상태 바 + AI 발화 중 원탭 중단(Barge-in) 바 */
-.sim-bar{display:flex; align-items:center; justify-content:center; width:100%; min-height:46px; margin:0 0 10px; padding:9px 13px;
+.sim-bar{position:sticky; top:76px; z-index:35; display:flex; align-items:center; justify-content:center; width:100%; min-height:46px; margin:0 0 10px; padding:9px 13px;
   border-radius:12px; border:2px solid var(--ink); background:var(--signal); color:var(--on-signal); font-size:13.5px; font-weight:800;
   line-height:1.4; text-align:center; cursor:pointer; box-shadow:0 3px 0 var(--ink); transition:transform .08s, box-shadow .08s}
 .sim-bar:active{transform:translateY(2px); box-shadow:0 1px 0 var(--ink)}
