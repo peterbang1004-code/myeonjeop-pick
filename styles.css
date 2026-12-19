@@ -1269,3 +1269,16 @@ body.welcome-open{overflow:hidden}
 .rec-status{margin:-2px 0 8px; padding:8px 11px; border-radius:11px; border:1.5px dashed var(--line-strong); background:var(--plate);
   font-size:13px; font-weight:700; line-height:1.5; color:var(--ink-2); word-break:keep-all; overflow-wrap:anywhere}
 .rec-status[hidden]{display:none}
+
+/* v1.4.4 — 모범답안 음성 시뮬레이션 상태 바 + AI 발화 중 원탭 중단(Barge-in) 바 */
+.sim-bar{display:flex; align-items:center; justify-content:center; width:100%; min-height:46px; margin:0 0 10px; padding:9px 13px;
+  border-radius:12px; border:2px solid var(--ink); background:var(--signal); color:var(--on-signal); font-size:13.5px; font-weight:800;
+  line-height:1.4; text-align:center; cursor:pointer; box-shadow:0 3px 0 var(--ink); transition:transform .08s, box-shadow .08s}
+.sim-bar:active{transform:translateY(2px); box-shadow:0 1px 0 var(--ink)}
+.sim-bar[hidden]{display:none}
+.barge-bar{position:fixed; left:50%; transform:translateX(-50%); bottom:calc(92px + env(safe-area-inset-bottom)); z-index:75;
+  max-width:min(92vw, 420px); min-height:48px; padding:11px 18px; border-radius:999px; border:2px solid var(--ink);
+  background:var(--signal); color:var(--on-signal); font-size:14px; font-weight:800; letter-spacing:-.01em;
+  box-shadow:0 4px 0 var(--ink), 0 10px 24px rgba(0,0,0,.22); cursor:pointer; white-space:nowrap}
+.barge-bar:active{transform:translateX(-50%) translateY(2px); box-shadow:0 2px 0 var(--ink)}
+.barge-bar[hidden]{display:none}
