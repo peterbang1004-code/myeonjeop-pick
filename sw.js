@@ -1,5 +1,5 @@
-/* 면접픽 웹 v1.3.3 — 오프라인 앱 셸 캐시 (서비스 워커) */
-const CACHE = 'myeonjeop-pick-web-v1.3.3';
+/* 면접픽 웹 v1.4.0 — 오프라인 앱 셸 캐시 (서비스 워커) */
+const CACHE = 'myeonjeop-pick-web-v1.4.0';
 const CORE = [
   './', './index.html', './styles.css', './app.js',
   './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png'
