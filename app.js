@@ -2077,7 +2077,53 @@ let ansAudioBtn = null;
    onend/onerror 가 없어도 이 시간이 지나면 반드시 다음 단계로 넘어간다. */
 function ttsMaxMs(text){
   const len = String(text || '').length;
-  return Math.max(1800, Math.min(12000, 1000 + len * 170));
+  return Math.max(1800, Math.min(60000, 1000 + len * 220));
+}
+/* v1.4.8 — AI 답변 끊김·버퍼링 근본 수정 (안드로이드 실기기)
+   ① 긴 문장을 통째로 speak 하면(특히 안드로이드 Chromium) ~12~15초에서 말이 뚝 끊기거나 onend 가 오지 않는다.
+      → 문장 단위(한국어 60자·영어 130자)로 나눠 이어 말하고, 청크 사이에는 speechSynthesis.cancel() 을 부르지 않는다(자연 연결).
+   ② 말하기 전 무조건 speechSynthesis.cancel() → speak() 를 같은 틱에 부르면 Chromium 이 새 발화를 버리거나 바로 끊는다.
+      → 엔진이 실제로 말하고 있을 때만 cancel 하고, 안드로이드는 짧은 간격(80ms) 뒤 speak 한다. */
+const TTS_CHUNK_CHARS = { ko: 60, en: 130 };
+const TTS_CANCEL_GAP_MS = IS_ANDROID ? 80 : 0;
+function ttsChunkLimit(lang){ return lang === 'en' ? TTS_CHUNK_CHARS.en : TTS_CHUNK_CHARS.ko; }
+function ttsChunks(text, lang){
+  const raw = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!raw) return [];
+  const lim = ttsChunkLimit(lang);
+  if (raw.length <= lim) return [raw];
+  const parts = raw.split(/(?<=[.!?。？！])\s+/).map(s => s.trim()).filter(Boolean);
+  const out = [];
+  const splitLong = (p) => {
+    const bits = p.split(/(?<=[,，、;；:])\s*/).filter(Boolean);
+    let cur = '';
+    for (const b of bits){
+      if (b.length > lim){
+        if (cur){ out.push(cur); cur = ''; }
+        let rest = b;
+        while (rest.length > lim){
+          let cut = rest.lastIndexOf(' ', lim);
+          if (cut < Math.floor(lim * 0.5)) cut = lim;
+          out.push(rest.slice(0, cut).trim());
+          rest = rest.slice(cut).trim();
+        }
+        if (rest) cur = rest;
+        continue;
+      }
+      if (cur && (cur.length + 1 + b.length) > lim){ out.push(cur); cur = b; }
+      else cur = cur ? (cur + ' ' + b) : b;
+    }
+    if (cur) out.push(cur);
+  };
+  let cur = '';
+  for (const p of (parts.length ? parts : [raw])){
+    if (p.length > lim){ if (cur){ out.push(cur); cur = ''; } splitLong(p); continue; }
+    if (cur && (cur.length + 1 + p.length) > lim){ out.push(cur); cur = p; }
+    else cur = cur ? (cur + ' ' + p) : p;
+  }
+  if (cur) out.push(cur);
+  const fin = out.filter(Boolean);
+  return fin.length ? fin : [raw];
 }
 const TTS = {
   voices: [],
@@ -2085,6 +2131,8 @@ const TTS = {
   _curText: '',
   _fin: null,
   _lastPromise: null,
+  _seq: 0,
+  _chunks: [],
   load(){
     if (!TTS_SUPPORTED) return;
     try { this.voices = window.speechSynthesis.getVoices() || []; } catch(e){ this.voices = []; }
@@ -2107,51 +2155,104 @@ const TTS = {
   speak(text, opt){
     const str = String(text || '');
     const p = new Promise(resolve => {
-      let done = false, started = false, safety = null, noStart = null, startGuard = null;
-      const clearTimers = () => { if (safety){ clearTimeout(safety); safety = null; } if (noStart){ clearTimeout(noStart); noStart = null; } if (startGuard){ clearTimeout(startGuard); startGuard = null; } };
+      const force = !!(opt && opt.force);
+      if (!TTS_SUPPORTED || !str || (!force && (!robotVoiceOn || audioMuted))){ resolve(false); return; }
+      const synth = window.speechSynthesis;
+      const lang = (opt && opt.lang) || 'ko';
+      const gender = (opt && opt.gender) || voiceGender;
+      const chunks = ttsChunks(str, lang);
+      this._chunks = chunks;
+      let done = false;
+      let chunkTimer = null, noStart = null, startGuard = null, gapTimer = null, nextTimer = null;
+      const clearTimers = () => {
+        if (chunkTimer){ clearTimeout(chunkTimer); chunkTimer = null; }
+        if (noStart){ clearTimeout(noStart); noStart = null; }
+        if (startGuard){ clearTimeout(startGuard); startGuard = null; }
+        if (gapTimer){ clearTimeout(gapTimer); gapTimer = null; }
+        if (nextTimer){ clearTimeout(nextTimer); nextTimer = null; }
+      };
       const fin = (v, cancelSpeech) => {
         if (done) return; done = true;
         clearTimers();
         const wasCur = (this._fin === fin);
-        this.speaking = false; if (this._fin === fin) this._fin = null;
-        if (cancelSpeech){ try { window.speechSynthesis.cancel(); } catch(e){} }
+        if (wasCur){ this.speaking = false; this._fin = null; }
+        if (cancelSpeech){ try { synth.cancel(); } catch(e){} }
         try { syncRobotListen(); } catch(e){}
         /* v1.4.4 — 발화 종료 → Barge-in 감시 정지·중단 바 숨김 */
         if (wasCur){ this._curText = ''; try { onTtsSpeakEnd(); } catch(e){} }
         resolve(v);
       };
-      const force = !!(opt && opt.force);
-      if (!TTS_SUPPORTED || !str || (!force && (!robotVoiceOn || audioMuted))){ resolve(false); return; }
       try {
-        const prev = this._fin; this._fin = null;
-        if (prev){ try { prev(false); } catch(e){} }
         /* 안드로이드 Chrome 은 음성 목록이 늦게 채워질 때가 있어 말하기 직전에 한 번 더 새로 읽는다 */
         if (!this.voices.length){ try { this.load(); } catch(e){} }
-        window.speechSynthesis.cancel();
-        const u = new SpeechSynthesisUtterance(str);
-        const lang = (opt && opt.lang) || 'ko';
-        u.lang = lang === 'en' ? 'en-US' : 'ko-KR';
-        const gender = (opt && opt.gender) || voiceGender;
-        const v = this.pick(lang, gender);
-        if (v) u.voice = v;
-        u.rate = lang === 'en' ? 1.0 : 1.02;
-        u.pitch = gender === 'female' ? 1.12 : 0.82;
-        u.onstart = () => { started = true; if (startGuard){ clearTimeout(startGuard); startGuard = null; } };
-        u.onend = () => fin(true);
-        u.onerror = () => fin(false);
+        const wasActive = this.speaking || !!(synth && (synth.speaking || synth.pending));
+        const prev = this._fin; this._fin = null;
+        if (prev){ try { prev(false); } catch(e){} }
+        const seq = ++this._seq;
         this.speaking = true;
         this._fin = fin;
         this._curText = str;
+        /* v1.4.8 — AI 발화 시작 시 백그라운드 듣기(연속 SR)를 먼저 내린다: 안드로이드에서 TTS 와 SR 동시 가동은 오디오 포커스 충돌로 TTS 가 끊긴다 */
+        try { if (robotSRRunning) stopRobotSR(); } catch(e){}
         try { onTtsSpeakStart(str); } catch(e){}
         try { if (!Rec.active) setRobotMood('speaking'); } catch(e){}
-        window.speechSynthesis.speak(u);
-        try { if (window.speechSynthesis.paused) window.speechSynthesis.resume(); } catch(e){}
-        /* 안전장치 ① — 글자수 기반 최대 타임아웃: onend/onerror 가 안 와도 절대 멈추지 않고 다음 단계로 넘어간다 */
-        safety = setTimeout(() => fin(false, true), ttsMaxMs(str));
-        /* 안전장치 ② — 음성 목록이 비어 있고 엔진이 말을 시작(onstart)하지도 않은 무음 TTS 환경 */
-        if (!this.voices.length) noStart = setTimeout(() => { if (!done && !started) fin(false, true); }, 400);
-        /* 안전장치 ③ (v1.4) — 자동 재생이 브라우저 정책으로 막혀 onstart 가 오지 않을 때 빠르게 포기 */
-        if (opt && opt.startTimeoutMs) startGuard = setTimeout(() => { if (!done && !started) fin(false, true); }, Math.max(120, Number(opt.startTimeoutMs) || 900));
+
+        const speakChunk = (i, started0) => {
+          if (done || seq !== this._seq) return;
+          let started = started0;
+          if (i >= chunks.length){ fin(true); return; }
+          try {
+            const u = new SpeechSynthesisUtterance(chunks[i]);
+            u.lang = lang === 'en' ? 'en-US' : 'ko-KR';
+            const v = this.pick(lang, gender);
+            if (v) u.voice = v;
+            u.rate = lang === 'en' ? 1.0 : 1.02;
+            u.pitch = gender === 'female' ? 1.12 : 0.82;
+            u.onstart = () => { started = true; if (startGuard){ clearTimeout(startGuard); startGuard = null; } };
+            u.onend = () => {
+              if (done || seq !== this._seq) return;
+              if (chunkTimer){ clearTimeout(chunkTimer); chunkTimer = null; }
+              if (i + 1 < chunks.length){
+                /* 다음 청크는 cancel 없이 이어 말한다 (자연 연결 · 버퍼링 없음) */
+                nextTimer = setTimeout(() => { nextTimer = null; if (!done && seq === this._seq) speakChunk(i + 1, true); }, 0);
+              } else fin(true);
+            };
+            u.onerror = () => {
+              if (done || seq !== this._seq) return;
+              if (chunkTimer){ clearTimeout(chunkTimer); chunkTimer = null; }
+              if (i + 1 < chunks.length){
+                nextTimer = setTimeout(() => { nextTimer = null; if (!done && seq === this._seq) speakChunk(i + 1, true); }, 0);
+              } else fin(false);
+            };
+            synth.speak(u);
+            try { if (synth.paused) synth.resume(); } catch(e){}
+            /* 안전장치 ① — 글자수 기반 최대 타임아웃: onend 가 안 와도 그 청크를 끝내고 다음 청크로 넘어간다 */
+            chunkTimer = setTimeout(() => {
+              chunkTimer = null;
+              if (done || seq !== this._seq) return;
+              if (i + 1 < chunks.length){
+                try { synth.cancel(); } catch(e){}
+                if (TTS_CANCEL_GAP_MS > 0) gapTimer = setTimeout(() => { gapTimer = null; if (!done && seq === this._seq) speakChunk(i + 1, true); }, TTS_CANCEL_GAP_MS);
+                else speakChunk(i + 1, true);
+              }
+              else fin(false, true);
+            }, ttsMaxMs(chunks[i]));
+            if (i === 0){
+              /* 안전장치 ② — 음성 목록이 비어 있고 엔진이 말을 시작(onstart)하지도 않은 무음 TTS 환경 */
+              if (!this.voices.length) noStart = setTimeout(() => { if (!done && !started) fin(false, true); }, 400);
+              /* 안전장치 ③ (v1.4) — 자동 재생이 브라우저 정책으로 막혀 onstart 가 오지 않을 때 빠르게 포기 */
+              if (opt && opt.startTimeoutMs) startGuard = setTimeout(() => { if (!done && !started) fin(false, true); }, Math.max(120, Number(opt.startTimeoutMs) || 900));
+            }
+          } catch(e){ fin(false); }
+        };
+
+        if (wasActive){
+          /* 이전 발화가 아직 엔진을 붙잡고 있으면 한 번만 취소하고 잠시 뒤(안드로이드 80ms) 시작 */
+          try { synth.cancel(); } catch(e){}
+          gapTimer = setTimeout(() => { gapTimer = null; if (!done && seq === this._seq) speakChunk(0, false); }, TTS_CANCEL_GAP_MS);
+        } else {
+          speakChunk(0, false);
+        }
       } catch(e){ fin(false); }
     });
     this._lastPromise = p;
@@ -2162,6 +2263,7 @@ const TTS = {
     if (!TTS_SUPPORTED) return;
     /* v1.4.5 — 0ms 즉시 정지: 어떤 JS 처리보다 먼저 브라우저 음성 엔진을 끊는다 */
     try { window.speechSynthesis.cancel(); } catch(e){}
+    this._seq += 1;
     const f = this._fin; this._fin = null;
     this.speaking = false;
     this._curText = '';
@@ -2296,11 +2398,22 @@ const SIM_BAR_TEXT_KO = "🔊 모범답안 시뮬레이션 중 · '그만' 말�
 const SIM_BAR_TEXT_EN = "🔊 Simulating the model answer · say 'stop' or tap to stop";
 const BARGE_BAR_TEXT_KO = '🛑 말 끊고 말하기 / 그만';
 const BARGE_BAR_TEXT_EN = '🛑 Interrupt & speak / stop';
+/* v1.4.8 — 에코 위험 기기(안드로이드)에서는 마이크 감시 대신 탭으로 끊기 */
+const BARGE_BAR_TEXT_TAP_KO = '🛑 AI가 말하는 중 · 끊고 말하려면 탭';
+const BARGE_BAR_TEXT_TAP_EN = '🛑 AI is speaking · tap to interrupt';
+const SIM_BAR_TEXT_TAP_KO = '🔊 모범답안을 들려드리는 중 · 탭하면 멈춤';
+const SIM_BAR_TEXT_TAP_EN = '🔊 Playing the model answer · tap to stop';
 /* v1.4.5 — Barge-in 고도화 상수 */
 const BARGE_START_DELAY_MS = 120; /* TTS 시작 후 감시 인식기 가동 지연 (v1.4.4 280ms → 120ms: 첫 음절부터 잡는다) */
 const BARGE_RESTART_MS = 70;      /* 감시 인식기 onend 후 재시동 지연 (v1.4.4 260ms → 70ms: 인식 공백 최소화) */
 const BARGE_VAD_GUARD_MS = 350;   /* v1.4.5 — TTS 시작 직후 스피커 초기 잔향만 피하는 가드(이후 사람 목소리 시작 신호엔 즉시 반응) */
 const BARGE_CAPTURE_MS = 2200;    /* v1.4.5 — VAD 로 끊은 뒤 첫 인식 결과를 기다리는 최대 시간 */
+/* v1.4.8 — 에코 위험 기기(안드로이드·삼성 인터넷): 스피커 소리가 마이크로 그대로 들어와 onspeechstart 가
+   자기 TTS 를 사람 목소리로 오인 → 즉시 컷(cancel)을 반복하는 ‘끊김·버퍼링’의 주원인이었습니다.
+   또 TTS 와 SpeechRecognition 을 동시에 켜면 안드로이드에서 오디오 포커스·마이크를 뺐어 TTS 가 끊깁니다.
+   → 이 기기들에서는 AI 발화 중 마이크 감시(자동 VAD 컷)를 끄고, 화면의 🛑 중단 바 탭(또는 🎤 탭)으로만 끊습니다. */
+const BARGE_ECHO_RISK = IS_ANDROID || /SamsungBrowser/i.test(navigator.userAgent || '');
+const BARGE_MIC_WATCH = !BARGE_ECHO_RISK;
 /* “잠깐/잠시만/잠깐 멈춰” 소프트 인터럽트 — 면접을 끝내지 않고 AI 말만 끊고 마이크를 연다 */
 const BARGE_HOLD_RE = /^(?:(?:잠깐|잠시)(?:만|요|만요)?(?:\s*(?:멈춰|멈춰줘|멈춰요|멈춰주세요|기다려|기다려줘|기다려요|해줘|해요|주세요))*|(?:wait|hold\s*on|one\s*second|just\s*a\s*second)(?:\s*(?:a\s*second|please|now))*)$/;
 const ModelSim = { active: false, token: 0, model: '', lang: 'ko', en: false, chunks: [], idx: 0 };
@@ -2308,7 +2421,8 @@ const ModelSim = { active: false, token: 0, model: '', lang: 'ko', en: false, ch
 function modelSimChunks(text, en){
   const t = String(text || '').replace(/\s+/g, ' ').trim();
   if (!t) return [];
-  const lim = en ? 190 : 120;
+  /* v1.4.8 — 청크 상한을 TTS 청크 상한과 맞춤(한국어 60자·영어 130자): 한 청크가 안드로이드 Chromium 한계(~15초)를 넘지 않게 */
+  const lim = en ? 130 : 60;
   let parts = t.split(/(?<=[.!?。？！])\s+/).map(s => s.trim()).filter(Boolean);
   if (!parts.length) parts = [t];
   const out = [];
@@ -2329,7 +2443,7 @@ function setSimBar(on, en){
   const bar = $('#simBar');
   if (!bar) return;
   bar.hidden = !on;
-  bar.textContent = en ? SIM_BAR_TEXT_EN : SIM_BAR_TEXT_KO;
+  bar.textContent = en ? (BARGE_MIC_WATCH ? SIM_BAR_TEXT_EN : SIM_BAR_TEXT_TAP_EN) : (BARGE_MIC_WATCH ? SIM_BAR_TEXT_KO : SIM_BAR_TEXT_TAP_KO);
   bar.classList.toggle('is-en', !!en);
 }
 function haltModelSim(){
@@ -2448,7 +2562,7 @@ const BargeIn = {
   speakStartedAt: 0, capturing: false, captureText: '', captureTimer: null, captureStabTimer: null,
   vadSpoken: '', vadWasSim: false, vadSimIdx: 0, vadBackoffUntil: 0, vadEchoFails: 0, armTries: 0,
   supported(){ return !!SpeechRec && !(typeof MINI_APP !== 'undefined' && MINI_APP); },
-  canWatch(){ return this.supported() && TTS.speaking && robotInRoom() && !Welcome.isOpen() && !Rec.active && !Rec.starting && !robotOneShotActive; },
+  canWatch(){ return this.supported() && BARGE_MIC_WATCH && TTS.speaking && robotInRoom() && !Welcome.isOpen() && !Rec.active && !Rec.starting && !robotOneShotActive; },
   onSpeakStart(text){
     const t = String(text || '');
     this.spoken = t;
@@ -2486,6 +2600,7 @@ const BargeIn = {
     this.stopDelay = setTimeout(() => { this.stopDelay = null; if (!TTS.speaking) this.stop(); }, 120);
   },
   start(){
+    if (!BARGE_MIC_WATCH) return; /* v1.4.8 — 에코 위험 기기에서는 AI 발화 중 마이크 감시를 켜지 않는다 */
     if (!this.canWatch() || this.running) return;
     if (Date.now() < this.backoffUntil) return;
     if (this.attempts >= this.maxAttempts) return;
@@ -2547,6 +2662,7 @@ const BargeIn = {
   },
   /* ── v1.4.5 — VAD(onspeechstart): 사람 목소리 시작 신호가 오면 단어 매칭을 기다리지 않고 0.1초 컷 ── */
   onSpeechStart(){
+    if (!BARGE_MIC_WATCH) return; /* v1.4.8 — 자기 TTS 에코로 끊지 않는다 */
     if (!this.running || this.capturing) return;
     if (!TTS.speaking || !this.canWatch()) return;
     if (Date.now() - this.speakStartedAt < BARGE_VAD_GUARD_MS) return; /* TTS 시작 직후 350ms 초기 잔향 가드 */
@@ -2790,7 +2906,7 @@ function syncBargeUI(){
   if (!bar) return;
   const show = !!TTS.speaking && robotInRoom() && !Welcome.isOpen() && !ModelSim.active;
   bar.hidden = !show;
-  if (show) bar.textContent = (ai.lang === 'en') ? BARGE_BAR_TEXT_EN : BARGE_BAR_TEXT_KO;
+  if (show) bar.textContent = (ai.lang === 'en') ? (BARGE_MIC_WATCH ? BARGE_BAR_TEXT_EN : BARGE_BAR_TEXT_TAP_EN) : (BARGE_MIC_WATCH ? BARGE_BAR_TEXT_KO : BARGE_BAR_TEXT_TAP_KO);
 }
 function onTtsSpeakStart(text){
   syncBargeUI();
@@ -3780,15 +3896,12 @@ const Rec = {
     const text = this.composedText();
     const target = this.mode === 'answer' ? $('#ansInput') : $('#aiJob');
     if (target) target.value = text;
-    const lt = $('#liveText'); if (lt) lt.textContent = text || '듣고 있어요…';
-    /* v1.4.3 — 실시간 인식 자막: interim으로 듣고 있는 말을 듣기 바(#recStatus)에 즉시 표시 */
-    const rs = $('#recStatus');
-    if (rs && this.mode === 'answer'){
-      const ip = String(this.srInterim || '').trim();
-      const shown = ip || String(this.srFinal || '').trim() || text;
-      if (this.active){ rs.hidden = false; rs.textContent = shown ? ('🎙️ 듣는 중: "' + shown + '"') : '🎙️ 듣는 중…'; }
-      else { rs.hidden = true; }
-    }
+    /* v1.4.8 — ‘듣는 중’ 상태 줄 중복 제거: 실시간 자막 바(#liveCaption · #liveText) 하나로 통일.
+       인터림이 들어오면 같은 바에 “🎙️ 듣는 중: “…”” 로 표시한다. */
+    const ip = String(this.srInterim || '').trim();
+    const lt = $('#liveText');
+    if (lt) lt.textContent = ip ? ('🎙️ 듣는 중: "' + ip + '"') : (text || '듣고 있어요…');
+    const rs = $('#recStatus'); if (rs) rs.hidden = true;
     if (this.mode === 'answer'){
       if (typeof updateCount === 'function') updateCount();
       /* v1.4.2 — 즉시 실행 경로(테스트 훅 등 immediateCmd=true)만 여기서 바로 인터셉트.
@@ -4042,8 +4155,9 @@ const Rec = {
         ? (this.srOnly ? '말을 멈추면 자동으로 마무리돼요 · 실시간 글 변환 모드' : '말을 멈추면 자동으로 마무리돼요')
         : (this.srOnly ? '빨간 버튼 한 번 — 말하면 글이 돼요 (안드로이드: 실시간 글 변환 우선 모드)' : '빨간 버튼 한 번 — 말하면 글로 바뀌고 내 목소리도 녹음돼요');
       const cap = $('#liveCaption'); if (cap) cap.hidden = !recording;
-      const lt = $('#liveText'); if (lt && recording) lt.textContent = '듣고 있어요…';
-      const rs = $('#recStatus'); if (rs){ rs.hidden = !recording; if (recording) rs.textContent = '🎙️ 듣는 중…'; }
+      const lt = $('#liveText'); if (lt && recording) lt.textContent = '듣고 있어요… 말씀해 주세요';
+      /* v1.4.8 — #recStatus 상태 줄은 더 이상 따로 띄우지 않는다(자막 바 하나로 통일 — 중복 제거) */
+      const rs = $('#recStatus'); if (rs) rs.hidden = true;
       const timer = $('#recTimer'); if (timer){ timer.hidden = !recording; if (recording) timer.textContent = '● 0:00'; }
       const lv = $('#micLevel'); if (lv){ lv.hidden = !recording || !!this.srOnly; if (recording) lv.style.setProperty('--lv', '0'); }
       micArmed = recording;
@@ -5160,7 +5274,7 @@ function initWeb(){
   } catch(e){}
   /* 진단·테스트용 훅 */
   window.MO = {
-    version: '1.4.7',
+    version: '1.4.8',
     parseRobotCommand, silenceDecision, handleRobotChip, robotHear, toggleAnswerAudio, setAssistantChar,
     ttsMaxMs, shortVoiceLine, coachVoiceLine, REC_LIMITS, FLOW_DELAYS, ROOM_CMD_STABILIZE_MS,
     looseRoomCommand, coachOnboardingTurn, welcomeState,
@@ -5171,6 +5285,7 @@ function initWeb(){
     simulateModelAnswer, stopModelSimulation, modelSim: ModelSim, bargeIn: BargeIn, bargeInTap, stopBargeInWatch, bargeInSpeak,
     switchRoomJob, BARGE_HOLD_RE, ROOM_JOB_SWITCH_RE, BARGE_START_DELAY_MS, BARGE_RESTART_MS,
     BARGE_VAD_GUARD_MS, BARGE_CAPTURE_MS, isEnglishUtterance, autoEnglishFromKorean, resumeModelSim,
+    BARGE_MIC_WATCH, BARGE_ECHO_RISK, ttsChunks, ttsChunkLimit, TTS_CHUNK_CHARS, TTS_CANCEL_GAP_MS,
     simulateRobotHeard(text, isFinal){ return applyRobotOneShotResult(isFinal ? String(text || '') : '', isFinal ? '' : String(text || '')); },
     simulateTranscript(text, isFinal){
       if (!Rec.active) return false;
@@ -5202,7 +5317,8 @@ function initWeb(){
         bargeBarShown: !!document.getElementById('bargeBar') && !document.getElementById('bargeBar').hidden,
         bargeWatch: !!BargeIn.running,
         bargeAttempts: BargeIn.attempts, bargeRecent: (BargeIn.recent || []).length,
-        bargeCapturing: !!BargeIn.capturing
+        bargeCapturing: !!BargeIn.capturing,
+        bargeMicWatch: BARGE_MIC_WATCH, bargeEchoRisk: BARGE_ECHO_RISK, ttsChunks: (TTS._chunks || []).length
       };
     },
     flow: Flow, rec: Rec, tts: TTS, setHandsFree, setInterviewLang, setVoiceGender, doRobotStart,
