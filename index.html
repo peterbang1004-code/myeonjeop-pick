@@ -28,7 +28,7 @@
   <div class="topbar-in">
     <div class="brand">
       <div class="wordmark"><span class="wm-mascot" aria-hidden="true"><img src="assets/pickmon.png" alt="" draggable="false"></span>면접픽<span class="on">PICK</span></div>
-      <div class="tagline">당신의 면접을 켜다 <span class="ver-badge" id="verBadge" title="앱 버전" aria-label="앱 버전 v1.4.9">v1.4.9</span></div>
+      <div class="tagline">당신의 면접을 켜다 <span class="ver-badge" id="verBadge" title="앱 버전" aria-label="앱 버전 v1.4.10">v1.4.10</span></div>
     </div>
     <div class="dial" id="dial" aria-hidden="true">
       <span class="dial-lamp"></span>
@@ -46,28 +46,6 @@
         <button type="button" class="lang-opt" data-lang="ko" aria-pressed="true"><span class="lf" aria-hidden="true">🇰🇷</span>한국어 면접</button>
         <button type="button" class="lang-opt" data-lang="en" aria-pressed="false"><span class="lf" aria-hidden="true">🇺🇸</span>영어 면접</button>
       </div>
-
-      <!-- ══ v1.4 스페셜 · 경력직·임원 실전 면접 (Peter Bang Executive Guide) — 홈 최상단 ══ -->
-      <section class="exec-hero" id="execHero" aria-labelledby="execHeroTitle" aria-label="👔 스페셜 · 경력직·임원 실전 면접 (Peter Bang Executive Guide)">
-        <div class="exec-hero-aura" aria-hidden="true"></div>
-        <div class="exec-hero-top">
-          <span class="exec-badge"><span class="eb-lamp" aria-hidden="true"></span>👔 스페셜</span>
-          <span class="exec-menu">Peter Bang Executive Guide · 한·영</span>
-        </div>
-        <h2 class="exec-hero-title" id="execHeroTitle">경력직·임원 실전 면접</h2>
-        <p class="exec-hero-sub">방지용 대표의 <b>Peter Bang Executive Guide</b> 그대로 — 핵심 13문항(면접관 의도·답변 전략·주의할 점·답변 예시) + 심화 30문항 + 임원 BSPE 4축·합류 후 90일 가설·추천 역질문 5·직전 체크리스트 10까지. <b>클릭 한 번</b>으로 바로 연습 들어갑니다.</p>
-        <div class="exec-hero-actions">
-          <button type="button" class="btn exec-btn-main" id="btnExecStartKo">👔 한국어로 바로 시작 →</button>
-          <button type="button" class="btn exec-btn-ghost" id="btnExecStartEn">🇺🇸 English</button>
-          <button type="button" class="btn exec-btn-ghost" id="btnExecGuide">📋 13·30 문항 · 체크리스트</button>
-        </div>
-        <div class="exec-hero-stats" aria-hidden="true">
-          <span><b>13</b> 핵심 + 루브릭</span>
-          <span><b>30</b> 심화 질문</span>
-          <span><b>BSPE</b> 4축 · 90일</span>
-          <span><b>10</b> 체크리스트</span>
-        </div>
-      </section>
 
       <section class="hero hero-premium" aria-label="면접픽 히어로 배너">
         <div class="hero-aura" aria-hidden="true"></div>
@@ -135,14 +113,14 @@
         <div class="voice-pick" id="voiceChips" role="group" aria-labelledby="voiceLab">
           <button type="button" class="voice-opt" data-voice="male" aria-pressed="true">
             <span class="vo-face char-wrap" id="voFaceMale" data-char="male" aria-hidden="true"></span>
-            <span class="vo-t"><span class="vo-title">남성 임원</span><span class="vo-desc">피키 코치 · 카리스마</span></span>
+            <span class="vo-t"><span class="vo-title">남성 임원</span><span class="vo-desc">정장 남성 면접관 · 카리스마</span></span>
           </button>
           <button type="button" class="voice-opt" data-voice="female" aria-pressed="false">
             <span class="vo-face char-wrap" id="voFaceFemale" data-char="female" aria-hidden="true"></span>
-            <span class="vo-t"><span class="vo-title">여성 임원</span><span class="vo-desc">피키 코치 · 프로페셔널</span></span>
+            <span class="vo-t"><span class="vo-title">여성 임원</span><span class="vo-desc">정장 여성 면접관 · 프로페셔널</span></span>
           </button>
         </div>
-        <p class="hf-tip" style="margin-top:6px">선택한 성별에 맞춰 <b>AI 코치 피키</b>의 임원 면접관 목소리가 바뀌어요.</p>
+        <p class="hf-tip" style="margin-top:6px">선택한 성별에 맞춰 <b>정장 임원 면접관</b>이 질문을 음성으로 읽어드려요.</p>
 
         <details class="qs-more">
           <summary>면접관 유형 · 경력 한 줄 <b id="personaNow">대기업 신입 면접관</b></summary>
@@ -158,6 +136,28 @@
         </details>
 
         <p class="fine">체험용 프로토타입입니다. 실제 기업의 합격 여부를 예측하지 않으며, 답변은 이 화면 안에서만 사용됩니다.</p>
+      </section>
+
+      <!-- ══ v1.4 스페셜 · 경력직·임원 실전 면접 (Peter Bang Executive Guide) — 일반 모의면접 시작 카드 아래 ══ -->
+      <section class="exec-hero" id="execHero" aria-labelledby="execHeroTitle" aria-label="👔 스페셜 · 경력직·임원 실전 면접 (Peter Bang Executive Guide)">
+        <div class="exec-hero-aura" aria-hidden="true"></div>
+        <div class="exec-hero-top">
+          <span class="exec-badge"><span class="eb-lamp" aria-hidden="true"></span>👔 스페셜</span>
+          <span class="exec-menu">Peter Bang Executive Guide · 한·영</span>
+        </div>
+        <h2 class="exec-hero-title" id="execHeroTitle">경력직·임원 실전 면접</h2>
+        <p class="exec-hero-sub"><b>20년+ C-Level 서치 노하우</b>를 담은 <b class="eh-brand">Peter Bang Executive Guide</b>. 면접관 의도·전략부터 90일 가설·역질문까지 — <b>클릭 한 번</b>으로 바로 실전 코칭.</p>
+        <div class="exec-hero-actions">
+          <button type="button" class="btn exec-btn-main" id="btnExecStartKo">👔 한국어로 바로 시작 →</button>
+          <button type="button" class="btn exec-btn-ghost" id="btnExecStartEn">🇺🇸 English</button>
+          <button type="button" class="btn exec-btn-ghost" id="btnExecGuide">📋 13·30 문항 · 체크리스트</button>
+        </div>
+        <div class="exec-hero-stats" aria-hidden="true">
+          <span><b>13</b> 핵심 + 루브릭</span>
+          <span><b>30</b> 심화 질문</span>
+          <span><b>BSPE</b> 4축 · 90일</span>
+          <span><b>10</b> 체크리스트</span>
+        </div>
       </section>
 
       <div class="open-grid">
@@ -550,14 +550,14 @@
         </div>
       </div>
       <p class="fine" style="margin:0 0 10px">💬 <b>피키를 탭하면</b> 바로 말 걸 수 있어요 — 내가 한 말이 말풍선에 실시간으로 보이고, 피키가 대답하며 해당 화면으로 이동해요. 아래 명령 칩을 탭해 체험할 수도 있어요.</p>
-      <div class="char-pick" id="charPick" role="group" aria-label="면접픽 AI 코치 피키 목소리 선택">
+      <div class="char-pick" id="charPick" role="group" aria-label="임원 면접관 목소리 선택">
         <button type="button" class="char-opt" data-char="male" aria-pressed="true">
           <span class="co-face char-wrap" data-char="male" aria-hidden="true"></span>
-          <span class="co-t"><b>남성 임원 목소리</b><em>피키 코치 · 카리스마</em></span>
+          <span class="co-t"><b>남성 임원 목소리</b><em>정장 남성 면접관 · 카리스마</em></span>
         </button>
         <button type="button" class="char-opt" data-char="female" aria-pressed="false">
           <span class="co-face char-wrap" data-char="female" aria-hidden="true"></span>
-          <span class="co-t"><b>여성 임원 목소리</b><em>피키 코치 · 프로</em></span>
+          <span class="co-t"><b>여성 임원 목소리</b><em>정장 여성 면접관 · 프로페셔널</em></span>
         </button>
       </div>
       <div class="rb-toggles">
