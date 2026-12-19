@@ -93,6 +93,8 @@ b,strong{font-weight:800}
   font-family:var(--font-display); font-weight:400; font-size:27px; line-height:1;
   letter-spacing:-.02em; padding-top:1px;
 }
+.wordmark .wm-mascot{flex:none; width:30px; height:30px; border-radius:50%; overflow:hidden; background:#F2ECE0; border:1.5px solid var(--ink); display:inline-flex; align-items:center; justify-content:center}
+.wordmark .wm-mascot img{width:108%; height:108%; object-fit:contain; display:block; margin-top:1px}
 .wordmark .on{
   display:inline-flex; align-items:center; justify-content:center;
   font-family:var(--font-num); font-weight:800; font-size:12.5px; letter-spacing:.05em; line-height:1;
@@ -816,12 +818,16 @@ input[type=range]{display:block; width:100%; height:40px; margin:0; accent-color
 .robot-btn[data-mood="speaking"]{border-color:var(--signal)}
 .robot-btn[data-mood="feedback"]{border-color:var(--signal); box-shadow:0 0 0 4px rgba(255,90,31,.18), 0 4px 0 var(--ink)}
 
-/* ── 정장 입은 AI 비서 캐릭터 (남성 / 여성) + 상태 애니메이션 ── */
+/* ── 면접픽 AI 코치 캐릭터 '피키(PICKY)' — v1.4.6 교체 + 상태 애니메이션 ── */
 .char-wrap{display:block}
-.char-wrap .char{display:none}
+.char-wrap .char{display:none; width:100%; height:100%; border-radius:50%; overflow:hidden; background:#F2ECE0}
 .char-wrap[data-char="male"] .char[data-char="male"],
 .char-wrap[data-char="female"] .char[data-char="female"]{display:block}
 .char-wrap svg{display:block; width:100%; height:100%}
+.picky-art{display:block; width:100%; height:100%; border-radius:50%; overflow:hidden; background:#F2ECE0; transform-origin:50% 100%}
+.picky-img{display:block; width:100%; height:100%; object-fit:cover; object-position:50% 42%; pointer-events:none; -webkit-user-drag:none; user-select:none; -webkit-user-select:none}
+/* 작은 원형 얼굴(목소리 선택·캐릭터 선택 칩)은 머리 중심으로 살짝 확대 */
+.co-face .picky-img, .vo-face .picky-img{object-position:50% 20%; transform:scale(1.28); transform-origin:50% 18%}
 .ch-bob{transform-origin:60px 120px; animation:chBob 3.6s ease-in-out infinite}
 @keyframes chBob{0%,100%{transform:translateY(0)} 50%{transform:translateY(-1.6px)}}
 .ch-eyes{transform-origin:60px 52px; animation:chBlink 4.4s infinite}
@@ -839,6 +845,14 @@ input[type=range]{display:block; width:100%; height:40px; margin:0; accent-color
 [data-mood="feedback"] .ch-spark{opacity:1; animation:chSpark .9s ease-in-out infinite; transform-origin:92px 30px}
 @keyframes chSpark{0%,100%{transform:scale(.8); opacity:.55} 50%{transform:scale(1.18); opacity:1}}
 [data-mood="paused"] .char svg{filter:saturate(.45)}
+/* 피키(PICKY) 이미지 상태 애니메이션 */
+[data-mood="listening"] .picky-art, [data-mood="answering"] .picky-art{animation:pickyTilt 1.8s ease-in-out infinite}
+@keyframes pickyTilt{0%,100%{transform:rotate(0)} 50%{transform:rotate(-3deg)}}
+[data-mood="speaking"] .picky-art{animation:pickyTalk .3s ease-in-out infinite alternate}
+@keyframes pickyTalk{from{transform:scale(1)} to{transform:scale(1.035) translateY(-1px)}}
+[data-mood="feedback"] .picky-art{animation:pickyCheer .85s ease-in-out infinite}
+@keyframes pickyCheer{0%,100%{transform:scale(1) rotate(0)} 50%{transform:scale(1.05) rotate(-2.5deg)}}
+[data-mood="paused"] .picky-img{filter:saturate(.45)}
 .robot-state{position:absolute; bottom:-6px; left:50%; transform:translateX(-50%); padding:2px 7px; border-radius:999px; background:var(--ink); color:var(--ground); font-size:9.5px; font-weight:800; letter-spacing:.01em; white-space:nowrap}
 
 /* AI 로봇 시트 */
@@ -1031,6 +1045,7 @@ body{
   transform:rotate(-8deg);
 }
 .hero-seal .hs-ring{position:absolute; inset:-7px; border-radius:50%; border:1px dashed rgba(255,190,120,.55); animation:sealSpin 26s linear infinite}
+.hero-seal .hs-mascot{position:relative; z-index:1; width:88%; height:88%; object-fit:contain; display:block; filter:drop-shadow(0 3px 5px rgba(0,0,0,.45)); transform:rotate(8deg)}
 @keyframes sealSpin{to{transform:rotate(360deg)}}
 .hero-seal b{font-family:var(--font-num); font-weight:800; font-size:24px; line-height:1; letter-spacing:.06em; color:#FF9A4D}
 .hero-seal em{font-style:normal; font-size:10px; font-weight:800; letter-spacing:.04em; color:rgba(245,238,226,.8); margin-top:2px}

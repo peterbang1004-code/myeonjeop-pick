@@ -4442,7 +4442,7 @@ function setRobotMood(mood){
   const m = mood || 'idle';
   const btn = $('#robotBtn'); if (btn) btn.dataset.mood = m;
   const st = $('#robotState');
-  if (st) st.textContent = ({ idle:'AI 비서', listening:'듣는 중', answering:'답변 듣기', speaking:'말하는 중', feedback:'피드백', paused:'멈춤' })[m] || 'AI 비서';
+  if (st) st.textContent = ({ idle:'피키', listening:'듣는 중', answering:'답변 듣기', speaking:'말하는 중', feedback:'피드백', paused:'멈춤' })[m] || '피키';
   const ss = $('#robotSheetStatus');
   if (ss) ss.textContent = ({
     idle: robotListenOn ? '대기 중 — “항상 듣기”가 켜져 있어 말로 명령할 수 있어요.' : '대기 중 · “항상 듣기”를 켜면 말로 명령할 수 있어요.',
@@ -4616,7 +4616,7 @@ function releaseRecForRobotOneShot(){
 function showRobotNoSpeechBubble(){
   /* SpeechRec 미지원 브라우저: 말풍선에 즉시 이유를 띄운다 (삼성 인터넷 → Chrome 안내) */
   clearTimeout(robotOneShotLingerTimer); robotOneShotLingerTimer = null;
-  robotListenBubble(true, '', NO_SPEECH_ROBOT_MSG, '🤖 AI 비서');
+  robotListenBubble(true, '', NO_SPEECH_ROBOT_MSG, '🦉 피키');
   toast(NO_SPEECH_ROBOT_MSG);
   setRobotMood('idle');
   robotOneShotLingerTimer = setTimeout(() => {
@@ -4776,7 +4776,7 @@ function handleRobotOneShotText(text){
       if (onb.kind === 'cancel'){
         try { TTS.cancel(); } catch(e){}
         try { setRobotMood('idle'); } catch(e){}
-        robotListenBubble(true, '', '알겠어요. 준비되면 다시 불러 주세요.', '🤖 AI 비서');
+        robotListenBubble(true, '', '알겠어요. 준비되면 다시 불러 주세요.', '🦉 피키');
         return true;
       }
       if (onb.cmd) cmd = onb.cmd;
@@ -4798,7 +4798,7 @@ function finishRobotOneShot(reason, code){
   clearTimeout(robotOneShotTimer); robotOneShotTimer = null;
   clearTimeout(robotOneShotStartTimer); robotOneShotStartTimer = null;
   try { if (robotOneShotSR){ robotOneShotSR.onresult = null; robotOneShotSR.onend = null; robotOneShotSR.onerror = null; robotOneShotSR.abort(); } } catch(e){}
-  robotListenBubble(true, '', msg, '🤖 AI 비서');
+  robotListenBubble(true, '', msg, '🦉 피키');
   setRobotMood('idle');
   clearTimeout(robotOneShotLingerTimer);
   robotOneShotLingerTimer = setTimeout(() => {
@@ -4941,84 +4941,12 @@ function replayMyAnswerNow(){
   Robot.say('아직 다시 들려드릴 내 답변 음성이 없어요. 🎤 버튼으로 말해서 답하면 내 목소리를 다시 들을 수 있어요.');
 }
 
-/* ── ② 정장 입은 AI 비서 캐릭터 (남성 / 여성) — 상태별 애니메이션 ── */
-/* ── ② 정장 입은 AI 비서 캐릭터 2종 (남성 / 여성) — 인라인 SVG + CSS 애니메이션 ── */
+/* ── ② 면접픽 AI 코치 캐릭터 '피키(PICKY)' — v1.4.6: 정장 남/여 아바타 → 피키 일러스트 교체 ── */
+/* 기존 남/여 슬롯(char-wrap data-char)과 목소리 성별 선택 동기화는 그대로 유지하고, 두 슬롯 모두 피키 아트를 보여줍니다 */
+const PICKY_ART = '<span class="picky-art ch-bob"><img class="picky-img" src="assets/picky-coach.png" alt="" draggable="false" decoding="async"></span>';
 const CHAR_SVG = {
-  male: `<svg viewBox="0 0 120 120" role="img" aria-label="남성 정장 AI 비서">
-  <circle cx="60" cy="60" r="58" fill="#F2ECE0"/>
-  <circle cx="60" cy="42" r="34" fill="#FFE9D6" opacity=".7"/>
-  <g class="ch-bob">
-    <path d="M8 128 C11 101 27 87 45 81 L60 101 L75 81 C93 87 109 101 112 128 Z" fill="#1B2434"/>
-    <path d="M45 81 L60 101 L75 81 C68 77 52 77 45 81 Z" fill="#F8F6F0"/>
-    <path d="M45 81 L60 101 L51 88 L45.5 83.5 Z" fill="#131A27"/>
-    <path d="M75 81 L60 101 L69 88 L74.5 83.5 Z" fill="#131A27"/>
-    <path d="M56.3 85.5 L63.7 85.5 L65.5 112 L60 119 L54.5 112 Z" fill="#FF5A1F"/>
-    <path d="M56.3 85.5 L63.7 85.5 L62.2 92 L57.8 92 Z" fill="#DE4711"/>
-    <path d="M52.5 68 h15 v11 c-4.5 3.2 -10.5 3.2 -15 0 Z" fill="#E8BC96"/>
-    <ellipse cx="60" cy="50" rx="19" ry="21" fill="#F6D2B3"/>
-    <circle cx="41" cy="53" r="4.2" fill="#E8BC96"/>
-    <circle cx="79" cy="53" r="4.2" fill="#E8BC96"/>
-    <path d="M40.5 49 C40.5 31 50 23.5 60 23.5 C70.5 23.5 79.5 31 79.5 49 C77 39.5 70 34 60 34 C51 34 44.5 39.5 40.5 49 Z" fill="#1A1B20"/>
-    <path d="M47.5 44.6 Q51.5 42.8 55.5 44.4" stroke="#1A1B20" stroke-width="1.8" fill="none" stroke-linecap="round"/>
-    <path d="M64.5 44.4 Q68.5 42.8 72.5 44.6" stroke="#1A1B20" stroke-width="1.8" fill="none" stroke-linecap="round"/>
-    <g class="ch-eyes">
-      <ellipse cx="52" cy="52" rx="2.5" ry="3.1" fill="#1A1B20"/>
-      <ellipse cx="68" cy="52" rx="2.5" ry="3.1" fill="#1A1B20"/>
-      <circle cx="52.9" cy="51" r=".8" fill="#fff"/><circle cx="68.9" cy="51" r=".8" fill="#fff"/>
-    </g>
-    <path d="M59.4 55.5 q1.6 2.8 0 4.4" stroke="#D79C79" stroke-width="1.5" fill="none" stroke-linecap="round"/>
-    <path class="ch-mouth ch-mouth-idle" d="M54 63.4 Q60 67.4 66 63.4" stroke="#9A5540" stroke-width="2" fill="none" stroke-linecap="round"/>
-    <ellipse class="ch-mouth-talk" cx="60" cy="64.6" rx="3.6" ry="2.5" fill="#8A4634"/>
-    <path d="M79 52 C84 60 77 67.5 67.5 69" stroke="#1A1B20" stroke-width="1.7" fill="none" stroke-linecap="round"/>
-    <circle cx="66.6" cy="69.1" r="2.1" fill="#FF5A1F"/>
-  </g>
-  <g class="ch-sound" fill="none" stroke="#FF5A1F" stroke-width="2.4" stroke-linecap="round">
-    <path d="M90 34 a12 12 0 0 1 0 18"/>
-    <path d="M95 29 a19 19 0 0 1 0 28"/>
-  </g>
-  <g class="ch-spark" fill="#FF5A1F">
-    <path d="M96 22 l2.2 5.3 5.3 2.2 -5.3 2.2 -2.2 5.3 -2.2 -5.3 -5.3 -2.2 5.3 -2.2 z"/>
-  </g>
-</svg>`,
-  female: `<svg viewBox="0 0 120 120" role="img" aria-label="여성 정장 AI 비서">
-  <circle cx="60" cy="60" r="58" fill="#F2ECE0"/>
-  <circle cx="60" cy="42" r="34" fill="#FFE3D2" opacity=".7"/>
-  <g class="ch-bob">
-    <path d="M35 70 C31 37 45 19 60 19 C75 19 89 37 85 70 C84 78 79 83 73 81 L73 56 L47 56 L47 81 C41 83 36 78 35 70 Z" fill="#2B211E"/>
-    <path d="M8 128 C11 101 27 87 45 81 L60 101 L75 81 C93 87 109 101 112 128 Z" fill="#222A3B"/>
-    <path d="M45 81 L60 101 L75 81 C68 77 52 77 45 81 Z" fill="#F8F6F0"/>
-    <path d="M45 81 L60 101 L52 89 L46 84 Z" fill="#171D2B"/>
-    <path d="M75 81 L60 101 L68 89 L74 84 Z" fill="#171D2B"/>
-    <path d="M54 87.5 Q60 94.5 66 87.5" stroke="#FF5A1F" stroke-width="1.6" fill="none" stroke-linecap="round"/>
-    <circle cx="60" cy="93.6" r="1.9" fill="#FF5A1F"/>
-    <path d="M53.5 68 h13 v11 c-4 3 -9 3 -13 0 Z" fill="#E9BD97"/>
-    <ellipse cx="60" cy="50" rx="18.5" ry="20.5" fill="#F8D5B7"/>
-    <circle cx="41.5" cy="54" r="3.6" fill="#E9BD97"/><circle cx="78.5" cy="54" r="3.6" fill="#E9BD97"/>
-    <circle cx="41.5" cy="58.5" r="1.7" fill="#FF5A1F"/><circle cx="78.5" cy="58.5" r="1.7" fill="#FF5A1F"/>
-    <path d="M41 48 C42 30 52 23 60 23 C70 23 79.5 31 79 48 C75 40 69.5 36.5 60 36.5 C51 36.5 44.5 40.5 41 48 Z" fill="#2B211E"/>
-    <path d="M41 46 C38.5 55 39 66 43 74 C42 62 43 54 45 48 Z" fill="#2B211E"/>
-    <path d="M79 46 C81.5 55 81 66 77 74 C78 62 77 54 75 48 Z" fill="#2B211E"/>
-    <path d="M47.5 44.6 Q51.5 43 55.5 44.4" stroke="#2B211E" stroke-width="1.6" fill="none" stroke-linecap="round"/>
-    <path d="M64.5 44.4 Q68.5 43 72.5 44.6" stroke="#2B211E" stroke-width="1.6" fill="none" stroke-linecap="round"/>
-    <g class="ch-eyes">
-      <ellipse cx="52" cy="52" rx="2.5" ry="3.1" fill="#1F1714"/>
-      <ellipse cx="68" cy="52" rx="2.5" ry="3.1" fill="#1F1714"/>
-      <circle cx="52.9" cy="51" r=".8" fill="#fff"/><circle cx="68.9" cy="51" r=".8" fill="#fff"/>
-    </g>
-    <path d="M59.4 55.5 q1.5 2.7 0 4.3" stroke="#D79C79" stroke-width="1.4" fill="none" stroke-linecap="round"/>
-    <path class="ch-mouth ch-mouth-idle" d="M54.5 63.6 Q60 67.2 65.5 63.6" stroke="#B4534B" stroke-width="2" fill="none" stroke-linecap="round"/>
-    <ellipse class="ch-mouth-talk" cx="60" cy="64.6" rx="3.2" ry="2.3" fill="#9A463E"/>
-    <path d="M78.5 52 C82 59 76 66 67 68" stroke="#1A1B20" stroke-width="1.6" fill="none" stroke-linecap="round"/>
-    <circle cx="66.2" cy="68" r="1.9" fill="#FF5A1F"/>
-  </g>
-  <g class="ch-sound" fill="none" stroke="#FF5A1F" stroke-width="2.4" stroke-linecap="round">
-    <path d="M90 34 a12 12 0 0 1 0 18"/>
-    <path d="M95 29 a19 19 0 0 1 0 28"/>
-  </g>
-  <g class="ch-spark" fill="#FF5A1F">
-    <path d="M96 22 l2.2 5.3 5.3 2.2 -5.3 2.2 -2.2 5.3 -2.2 -5.3 -5.3 -2.2 5.3 -2.2 z"/>
-  </g>
-</svg>`
+  male: PICKY_ART,
+  female: PICKY_ART
 };
 
 let assistantChar = 'male';
@@ -5029,7 +4957,7 @@ function setAssistantChar(g, silent){
   LS.set('myeonjeopon.web.char', g);
   ['#dockChar', '#sheetAvatar', '#welcomeChar'].forEach(sel => { const el = $(sel); if (el) el.dataset.char = g; });
   $$('#charPick .char-opt').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.char === g)));
-  if (!silent) toast(g === 'female' ? '👩 여성 정장 AI 비서로 바꿨어요.' : '👨 남성 정장 AI 비서로 바꿨어요.');
+  if (!silent) toast(g === 'female' ? '👩 여성 임원 목소리로 바꿨어요.' : '👨 남성 임원 목소리로 바꿨어요.');
 }
 
 /* ── ③ 토글 · 설정 도우미 ── */
@@ -5052,8 +4980,8 @@ function setVoiceGender(g){
   renderVoicePick();
   setAssistantChar(g, true);
   const note = $('#raNote'); if (note) note.textContent = VOICE_LABEL[voiceGender] + (ai.lang === 'en' ? ' · English voice' : ' 목소리');
-  toast(g === 'female' ? '👩 여성 임원 목소리 · 여성 정장 비서로 바꿨어요.' : '👨 남성 임원 목소리 · 남성 정장 비서로 바꿨어요.');
-  Robot.say(g === 'female' ? '여성 임원 목소리와 여성 비서로 바꿨어요.' : '남성 임원 목소리와 남성 비서로 바꿨어요.', { speak: robotVoiceTurn });
+  toast(g === 'female' ? '👩 여성 임원 목소리로 바꿨어요.' : '👨 남성 임원 목소리로 바꿨어요.');
+  Robot.say(g === 'female' ? '여성 임원 목소리로 바꿨어요.' : '남성 임원 목소리로 바꿨어요.', { speak: robotVoiceTurn });
 }
 function setInterviewLang(lang, silent){
   if (lang !== 'ko' && lang !== 'en') return;
@@ -5174,7 +5102,7 @@ function initWeb(){
     if (e.target.closest && e.target.closest('#ovRobot [data-close]')) setTimeout(() => { try { syncRobotListen(); } catch(err){} }, 0);
   });
 
-  /* 정장 AI 비서 캐릭터 2종 주입 + 성별 선택 동기화 */
+  /* AI 코치 피키 아트 주입 + 목소리 성별 선택 동기화 */
   if (!LS.get('myeonjeopon.web.char')) assistantChar = voiceGender === 'female' ? 'female' : 'male';
   const charHTML = '<span class="char" data-char="male">' + CHAR_SVG.male + '</span><span class="char" data-char="female">' + CHAR_SVG.female + '</span>';
   $$('.char-wrap').forEach(el => {
@@ -5232,7 +5160,7 @@ function initWeb(){
   } catch(e){}
   /* 진단·테스트용 훅 */
   window.MO = {
-    version: '1.4.5',
+    version: '1.4.6',
     parseRobotCommand, silenceDecision, handleRobotChip, robotHear, toggleAnswerAudio, setAssistantChar,
     ttsMaxMs, shortVoiceLine, coachVoiceLine, REC_LIMITS, FLOW_DELAYS, ROOM_CMD_STABILIZE_MS,
     looseRoomCommand, coachOnboardingTurn, welcomeState,
@@ -6117,7 +6045,7 @@ function bindExecHero(){
    · 모바일 Chrome/Safari 정책으로 자동 재생·마이크가 막히면:
      화면 아무 곳이나 한 번 터치 → 인사 음성 + 마이크 ON → 들은 말로 면접 화면 이동
    ═══════════════════════════════════════════════════════════════════════ */
-const WELCOME_GREET = '안녕하세요! 면접픽 AI 코치입니다. 오늘 어떤 면접을 연습해 볼까요? 경력직·임원 면접이나 원하시는 직무를 편하게 말씀해 주세요.';
+const WELCOME_GREET = '안녕하세요! 면접픽 AI 코치 피키입니다. 오늘 어떤 면접을 연습해 볼까요? 경력직·임원 면접이나 원하시는 직무를 편하게 말씀해 주세요.';
 const WELCOME_HINT_TAP = '👆 화면을 한 번만 누르면 AI 코치가 바로 인사하고 말로 대화가 이어져요';
 
 let autoListenArmed = true; /* initWeb 에서 저장값으로 초기화 · 첫 탭에 ‘항상 듣기’ 자동 ON */
@@ -6311,7 +6239,7 @@ const Welcome = {
     this.open = true; this.dismissed = false; this.phase = 'idle'; this.tapped = false; this.autoTried = false;
     this.attempts = 0; this.interim = ''; this.finalText = '';
     resetWelcomeState();
-    const wm = $('#welcomeMsg'); if (wm) wm.textContent = WELCOME_GREET.replace(/^안녕하세요! 면접픽 AI 코치입니다\.\s*/, '');
+    const wm = $('#welcomeMsg'); if (wm) wm.textContent = WELCOME_GREET.replace(/^안녕하세요! 면접픽 AI 코치 피키입니다\.\s*/, '');
     ov.hidden = false;
     document.body.classList.add('welcome-open');
     const wc = $('#welcomeChar'); if (wc) wc.dataset.char = assistantChar;

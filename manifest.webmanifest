@@ -1,7 +1,7 @@
 {
-  "name": "면접픽 · AI 모의면접",
+  "name": "면접픽",
   "short_name": "면접픽",
-  "description": "면접픽 — 말하듯 면접 보고, 정장 입은 AI 비서와 핸즈프리로 면접 연습하고 내 목소리로 다시 듣는 AI 모의면접.",
+  "description": "면접픽 — 말하듯 면접 보고, AI 코치 피키(PICKY)와 핸즈프리로 면접 연습하고 내 목소리로 다시 듣는 AI 모의면접.",
   "lang": "ko",
   "start_url": "./index.html",
   "scope": "./",
