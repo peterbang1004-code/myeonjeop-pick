@@ -46,6 +46,28 @@
         <button type="button" class="lang-opt" data-lang="en" aria-pressed="false"><span class="lf" aria-hidden="true">🇺🇸</span>영어 면접</button>
       </div>
 
+      <!-- ══ v1.4 스페셜 · 경력직·임원 실전 면접 (Peter Bang Executive Guide) — 홈 최상단 ══ -->
+      <section class="exec-hero" id="execHero" aria-labelledby="execHeroTitle" aria-label="👔 스페셜 · 경력직·임원 실전 면접 (Peter Bang Executive Guide)">
+        <div class="exec-hero-aura" aria-hidden="true"></div>
+        <div class="exec-hero-top">
+          <span class="exec-badge"><span class="eb-lamp" aria-hidden="true"></span>👔 스페셜</span>
+          <span class="exec-menu">Peter Bang Executive Guide · 한·영</span>
+        </div>
+        <h2 class="exec-hero-title" id="execHeroTitle">경력직·임원 실전 면접</h2>
+        <p class="exec-hero-sub">방지용 대표의 <b>Peter Bang Executive Guide</b> 그대로 — 핵심 13문항(면접관 의도·답변 전략·주의할 점·답변 예시) + 심화 30문항 + 임원 BSPE 4축·합류 후 90일 가설·추천 역질문 5·직전 체크리스트 10까지. <b>클릭 한 번</b>으로 바로 연습 들어갑니다.</p>
+        <div class="exec-hero-actions">
+          <button type="button" class="btn exec-btn-main" id="btnExecStartKo">👔 한국어로 바로 시작 →</button>
+          <button type="button" class="btn exec-btn-ghost" id="btnExecStartEn">🇺🇸 English</button>
+          <button type="button" class="btn exec-btn-ghost" id="btnExecGuide">📋 13·30 문항 · 체크리스트</button>
+        </div>
+        <div class="exec-hero-stats" aria-hidden="true">
+          <span><b>13</b> 핵심 + 루브릭</span>
+          <span><b>30</b> 심화 질문</span>
+          <span><b>BSPE</b> 4축 · 90일</span>
+          <span><b>10</b> 체크리스트</span>
+        </div>
+      </section>
+
       <section class="hero hero-premium" aria-label="면접픽 히어로 배너">
         <div class="hero-aura" aria-hidden="true"></div>
         <div class="hero-rings" aria-hidden="true"><i></i><i></i><i></i></div>
@@ -176,6 +198,11 @@
         </div>
       </div>
       <div class="room-meta"><b id="roomPersona"></b><span id="roomJob"></span></div>
+      <div class="exec-room-bar" id="execRoomBar" hidden>
+        <span class="erb-badge">👔 스페셜 · 경력직·임원 실전 면접</span>
+        <span class="erb-sub">Peter Bang Executive Guide</span>
+        <button type="button" class="btn btn-ghost btn-sm" id="btnExecGuideRoom">📋 가이드·체크리스트</button>
+      </div>
       <div class="room-audio">
         <button type="button" class="btn btn-ghost btn-sm" id="btnReplay">🔊 질문 음성 듣기</button>
         <button type="button" class="btn btn-ghost btn-sm" id="btnMute" aria-pressed="false">🔇 음소거</button>
@@ -420,6 +447,19 @@
   </div>
 </nav>
 
+<!-- ══ overlay: v1.4 스페셜 · 경력직·임원 실전 면접 가이드 (13·30·BSPE·역질문·체크리스트) ══ -->
+<div class="overlay" id="ovExec" hidden>
+  <div class="sheet exec-sheet" role="dialog" aria-modal="true" aria-labelledby="execSheetTitle">
+    <div class="sheet-head">
+      <h3 class="sheet-title" id="execSheetTitle">👔 스페셜 · 경력직·임원 실전 면접</h3>
+      <button type="button" class="icon-btn" data-close="ovExec" aria-label="닫기">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <div class="sheet-body" id="execSheetBody"></div>
+  </div>
+</div>
+
 <!-- ══ overlay: 기업 브리핑 ══ -->
 <div class="overlay" id="ovCompany" hidden>
   <div class="sheet company-sheet" role="dialog" aria-modal="true" aria-labelledby="companySheetTitle">
@@ -443,6 +483,26 @@
       </button>
     </div>
     <div class="sheet-body" id="lecBody"></div>
+  </div>
+</div>
+
+<!-- ══ v1.4 접속 즉시 AI 코치 환영인사 — 터치 한 번으로 인사 음성 + 마이크 ON → 대화 → 면접 화면 ══ -->
+<div class="welcome-overlay" id="welcomeOverlay" hidden>
+  <div class="welcome-card" role="dialog" aria-modal="true" aria-labelledby="welcomeTitle">
+    <div class="welcome-glow" aria-hidden="true"></div>
+    <div class="welcome-avatar char-wrap" id="welcomeChar" data-char="male" aria-hidden="true"></div>
+    <span class="welcome-kicker"><span class="wk-lamp" aria-hidden="true"></span>면접픽 AI 코치</span>
+    <h2 class="welcome-title" id="welcomeTitle">안녕하세요! 면접픽 AI 코치입니다.</h2>
+    <p class="welcome-msg" id="welcomeMsg">오늘 어떤 면접을 연습해 볼까요? 경력직·임원 면접이나 원하시는 직무를 편하게 말씀해 주세요.</p>
+    <div class="welcome-live" id="welcomeLive" hidden aria-live="polite">
+      <span class="wl-dot" aria-hidden="true"></span><span id="welcomeLiveText"></span>
+    </div>
+    <p class="welcome-status" id="welcomeStatus">👆 화면을 한 번 탭하면 인사 음성과 마이크가 바로 켜져요</p>
+    <div class="welcome-actions">
+      <button type="button" class="btn welcome-btn-primary" id="welcomeExecBtn">👔 경력직·임원 면접 바로 시작</button>
+      <button type="button" class="btn welcome-btn-skip" id="welcomeSkipBtn">직접 고르기</button>
+    </div>
+    <p class="welcome-note">“경력직 면접 시작”, “임원 면접 시작”, “Executive interview” 또는 “마케팅 면접 시작”처럼 말해 보세요.</p>
   </div>
 </div>
 

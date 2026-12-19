@@ -354,6 +354,11 @@ function showAIView(name){
 }
 
 function mainQ(persona, stage, job){
+  if (ai.mode === 'exec'){
+    const arr = ai.execQueue || [];
+    const it = arr[Math.min(stage, Math.max(0, arr.length - 1))];
+    return it ? it.q : '';
+  }
   const c = ai.company || '';
   const table = ai.lang === 'en' ? EN_MAIN_Q : MAIN_Q;
   const base = table[persona];
@@ -374,6 +379,26 @@ function mainQ(persona, stage, job){
 }
 
 function roomHeader(){
+  if (ai.mode === 'exec'){
+    const ex = ai.execQueue || [];
+    const n = Math.max(1, ex.length);
+    const idx = Math.min(n, ai.stage + 1);
+    const exBar = $('#execRoomBar'); if (exBar) exBar.hidden = false;
+    const en = ai.lang === 'en';
+    const setName = ai.execSet === 'deep' ? (en ? 'Deep Dive 30' : '심화 예상 30문항')
+      : ai.execSet === 'bspe' ? (en ? 'BSPE 4 axes · 90-day' : '임원 BSPE 4축 · 90일 가설')
+      : (en ? 'Core 13 · Executive' : '핵심 면접 질문 13');
+    $('#roomPersona').textContent = (en ? '👔 Executive interviewer · Peter Bang Executive Guide · ' : '👔 임원 면접관 · Peter Bang Executive Guide · ') + VOICE_LABEL[voiceGender] + (en ? ' · 🇺🇸 English' : ' 목소리');
+    $('#roomJob').textContent = (en ? '🇺🇸 ' : '') + setName + (ai.job ? ' · ' + ai.job : '');
+    $('#roomStep').textContent = '문항 ' + idx + ' / ' + n;
+    const tailEl = $('#roomTail'); if (tailEl) tailEl.hidden = true;
+    const bar = $('#roomBar');
+    if (bar && bar.children.length !== n) bar.innerHTML = Array.from({ length: n }, () => '<span></span>').join('');
+    $$('#roomBar span').forEach((s, i) => { s.className = i < ai.answers.length ? 'done' : (i === ai.stage && ai.phase === 'answering' ? 'now' : (i === ai.stage ? 'done' : '')); });
+    const cbBtn = $('#btnCompanyBrief'); if (cbBtn) cbBtn.textContent = '🏢 ' + (ai.company || '기업') + ' 브리핑';
+    return;
+  }
+  const exBar = $('#execRoomBar'); if (exBar) exBar.hidden = true;
   const p = PERSONAS[ai.persona];
   $('#roomPersona').textContent = 'AI 면접관 · ' + p.short + (ai.lang === 'en' ? ' · 🇺🇸 영어 면접' : '') + ' · ' + VOICE_LABEL[voiceGender] + ' 목소리';
   const maxQ = Math.max(1, Math.min(20, ai.maxQuestions || 6));
@@ -396,8 +421,11 @@ function addMessage(who, text, isTail){
   const chat = $('#chatLog');
   const wrap = document.createElement('div');
   wrap.className = 'msg ' + (who === 'me' ? 'me' : 'ai');
-  const whoLabel = who === 'me' ? '나' : ('AI 면접관 · ' + PERSONAS[ai.persona].short + (isTail ? ' · 꼬리질문' : ''));
+  const whoLabel = (who === 'me' ? '나' : (ai.mode === 'exec' ? (ai.lang === 'en' ? 'AI interviewer · Peter Bang Executive Guide' : 'AI 임원 면접관 · Peter Bang Executive Guide') : ('AI 면접관 · ' + PERSONAS[ai.persona].short))) + (isTail ? ' · 꼬리질문' : '');
   wrap.innerHTML = `<div class="msg-who">${esc(whoLabel)}</div><div class="bubble">${esc(text)}</div>`;
+  if (who === 'ai' && !isTail && ai.mode === 'exec' && ai.execQueue && ai.execQueue[ai.stage]){
+    wrap.insertAdjacentHTML('beforeend', execRubricHTML(ai.execQueue[ai.stage]));
+  }
   chat.appendChild(wrap);
   setTimeout(() => { wrap.scrollIntoView({ behavior:'smooth', block:'nearest' }); }, 30);
 }
@@ -426,6 +454,8 @@ function startInterview(){
   stopModelAudio();
   ai.lang = interviewLang;
   ai.job = job;
+  ai.mode = 'standard'; ai.execQueue = null; ai.execSet = '';
+  const _exBar = $('#execRoomBar'); if (_exBar) _exBar.hidden = true;
   ai.bg = $('#aiBg').value.trim();
   const _ps = ai._pendingSetup || null;
   ai.company = _ps ? (_ps.company || '') : (ai.nextCompany || '');
@@ -513,6 +543,7 @@ function submitAnswer(){
   const qText = isTail ? ai.pendingTail.text : ai.currentMain;
   const rec = { stage: ai.stage, kind: isTail ? 'tail' : 'main', q: qText, a: val, audioUrl: takeAnswerAudioUrl(), audioSec: takeAnswerAudioSec() };
   if (isTail) rec.tailKey = ai.pendingTail.key;
+  if (ai.mode === 'exec' && ai.execQueue) rec.execItem = ai.execQueue[ai.stage] || null;
   ai.answers.push(rec);
   addMessage('me', val, false);
   ta.value = ''; updateCount();
@@ -520,7 +551,10 @@ function submitAnswer(){
   /* 다음에 이어질 질문 예약: 꼬리질문 → 다음 기본질문 → 리포트 (설정된 문항 수 반영) */
   const maxQ = Math.max(1, ai.maxQuestions || 6);
   let next;
-  if (!isTail){
+  if (ai.mode === 'exec'){
+    const ex = ai.execQueue || [];
+    next = (ai.stage + 1 < ex.length) ? { kind:'main' } : { kind:'report' };
+  } else if (!isTail){
     if (ai.answers.length >= maxQ){
       next = { kind:'report' };
     } else {
@@ -586,10 +620,10 @@ function goNext(){
     ai.stage += 1;
     ai.inTail = false;
     ai.currentMain = mainQ(ai.persona, ai.stage, ai.job);
-    setQuestionAudio(questionAudioSrc('main'));
+    if (ai.mode === 'exec') setQuestionAudio(''); else setQuestionAudio(questionAudioSrc('main'));
     roomHeader();
     addMessage('ai', ai.currentMain, false);
-    playQuestionAudio();
+    if (ai.mode !== 'exec') playQuestionAudio();
     backToAnswering();
     Flow.onQuestionShown();
   } else {
@@ -607,15 +641,17 @@ function renderCoach(rec, next){
   const c = rec.coach;
   const label = next.kind === 'tail' ? '꼬리질문으로'
     : next.kind === 'main' ? '다음 질문으로'
-    : '면접 결과 리포트 보기';
+    : (ai.mode === 'exec' ? '임원 면접 리포트 보기' : '면접 결과 리포트 보기');
   const noteTxt = (ai.lang === 'en' ? '남성 임원 목소리 · 직무명은 ‘this role’로 읽어요' : '남성 임원 목소리 · 직무명은 ‘지원하신 직무’로 읽어요');
-  const modelHasAudio = !(rec.kind === 'tail' && rec.tailKey === 'snip');
+  const modelHasAudio = ai.mode !== 'exec' && !(rec.kind === 'tail' && rec.tailKey === 'snip');
   const modelAudioBlock = modelHasAudio
     ? `<button type="button" class="btn btn-ghost btn-block btn-sm model-audio-btn" data-model-audio aria-pressed="false">
           <span class="ma-ico" aria-hidden="true">🔊</span><span class="ma-label">모범답안 음성 듣기</span>
         </button>
         <p class="model-audio-note">${noteTxt}</p>`
-    : `<p class="model-audio-note">이 꼬리질문은 앞선 문장을 인용해 만든 모범답안이라 음성 대신 글로 확인해요.</p>`;
+    : (ai.mode === 'exec'
+        ? `<p class="model-audio-note">${ai.lang === 'en' ? 'Peter Bang guide examples are shown as text.' : 'Peter Bang 가이드 예시는 글로 확인해요.'}</p>`
+        : `<p class="model-audio-note">이 꼬리질문은 앞선 문장을 인용해 만든 모범답안이라 음성 대신 글로 확인해요.</p>`);
   const sec = document.createElement('section');
   sec.className = 'coach';
   sec.dataset.open = 'true';
@@ -638,8 +674,9 @@ function renderCoach(rec, next){
         <h4>이렇게 바꿔보세요</h4>
         <ul>${c.fix.map(s => `<li>${esc(s)}</li>`).join('')}</ul>
       </div>
+      ${rec.execItem && rec.execItem.pitfalls ? `<p class="coach-guide-pitfall"><b>⚠️ ${ai.lang === 'en' ? 'Guide pitfall' : '가이드 주의할 점'}</b> ${esc(rec.execItem.pitfalls)}</p>` : ''}
       <div class="coach-model">
-        <div class="coach-model-head"><b>100점 모범답변 예시</b><span class="cm-hint">길게 눌러 복사</span></div>
+        <div class="coach-model-head"><b>${c.modelIsGuide ? (ai.lang === 'en' ? 'Peter Bang guide point' : '대표님 가이드 코칭 포인트') : (ai.lang === 'en' ? '100-point model answer' : '100점 모범답변 예시')}</b><span class="cm-hint">길게 눌러 복사</span></div>
         <p>${esc(c.model)}</p>
         ${modelAudioBlock}
       </div>
@@ -838,6 +875,7 @@ $('#roomBack').addEventListener('click', () => {
   stopModelAudio();
   Flow.reset();
   ai.busy = false; ai.inTail = false; ai.stage = 0; ai.answers = []; ai.pendingNext = null; ai.phase = 'answering';
+  ai.mode = 'standard'; ai.execQueue = null; ai.execSet = '';
   micArmed = false;
   const ms = $('#micStatus'); if (ms) ms.hidden = true;
   curAudioSrc = null;
@@ -934,6 +972,7 @@ function modelFor(rec, x){
 }
 
 function buildCoach(rec){
+  if (ai.mode === 'exec') return buildExecCoach(rec);
   const en = ai.lang === 'en';
   const x = analyzeText(rec.a, ai.job, ai.lang);
   const ss = scoreAnswer(x);
@@ -1020,6 +1059,7 @@ function matchInterviewers(job){
 
 function buildReport(setup){
   const en = setup.lang === 'en';
+  const execMode = ai.mode === 'exec';
   const xs = ai.answers.map(a => analyzeText(a.a, setup.job, setup.lang));
   const ss = xs.map(scoreAnswer);
   const n = Math.max(1, ss.length);
@@ -1074,12 +1114,13 @@ function buildReport(setup){
 
   const order = Object.keys(subs).sort((a, b) => subs[b] - subs[a]);
   const top = order[0], weak = order[order.length - 1];
-  const summary = (en ? '영어 면접 · ' : '') + (ai.company ? ai.company + ' ' : '') + setup.job + ' 면접 기준으로 ' + SUB_SUBJ[top] + ' 가장 강하고, ' + SUB_OBJ[weak] + ' 보완하면 준비도가 한 단계 올라갑니다.';
+  const summary = (execMode ? (en ? 'Executive interview · ' : '임원·경력직 면접 · ') : '') + (en ? '영어 면접 · ' : '') + (ai.company ? ai.company + ' ' : '') + setup.job + ' 면접 기준으로 ' + SUB_SUBJ[top] + ' 가장 강하고, ' + SUB_OBJ[weak] + ' 보완하면 준비도가 한 단계 올라갑니다.';
   const grade = total >= 85 ? '매우 좋음' : total >= 70 ? '좋음' : total >= 55 ? '보완 필요' : '기초 다지기';
 
   return {
     persona: setup.persona, job: setup.job, bg: setup.bg || '', lang: setup.lang || 'ko',
     company: ai.company || '', maxQuestions: ai.maxQuestions || 6,
+    mode: execMode ? 'exec' : 'standard', execSet: ai.execSet || '',
     date: todayLabel(), total, grade, summary, subs,
     strengths: strengths.slice(0, 3), gaps: gaps.slice(0, 3),
     matchIds: matchInterviewers(setup.job),
@@ -1107,7 +1148,7 @@ function renderReport(rep){
   const C = 2 * Math.PI * 54;
   const offset = C * (1 - rep.total / 100);
   const qa = rep.qa || [];
-  const pName = PERSONAS[rep.persona] ? PERSONAS[rep.persona].name : 'AI 면접관';
+  const pName = rep.mode === 'exec' ? 'Peter Bang Executive Guide · 임원 면접관' : (PERSONAS[rep.persona] ? PERSONAS[rep.persona].name : 'AI 면접관');
 
   $('#reportWrap').innerHTML = `
     <div class="report-head">
@@ -2053,8 +2094,8 @@ const TTS = {
   speak(text, opt){
     const str = String(text || '');
     const p = new Promise(resolve => {
-      let done = false, started = false, safety = null, noStart = null;
-      const clearTimers = () => { if (safety){ clearTimeout(safety); safety = null; } if (noStart){ clearTimeout(noStart); noStart = null; } };
+      let done = false, started = false, safety = null, noStart = null, startGuard = null;
+      const clearTimers = () => { if (safety){ clearTimeout(safety); safety = null; } if (noStart){ clearTimeout(noStart); noStart = null; } if (startGuard){ clearTimeout(startGuard); startGuard = null; } };
       const fin = (v, cancelSpeech) => {
         if (done) return; done = true;
         clearTimers();
@@ -2079,7 +2120,7 @@ const TTS = {
         if (v) u.voice = v;
         u.rate = lang === 'en' ? 1.0 : 1.02;
         u.pitch = gender === 'female' ? 1.12 : 0.82;
-        u.onstart = () => { started = true; };
+        u.onstart = () => { started = true; if (startGuard){ clearTimeout(startGuard); startGuard = null; } };
         u.onend = () => fin(true);
         u.onerror = () => fin(false);
         this.speaking = true;
@@ -2091,6 +2132,8 @@ const TTS = {
         safety = setTimeout(() => fin(false, true), ttsMaxMs(str));
         /* 안전장치 ② — 음성 목록이 비어 있고 엔진이 말을 시작(onstart)하지도 않은 무음 TTS 환경 */
         if (!this.voices.length) noStart = setTimeout(() => { if (!done && !started) fin(false, true); }, 400);
+        /* 안전장치 ③ (v1.4) — 자동 재생이 브라우저 정책으로 막혀 onstart 가 오지 않을 때 빠르게 포기 */
+        if (opt && opt.startTimeoutMs) startGuard = setTimeout(() => { if (!done && !started) fin(false, true); }, Math.max(120, Number(opt.startTimeoutMs) || 900));
       } catch(e){ fin(false); }
     });
     this._lastPromise = p;
@@ -2259,7 +2302,7 @@ function extractCompany(text, jobMatch){
 const ROBOT_CHAT_RE = /들리|들려|테스트|아아|여보세요|안녕|반가|피터|비서|뭐야|누구|(^|\s)(하이|헬로|hello|hi|hey)(\s|$)/;
 function parseRobotCommand(raw){
   const text = normalizeCmd(raw);
-  const out = { raw: String(raw || ''), text, intent: 'unknown', job: null, jobEn: null, lang: null, persona: null, voice: null, tab: null, count: null, company: null };
+  const out = { raw: String(raw || ''), text, intent: 'unknown', job: null, jobEn: null, lang: null, persona: null, voice: null, tab: null, count: null, company: null, execSet: null };
   if (!text) return out;
   const hasHangul = /[가-힣]/.test(text);
   if (!hasHangul) out.lang = 'en';
@@ -2282,6 +2325,19 @@ function parseRobotCommand(raw){
   if (has(/(여성|여자|female|woman)/)) { out.intent = 'voice'; out.voice = 'female'; return out; }
   if (has(/(남성|남자|\bmale\b|\bman\b)/)) { out.intent = 'voice'; out.voice = 'male'; return out; }
 
+  /* v1.4 스페셜 · 경력직·임원 실전 면접 (Peter Bang Executive Guide) — 일반 ‘면접 시작’보다 먼저 */
+  const execWord = has(/(경력직|경력\s*직|임원\s*면접|임원|executive|experienced|experience\s*hire|스페셜\s*면접|special\s*interview)/);
+  if (execWord && (has(/(면접|interview|가이드|guide|체크리스트|checklist|시작|start|begin|연습|practice)/) || compact === '임원' || compact === '경력직' || compact === 'executive')){
+    if (has(/(가이드|guide|체크리스트|checklist|질문\s*목록|문항\s*목록|목록|리스트)/) && !has(/(시작|start|begin|연습|practice)/)){
+      out.intent = 'execguide';
+      out.lang = has(/(영어|english|in english)/) ? 'en' : (has(/(한국어|한글|korean)/) ? 'ko' : (hasHangul ? null : 'en'));
+      return out;
+    }
+    out.intent = 'special';
+    out.lang = has(/(영어|english|in english)/) ? 'en' : (has(/(한국어|한글|korean)/) ? 'ko' : (hasHangul ? null : 'en'));
+    out.execSet = has(/(심화|deep|30)/) ? 'deep' : has(/(bspe|임원\s*핵심|90일|90\s*day)/) ? 'bspe' : 'core';
+    return out;
+  }
   /* 면접 시작 (회사명 · 문항 수 · 직무 · 언어 · 면접관 유형 추출) */
   const startWord = has(/(시작|시작해|시작해줘|스타트|start|begin|켜줘|틀어|해줘|해봐|go\b)/);
   const interviewWord = has(/(면접|interview|인터뷰)/);
@@ -3341,6 +3397,8 @@ function handleRobotChip(text){
 function executeRobotCommand(cmd, source){
   switch (cmd.intent){
     case 'start': return doRobotStart(cmd);
+    case 'special': return doRobotExecStart(cmd);
+    case 'execguide': return openExecGuide(cmd.lang || interviewLang);
     case 'pause': return Flow.pause();
     case 'resume': return Flow.resume();
     case 'stop': return Flow.stopInterview();
@@ -3539,7 +3597,7 @@ function setAssistantChar(g, silent){
   if (g !== 'male' && g !== 'female') return;
   assistantChar = g;
   LS.set('myeonjeopon.web.char', g);
-  ['#dockChar', '#sheetAvatar'].forEach(sel => { const el = $(sel); if (el) el.dataset.char = g; });
+  ['#dockChar', '#sheetAvatar', '#welcomeChar'].forEach(sel => { const el = $(sel); if (el) el.dataset.char = g; });
   $$('#charPick .char-opt').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.char === g)));
   if (!silent) toast(g === 'female' ? '👩 여성 정장 AI 비서로 바꿨어요.' : '👨 남성 정장 AI 비서로 바꿨어요.');
 }
@@ -3694,16 +3752,18 @@ function initWeb(){
   });
 
   /* 첫 탭에서 AI 비서 '항상 듣기' 자동 켜기 — 키보드 없이 말로만 조작하는 UX */
-  let autoListenArmed = true;
+  autoListenArmed = true;
   try { if (LS.get('myeonjeopon.web.robotAuto') === '0') autoListenArmed = false; } catch(e){}
   document.addEventListener('pointerdown', () => {
     if (!autoListenArmed) return;
+    if (typeof Welcome !== 'undefined' && Welcome.isOpen()) return; /* v1.4: 첫 터치는 환영 인사·대화가 이어받는다 */
     autoListenArmed = false;
     if (!robotListenOn && SpeechRec) setRobotListen(true);
-  }, { once: true, passive: true });
+  }, { passive: true });
 
   setRobotMood('idle');
   try { refreshSpeechRecNotice(); } catch(e){}
+  try { if (typeof Welcome !== 'undefined') Welcome.start(); } catch(e){}
   /* PWA 서비스 워커 (https 또는 localhost 에서만) */
   try {
     if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)){
@@ -3712,7 +3772,7 @@ function initWeb(){
   } catch(e){}
   /* 진단·테스트용 훅 */
   window.MO = {
-    version: '1.3.3',
+    version: '1.4.0',
     parseRobotCommand, silenceDecision, handleRobotChip, robotHear, toggleAnswerAudio, setAssistantChar,
     ttsMaxMs, shortVoiceLine, coachVoiceLine, REC_LIMITS, FLOW_DELAYS,
     startRobotOneShot, stopRobotOneShot,
@@ -3737,11 +3797,14 @@ function initWeb(){
         recSrOnly: !!Rec.srOnly, recHasStream: !!Rec.stream, recHasAnalyser: !!Rec.analyser, isAndroid: IS_ANDROID,
         robotListenRunning: robotSRRunning, robotOneShot: robotOneShotActive,
         srSilenceMs: REC_LIMITS.srSilenceMs,
-        speechRec: !!SpeechRec, ttsSupported: TTS_SUPPORTED, view: $('#aiRoom').hidden === false ? 'room' : ($('#aiReport').hidden === false ? 'report' : ($('#aiAnalyzing').hidden === false ? 'analyzing' : 'home'))
+        speechRec: !!SpeechRec, ttsSupported: TTS_SUPPORTED, view: $('#aiRoom').hidden === false ? 'room' : ($('#aiReport').hidden === false ? 'report' : ($('#aiAnalyzing').hidden === false ? 'analyzing' : 'home')),
+        mode: ai.mode || 'standard', execSet: ai.execSet || '', execCount: (ai.execQueue || []).length, execLang: ai.lang,
+        welcomeOpen: Welcome.isOpen(), welcomePhase: Welcome.phase, welcomeTapped: !!Welcome.tapped
       };
     },
     flow: Flow, rec: Rec, tts: TTS, setHandsFree, setInterviewLang, setVoiceGender, doRobotStart,
-    executeRobotCommand
+    executeRobotCommand, startExecTrack, openExecGuide, buildExecQueue, buildExecCoach, EXEC_GUIDE,
+    welcome: Welcome, WELCOME_GREET
   };
 }
 
@@ -4163,6 +4226,641 @@ function submitLecApply(){
   const lBody = $('#lecBody');
   if (lBody) lBody.addEventListener('click', e => { if (e.target.closest('#btnLecGo')) submitLecApply(); });
 })();
+
+/* ═══════════════════════════════════════════════════════════════════════
+   면접픽 v1.4 — ① 스페셜 · 경력직·임원 실전 면접 (Peter Bang Executive Guide, 한·영)
+   원천: Peter_Bang_Executive_Interview_Guide (KR/EN, 16p)
+   · 핵심 면접 질문 13 (면접관 의도 · 답변 전략 · 답변 예시 · 주의할 점)
+   · 심화 예상 질문 30 (A~E 5개 영역) · 임원 BSPE 4축 + 합류 후 90일 가설
+   · 추천 역질문 5 · 면접 직전 체크리스트 10
+   ② 접속 즉시 AI 코치 환영인사 & 버튼 없이 대화 시작 (Welcome)
+   ═══════════════════════════════════════════════════════════════════════ */
+const EXEC_GUIDE = {"ko":{"meta":{"title":"경력직·임원 실전 면접","guideTitle":"Peter Bang Executive Guide","subtitle":"경력직 · 임원 면접 전략 가이드","author":"방지용 Peter Bang · EVP & Partner, Venture People","coverLine":"이직을 권하기보다 더 나은 선택을 돕습니다.","edition":"Candidate Edition · 면접 준비용 가이드","note":"기존 면접 준비자료를 기반으로 재구성했습니다. 답변 예시는 연습용이며, 실제 경험과 사실에 맞게 바꾸어 사용하세요.","checkTitle":"면접 직전 체크리스트","checkSub":"면접은 준비의 완성도를 확인하는 시간이자, 다음 선택을 위한 대화입니다.","closing":"면접은 여러분의 가치를 나누고, 더 나은 커리어의 가능성을 발견하는 자리입니다."},"prep":{"quote":"좋은 면접은 서로의 기대를 확인하고 함께 만들 수 있는 성과를 찾는 대화입니다.","axes":[{"name":"역량","q":"이 역할을 해낼 수 있는가"},{"name":"동기","q":"왜 지금 이 회사인가"},{"name":"적합성","q":"함께 성과를 낼 수 있는가"}],"prep":[{"title":"회사와 포지션 이해","desc":"사업 모델, 고객, 경쟁 환경, 조직의 핵심 과제와 JD를 파악합니다."},{"title":"나만의 성과 3가지","desc":"성과의 전후 수치, 기간, 관여 범위와 배운 점을 정리합니다."},{"title":"이직 기준의 명확화","desc":"이번 기회에서 원하는 책임, 성장, 문화, 총보상 기준을 생각합니다."}],"star":[{"letter":"S","en":"Situation","desc":"어떤 상황이었나"},{"letter":"T","en":"Task","desc":"무엇을 해결해야 했나"},{"letter":"A","en":"Action","desc":"내가 취한 행동은"},{"letter":"R","en":"Result","desc":"어떤 결과와 교훈을 얻었나"}]},"core":[{"no":1,"q":"자기소개를 부탁드립니다.","qEn":"Tell me about yourself.","intent":"핵심 역량과 커뮤니케이션 능력, 포지션 적합도를 짧은 시간 안에 파악합니다.","strategy":"현재 전문 분야를 한 문장으로 정의하고, 관련 경력과 성과 1~2개를 제시한 뒤 지원 역할에서 만들 가치로 연결합니다. 60~90초를 기준으로 연습하세요.","sample":"저는 B2B SaaS 사업에서 제품 전략과 조직 성장을 이끌어 온 리더입니다. 이전 회사에서는 제품 출시와 고객 유지율 개선을 주도했습니다. 이러한 경험을 바탕으로 귀사의 제품 경쟁력과 지속 가능한 성장에 기여하고 싶습니다.","pitfalls":"연대기식 이력서 낭독, 개인사 중심 설명, 근거 없는 자기평가."},{"no":2,"q":"왜 이직을 고려하고 계십니까?","qEn":"Why are you considering a career move?","intent":"이직의 진짜 동기와 재발할 수 있는 문제, 장기적 몰입 가능성을 확인합니다.","strategy":"현재까지 얻은 경험과 성과 → 변화가 필요한 이유 → 새로운 역할에서 이루고 싶은 목표 순서로 답합니다. 구조조정·퇴사 사유는 사실대로 설명하고, 전 직장이나 상사에 대한 비난을 피합니다.","sample":"현재 조직에서 신규 사업을 안착시키며 많은 경험을 쌓았습니다. 이제는 사업 전략부터 실행까지 더 넓은 책임을 맡고 싶습니다. 이번 포지션은 그동안 축적한 역량을 더 큰 문제 해결에 활용할 수 있다는 점에서 관심을 갖게 되었습니다.","pitfalls":"퇴사 사유를 바꾸거나 숨기기, 갈등을 감정적으로 묘사하기, 보상만 강조하기."},{"no":3,"q":"우리 회사에 지원한 이유는 무엇입니까?","qEn":"Why do you want to work here?","intent":"회사와 역할을 얼마나 이해했는지, 지원 동기가 구체적인지 살펴봅니다.","strategy":"공개 자료를 바탕으로 회사의 제품·고객·성장 과제를 조사하세요. 관심을 갖게 된 사실 한 가지, 본인의 관련 경험, 기여하고 싶은 방향을 연결합니다. 확인되지 않은 내용은 질문으로 남겨 둡니다.","sample":"귀사가 기존 고객 기반을 바탕으로 새로운 시장을 확장하고 있다는 점에 주목했습니다. 저도 시장 진입 전략과 사업 개발을 경험했기에 그 과정에 기여할 수 있다고 생각합니다. 특히 확장 과정에서 가장 우선하는 과제를 이해하고 싶습니다.","pitfalls":"성장 가능성이 좋아서라는 막연한 답변, 확인되지 않은 정보 단정, 형식적인 칭찬."},{"no":4,"q":"왜 당신이 적임자라고 생각하십니까?","qEn":"Why should we hire you?","intent":"후보자의 역량이 회사의 필요와 맞닿아 있으며 실제 성과로 증명되는지 확인합니다.","strategy":"핵심 요구사항 2~3개를 먼저 정리한 후 각각에 대응하는 성과와 자기 기여를 제시하세요. 회사의 과제를 충분히 파악하지 못했다면 가정임을 밝히고 확인합니다.","sample":"이 역할에 필요한 것은 성장 전략 수립과 실행력이라고 이해했습니다. 저는 이전 조직에서 영업 프로세스를 재설계하고 팀과 함께 매출을 개선한 경험이 있습니다. 그 경험을 귀사의 상황에 맞춰 적용하겠습니다.","pitfalls":"다른 후보자와 비교하거나 자신이 무조건 최고라고 주장하기, 회사에 대한 근거 없는 문제 지적."},{"no":5,"q":"가장 의미 있는 성과는 무엇입니까?","qEn":"What are your key achievements?","intent":"역량의 객관적 증거, 문제 해결 과정과 개인이 실제로 기여한 범위를 확인합니다.","strategy":"STAR(상황·과제·행동·결과)로 사례를 2~3개 준비하세요. 결과는 기간, 기준, 측정 방식과 함께 수치화하되 기밀 정보는 공개하지 않습니다. 팀 성과와 본인의 역할을 구분합니다.","sample":"전환율이 정체된 상황에서 저는 고객 여정을 분석하고 개선 과제를 우선순위화했습니다. 개발·영업과 함께 실험을 운영해 6개월간 전환율을 15% 상대 개선했습니다. 이후 이 실험 체계를 다른 팀에도 확산했습니다.","pitfalls":"성과 숫자만 나열, 팀 성과를 개인 성과처럼 포장, 검증 불가능한 수치 제시."},{"no":6,"q":"본인의 강점은 무엇입니까?","qEn":"What are your strengths?","intent":"직무 성과를 만들어 낼 핵심 역량과 자신에 대한 이해도를 평가합니다.","strategy":"직무와 직접 관련된 강점 2개를 고르고, 각 강점이 발휘된 사례를 연결합니다. 성실함·책임감 같은 성향도 구체적 행동으로 보여 주세요.","sample":"저의 강점은 복잡한 문제의 구조를 잡는 능력과 이해관계자를 움직이는 실행력입니다. 이전 프로젝트에서 고객 이탈의 원인을 데이터로 분류하고, 조직별 책임과 우선순위를 정해 개선안을 실행했습니다.","pitfalls":"형용사만 반복하거나 모든 분야를 잘한다고 답하기."},{"no":7,"q":"개선하고 싶은 약점은 무엇입니까?","qEn":"What are your areas for development?","intent":"자기 인식, 피드백 수용력, 개선을 실제 행동으로 옮기는지 살펴봅니다.","strategy":"사실에 기반한 개선 과제를 하나 선정하세요. 구체적 영향 → 바꾼 행동 → 개선 결과 순서로 말합니다. 핵심 직무에 중대한 약점이라면 숨기지 말고 보완 가능성을 현실적으로 설명합니다.","sample":"과거에는 완성도를 높이기 위해 의사결정을 늦추는 경향이 있었습니다. 지금은 결정의 가역성과 영향도를 구분하고, 필요한 데이터와 마감 시점을 먼저 합의합니다. 덕분에 의사결정 속도가 개선되었습니다.","pitfalls":"완벽주의를 장점처럼 포장하기, 약점이 없다고 답하기, 타인에게 책임 돌리기."},{"no":8,"q":"경력 공백 기간에는 무엇을 하셨습니까?","qEn":"How did you spend your career break?","intent":"경력 전환의 배경, 공백 중 준비, 현재 업무에 몰입할 수 있는 상태인지 확인합니다.","strategy":"공백의 이유를 필요한 범위에서 사실대로 전달하고, 그 기간의 의미와 배운 점, 현재의 준비 상태를 설명합니다. 개인적 사정이나 건강 정보는 필요한 정도만 공유해도 됩니다.","sample":"이전 프로젝트를 마친 뒤 다음 커리어의 방향을 재정비하는 시간을 가졌습니다. 그 기간 동안 관련 산업 동향을 학습하고 전문성을 보완했습니다. 현재는 제 경험을 가장 잘 활용할 수 있는 역할을 찾고 있습니다.","pitfalls":"공백을 숨기거나 경험을 만들어내기, 지나친 개인사 설명, 초조함 드러내기."},{"no":9,"q":"팀으로 일하는 방식은 어떻습니까?","qEn":"How do you work with a team?","intent":"협업 능력, 독립적 판단, 목표를 향한 책임감과 갈등 관리 역량을 확인합니다.","strategy":"공동 목표를 어떻게 설정하고 역할을 나누었는지, 의견 차이를 어떻게 풀었는지 설명합니다. 개인의 전문성이 팀 성과로 이어진 실제 사례를 제시하세요.","sample":"저는 각자의 전문성과 책임을 존중하되 목표와 판단 기준은 함께 맞추는 편입니다. 제품 출시 때 개발과 영업의 요구가 충돌했지만 고객 영향과 일정에 따라 우선순위를 합의해 출시에 성공했습니다.","pitfalls":"나는 혼자 하는 일이 더 편하다는 답변, 팀 갈등의 책임을 다른 부서에 돌리기."},{"no":10,"q":"이전 상사와의 관계는 어떠했습니까?","qEn":"How was your relationship with your previous manager?","intent":"업무 관계를 관리하는 방식, 성숙함과 상호 존중의 태도를 확인합니다.","strategy":"상사의 업무 스타일, 함께 일하며 배운 점, 의견 차이가 있었을 때의 조율 방식을 균형 있게 설명합니다. 실제 어려움은 사실·행동·교훈 중심으로 말하세요.","sample":"이전 상사께서는 결과뿐 아니라 판단의 근거를 중요하게 여기셨습니다. 처음에는 보고 기준을 맞추기 어려웠지만 주요 결정에 대해 선택지와 리스크를 함께 제시하면서 신뢰를 쌓았습니다.","pitfalls":"개인적 험담, 일방적인 평가, 과도한 미화."},{"no":11,"q":"5년 후 어떤 모습이고 싶습니까?","qEn":"Where do you see yourself in five years?","intent":"장기적인 방향성과 이번 포지션의 연결성, 성장 의지를 확인합니다.","strategy":"직함보다 해결하고 싶은 문제와 성장시키고 싶은 역량을 설명합니다. 가까운 시기의 기여 목표와 중장기 방향을 구분하고 현재 지원 역할과 자연스럽게 연결하세요.","sample":"먼저 이 역할에서 회사의 중요한 과제를 해결하고 조직의 성과를 만드는 데 집중하겠습니다. 중장기적으로는 사업과 사람 모두를 성장시키며 더 복잡한 문제를 책임질 수 있는 리더가 되고 싶습니다.","pitfalls":"면접관의 자리를 목표로 하는 표현, 지나치게 추상적인 꿈, 지원 업무와 무관한 계획."},{"no":12,"q":"희망 보상 수준은 어느 정도입니까?","qEn":"What are your compensation expectations?","intent":"역할의 책임 범위와 보상 기대가 회사의 조건과 조율 가능한지 확인합니다.","strategy":"기본급·성과급·주식 보상·복지 등 총보상을 기준으로 기대 범위를 준비하세요. 역할의 구체적 책임과 평가 기준을 먼저 이해하고 필요 시 헤드헌터와 협의합니다. 현재 보상은 공유할 때 정확히 설명합니다.","sample":"역할과 책임, 기대 성과에 상응하는 합리적인 총보상을 기대합니다. 현재 논의 중인 포지션의 범위와 회사의 보상 구조를 좀 더 이해한 뒤 구체적으로 협의하고 싶습니다.","pitfalls":"무조건적인 금액 고집, 사실과 다른 보상 정보, 필요한 협의 자체를 회피하기."},{"no":13,"q":"저희에게 궁금한 점이 있으신가요?","qEn":"Do you have any questions for us?","intent":"사전 준비 수준과 사업 이해도, 질문을 통해 의사결정하는 능력을 확인합니다.","strategy":"대화를 통해 확인되지 않은 내용을 2~3개 질문하세요. 역할의 우선순위·권한·성과 기준·문화가 핵심입니다. 보상, 근무조건, 다음 단계는 필요에 따라 적절한 시점에 확인합니다.","sample":"이 포지션이 합류 후 가장 먼저 해결해야 할 과제는 무엇인가요? 6개월 또는 1년 후 성공적인 합류를 어떻게 평가하실까요? 그 과정에서 리더에게 어느 정도의 의사결정 권한이 주어지나요?","pitfalls":"이미 답변된 내용을 반복하기, 준비 없이 질문을 생략하기, 사실 확인보다 공격적인 질문에 집중하기."}],"deepGroups":[{"id":"A","title":"기여 가치와 회사 이해","sub":"역량과 역할의 연결고리를 정확하게 설명합니다."},{"id":"B","title":"성과 창출과 조직 운영","sub":"리더십과 실행 역량을 구체적으로 보여주세요."},{"id":"C","title":"실패·피드백·변화 대응","sub":"문제를 대하는 태도와 학습 능력을 확인하는 질문입니다."},{"id":"D","title":"리더십과 커리어 선택","sub":"사람을 이끄는 방식과 장기적인 선택 기준을 보여주세요."},{"id":"E","title":"관계·동기·개인적 특성","sub":"과장 없이 솔직하게 답하되 업무와 연결되는 의미를 전달합니다."}],"deep":[{"no":1,"group":"A","q":"다른 후보와 차별화되는 기여는?","tip":"핵심 역량 2개를 회사의 과제와 연결하고 실제 사례로 증명하세요. 아직 모르는 과제는 먼저 질문합니다."},{"no":2,"group":"A","q":"지금까지 얼마나 성공적이었습니까?","tip":"자신만의 성공 기준을 설명하고 사업 성과·조직 성장·고객 가치 등 의미 있는 결과를 근거와 함께 제시합니다."},{"no":3,"group":"A","q":"장래 희망은 무엇입니까?","tip":"지원 역할에서 당장 성과를 낸다는 목표와 장기적인 전문성·리더십 성장 방향을 연결합니다."},{"no":4,"group":"A","q":"우리 회사에 대해 알고 있는 점은?","tip":"제품, 시장, 공개된 사업 전략을 조사한 뒤 관찰과 질문을 제시하세요. 단순 정보 나열은 피합니다."},{"no":5,"group":"A","q":"이 회사에서 성공할 본인의 자질은?","tip":"직무의 요구사항에 가장 가까운 역량 2~3개를 고르고 구체적인 성과로 입증합니다."},{"no":6,"group":"A","q":"직업에서 가장 중요하게 여기는 것은?","tip":"본인의 실제 가치관과 역할을 연결합니다. 성장·자율성·고객 가치 등 우선순위가 무엇인지 분명히 하세요."},{"no":7,"group":"B","q":"성과를 내기까지 얼마나 걸릴까요?","tip":"조직 현황을 이해한 뒤 현실적인 기간과 단계별 목표를 제시합니다. 근거 없이 단기간 성과를 장담하지 않습니다."},{"no":8,"group":"B","q":"어떤 리더십·관리 스타일을 갖고 있나요?","tip":"목표 설정, 위임, 피드백, 상황별 의사결정 방식을 사례로 설명합니다."},{"no":9,"group":"B","q":"가장 어려웠던 경영 상황은?","tip":"복잡한 이해관계와 제약 속 판단 기준, 실행 과정, 성과와 교훈을 구체적으로 이야기합니다."},{"no":10,"group":"B","q":"인재를 채용할 때 무엇을 중요하게 보나요?","tip":"역할에 필요한 역량, 실적의 근거, 협업 방식과 성장 가능성을 일관된 기준으로 평가한 경험을 설명합니다."},{"no":11,"group":"B","q":"성과 부진 또는 인력 조정 경험은?","tip":"사실과 개인 정보 보호를 지키며 상황, 피드백·지원, 관련 절차, 결정과 교훈을 설명합니다. 경험이 없다면 접근 방식을 말하세요."},{"no":12,"group":"B","q":"압박 속 마감 기한을 맞춘 경험은?","tip":"우선순위, 일정·리소스 조정, 협업의 과정을 설명하고 품질과 결과를 함께 제시합니다."},{"no":13,"group":"C","q":"업무에서 가장 힘들었던 상황은?","tip":"문제 자체보다 해결에 활용한 기술, 이해관계 조율, 침착한 판단과 배운 점을 중심으로 답합니다."},{"no":14,"group":"C","q":"달성하지 못한 목표와 이유는?","tip":"목표와 실제 결과의 차이, 본인의 판단, 통제 가능·불가능 요인, 이후 개선 조치를 설명합니다."},{"no":15,"group":"C","q":"업무에 대한 비판을 받은 적이 있나요?","tip":"피드백의 핵심, 수용하거나 검증한 과정, 변경한 행동과 달라진 결과를 제시합니다."},{"no":16,"group":"C","q":"실패를 통해 무엇을 배웠습니까?","tip":"실패의 원인과 본인의 책임을 인정하고 재발 방지를 위해 바꾼 프로세스를 설명합니다."},{"no":17,"group":"C","q":"우리 산업의 주요 변화는 무엇인가요?","tip":"시장, 고객, 기술, 경쟁구도 가운데 2~3가지를 선택하여 근거와 사업적 영향을 분석합니다."},{"no":18,"group":"C","q":"이상적인 근무 환경은 무엇인가요?","tip":"성과를 내기 좋은 환경과 자신의 일하는 방식을 구체적으로 설명하며 현실적인 조건을 이야기합니다."},{"no":19,"group":"D","q":"이전에 몇 명의 조직을 관리했나요?","tip":"직속·간접 인원, 조직 구성, 예산·성과에 대한 책임 범위를 구분하여 정확히 설명합니다."},{"no":20,"group":"D","q":"리더십을 발휘했던 사례는?","tip":"상황과 공동 목표, 팀을 움직인 구체적 행동, 구성원 및 사업의 결과를 연결합니다."},{"no":21,"group":"D","q":"팀원은 본인을 어떻게 평가할까요?","tip":"실제 피드백에 기반하여 강점과 개선점, 구성원 성장과 신뢰 형성 사례를 이야기합니다."},{"no":22,"group":"D","q":"이전 상사는 장단점을 어떻게 말할까요?","tip":"받았던 피드백과 실제 업무 방식에 근거해 답하며 이력서 및 레퍼런스와 일관성을 유지합니다."},{"no":23,"group":"D","q":"어떤 회사 또는 역할에 정착하고 싶나요?","tip":"장기적으로 기여할 사업과 역할의 조건을 말하고 이번 기회와의 접점을 설명합니다."},{"no":24,"group":"D","q":"합류 후 조직을 어떻게 바꾸겠습니까?","tip":"먼저 경영진·팀·고객의 의견과 데이터를 파악한 뒤 변화 필요성을 판단하겠다고 설명합니다."},{"no":25,"group":"E","q":"다른 회사에도 지원하고 있나요?","tip":"공유 가능한 범위에서 진행 상황과 본인의 선택 기준을 솔직히 전달합니다. 회사명 공개는 강요받을 필요가 없습니다."},{"no":26,"group":"E","q":"어떤 책이나 콘텐츠를 즐겨 보나요?","tip":"실제로 관심 있는 콘텐츠와 업무 또는 사고방식에 어떤 영향을 주었는지 짧게 이야기합니다."},{"no":27,"group":"E","q":"무엇이 당신에게 동기를 부여하나요?","tip":"복잡한 과제 해결, 고객 가치, 조직 성장 등 실제 몰입을 끌어낸 상황과 연결합니다."},{"no":28,"group":"E","q":"독창성을 발휘한 경험은?","tip":"기존 방식의 한계, 새 접근법, 이를 검증한 과정과 성과를 설명합니다."},{"no":29,"group":"E","q":"상사·동료·팀원과 어떤 관계를 맺나요?","tip":"상대에 따라 다른 기대를 어떻게 조율하며 명확한 목표와 신뢰를 형성하는지 사례로 답합니다."},{"no":30,"group":"E","q":"여가 활동 및 취미는 무엇인가요?","tip":"진솔하고 간결하게 이야기합니다. 자신의 관심사와 생활 방식이 자연스럽게 드러나면 충분합니다."}],"bspe":[{"key":"Business","name":"사업 성과","desc":"매출·수익성·고객·시장 점유율 등 핵심 지표에 어떤 영향을 만들었는가? 수치와 기간, 본인의 책임 범위를 명확히 합니다."},{"key":"Strategy","name":"전략적 판단","desc":"어떤 가설과 데이터로 전략을 선택했는가? 현실적인 대안과 감수한 리스크, 결정 이후의 검증 과정을 설명합니다."},{"key":"People","name":"조직 리더십","desc":"핵심 인재를 어떻게 발굴·육성·위임했는가? 팀 규모뿐 아니라 조직의 역량 변화와 성과를 제시합니다."},{"key":"Execution","name":"실행력과 책임","desc":"제약이 있는 상황에서 무엇을 우선하고 무엇을 포기했는가? 실행 체계와 성과 관리 방법을 보여주세요."}],"days90":[{"range":"0–30일","title":"진단·경청","desc":"경영진·팀·고객을 만나고 핵심 지표와 리스크를 파악"},{"range":"31–60일","title":"우선순위 합의","desc":"목표, 실행 과제, 역할과 성과 기준을 정렬"},{"range":"61–90일","title":"실행·검증","desc":"초기 개선 과제를 추진하고 결과·학습을 공유"}],"days90Title":"합류 후 90일 가설","days90Caution":"실제 조직의 상황을 이해하기 전에는 개편이나 성과를 단정하지 마세요. 계획은 가설이며 회사의 기대와 함께 조정되어야 합니다.","ask":[{"label":"성과 기준","q":"이 역할의 성공을 6개월, 1년 후 어떤 지표로 판단하십니까?"},{"label":"사업 우선순위","q":"현재 조직이 가장 중요하게 생각하는 사업 과제는 무엇입니까?"},{"label":"역할과 권한","q":"의사결정 범위와 주요 이해관계자는 어떻게 구성되어 있나요?"},{"label":"조직 문화","q":"의견이 다를 때 조직에서는 어떻게 의사결정을 내리는 편인가요?"},{"label":"다음 단계","q":"오늘 대화에서 더 확인하고 싶은 부분이 있다면 말씀 부탁드립니다."}],"askTitle":"추천 역질문 5가지","checklist":["회사 제품, 시장, 최근 주요 변화와 포지션 JD를 검토했다.","60~90초 자기소개와 이직 이유를 자연스럽게 말할 수 있다.","핵심 성과 3가지를 STAR 구조로 준비했다.","성과의 수치, 기간, 개인 기여와 팀 기여를 정확히 구분했다.","실패·갈등·약점 질문에 사실과 개선 행동으로 답할 수 있다.","지원 동기와 회사에 기여할 부분이 명확하다.","임원이라면 사업·조직·실행의 관점에서 이야기할 준비가 되어 있다.","회사에 확인할 질문 2~3개와 이직 판단 기준을 정리했다.","보상·입사일·진행 상황은 사실에 맞춰 전달할 준비를 했다.","면접 일정·장소 또는 화상 링크와 접속 환경을 확인했다."]},"en":{"meta":{"title":"Experienced · Executive Interview","guideTitle":"Peter Bang Executive Guide","subtitle":"Executive Interview Guide · English Edition","author":"Peter Bang · EVP & Partner, Venture People","coverLine":"Rather than pushing you to change jobs, I help you make a better career choice.","edition":"Candidate Edition · English Edition","note":"Adapted from the original interview preparation guide. Sample answers are illustrative: always tailor them to your own experience and facts.","checkTitle":"Your Pre-Interview Checklist","checkSub":"An interview is both a test of preparation and a conversation that helps you make your next career decision.","closing":"An interview is an opportunity to share your value and discover the possibilities of a better career."},"prep":{"quote":"A good interview is a two-way conversation to understand expectations and discover the results you can create together.","axes":[{"name":"CAPABILITY","q":"Can you deliver in this role?"},{"name":"MOTIVATION","q":"Why this company, why now?"},{"name":"FIT","q":"Can you succeed together?"}],"prep":[{"title":"Know the company & role","desc":"Research the business model, customers, competition, organizational priorities and job description."},{"title":"Prepare three achievements","desc":"Document results before and after, timing, the scope of your involvement and what you learned."},{"title":"Clarify your career criteria","desc":"Consider the responsibilities, growth, culture and total compensation you want from this opportunity."}],"star":[{"letter":"S","en":"Situation","desc":"What was the context?"},{"letter":"T","en":"Task","desc":"What needed to be solved?"},{"letter":"A","en":"Action","desc":"What did you do?"},{"letter":"R","en":"Result","desc":"What changed, and what did you learn?"}]},"core":[{"no":1,"q":"Tell me about yourself.","intent":"To assess your core capabilities, communication skills and fit for the role in a short time.","strategy":"Define your current expertise in one sentence. Highlight one or two relevant achievements, then connect them to the value you would bring to the role. Practice a 60-90 second response.","sample":"I am a B2B SaaS leader with experience driving product strategy and organizational growth. In my previous role, I led product launches and initiatives to improve customer retention. I would like to apply that experience to strengthen your product competitiveness and support sustainable growth.","pitfalls":"Reciting your resume chronologically, focusing on personal history, or making unsupported claims."},{"no":2,"q":"Why are you considering a career move?","intent":"To understand your real motivation, potential recurring issues and likelihood of long-term commitment.","strategy":"Explain what you have learned and achieved, why you are ready for a change, and what you hope to accomplish next. Be truthful about restructuring or departure, and avoid criticizing your former employer or manager.","sample":"I have gained valuable experience launching and stabilizing a new business in my current organization. I am now ready to take broader responsibility, from strategy to execution. This opportunity appeals to me because it would allow me to apply my experience to larger, more complex challenges.","pitfalls":"Changing or concealing your reasons for leaving, describing conflict emotionally, or focusing only on compensation."},{"no":3,"q":"Why do you want to work here?","intent":"To assess how well you understand the company and role, and whether your interest is specific and genuine.","strategy":"Research the company's products, customers and growth priorities through public sources. Link one concrete reason for your interest to your relevant experience and the contribution you hope to make. Ask about anything not yet confirmed.","sample":"I was interested to learn that your company is expanding into new markets from its established customer base. Having worked on market entry and business development, I believe I could contribute to that growth. I would particularly like to understand your current priorities for expansion.","pitfalls":"Generic claims about growth potential, unverified assumptions, or superficial praise."},{"no":4,"q":"Why should we hire you?","intent":"To determine whether your capabilities address the company's needs and are supported by a track record.","strategy":"Identify two or three key requirements and match each with an achievement and your personal contribution. If you do not yet fully understand the business challenge, explain your assumption and ask for clarification.","sample":"I understand that this role requires both growth strategy and strong execution. In a previous organization, I helped redesign the sales process and worked with the team to improve revenue. I would bring that experience to your specific circumstances rather than assume a one-size-fits-all approach.","pitfalls":"Comparing yourself with other candidates, claiming to be the best without evidence, or diagnosing the company without sufficient information."},{"no":5,"q":"What are your most meaningful achievements?","intent":"To find objective evidence of your skills, problem-solving process and actual individual contribution.","strategy":"Prepare two or three STAR examples: Situation, Task, Action and Result. Quantify results with a timeframe, baseline and measurement method where possible, without revealing confidential information. Distinguish your role from the team's work.","sample":"When conversion rates stalled, I analyzed the customer journey and prioritized improvement initiatives. Working with engineering and sales, I ran experiments that increased the conversion rate by 15% relative to baseline over six months. We subsequently extended the experiment process to other teams.","pitfalls":"Listing numbers without context, taking personal credit for team results, or presenting unverifiable figures."},{"no":6,"q":"What are your strengths?","intent":"To evaluate your self-awareness and the capabilities most likely to drive success in the position.","strategy":"Select two strengths directly relevant to the role and support each with an example. Demonstrate qualities such as accountability and diligence through concrete actions, not just adjectives.","sample":"My strengths are structuring complex problems and mobilizing stakeholders to take action. On a previous project, I used data to categorize the causes of customer churn, clarified responsibilities and priorities across teams, and put an improvement plan into action.","pitfalls":"Repeating adjectives or claiming to excel at everything."},{"no":7,"q":"What are your areas for development?","intent":"To understand your self-awareness, openness to feedback and ability to translate learning into action.","strategy":"Choose a genuine development area. Describe its impact, the actions you took and the improvement you observed. If the weakness is material to the role, explain honestly how you can address it.","sample":"In the past, I sometimes delayed decisions to improve the quality of the outcome. I now assess the reversibility and impact of decisions, and agree in advance on the data required and the decision deadline. This has improved my decision-making speed.","pitfalls":"Presenting perfectionism as a disguised strength, claiming to have no weaknesses, or blaming others."},{"no":8,"q":"How did you spend your career break?","intent":"To understand the circumstances behind your career transition, preparation during the break and readiness to return.","strategy":"Explain the reason truthfully and within the necessary scope. Discuss what the period meant to you, what you learned and how you are prepared now. Personal or health information can remain private beyond what is relevant.","sample":"After completing my previous project, I took time to reassess my career direction. During that period, I followed industry developments and strengthened my professional knowledge. I am now looking for a role where I can make the best use of my experience.","pitfalls":"Concealing a gap, inventing experience, oversharing personal circumstances or appearing desperate."},{"no":9,"q":"How do you work with a team?","intent":"To assess collaboration, independent judgment, accountability and conflict management.","strategy":"Explain how you establish shared goals, divide responsibilities and resolve differences. Use an example in which your individual expertise contributed to team performance.","sample":"I respect each person's expertise and accountability while aligning the team on goals and decision criteria. During a product launch, engineering and sales had conflicting requirements. We agreed on priorities based on customer impact and timing, and successfully launched the product.","pitfalls":"Insisting that you work better alone, or shifting responsibility for conflict onto other teams."},{"no":10,"q":"How was your relationship with your previous manager?","intent":"To understand how you manage professional relationships and demonstrate maturity and mutual respect.","strategy":"Describe your manager's working style, what you learned and how you handled differences. When discussing difficulties, focus on facts, actions and lessons.","sample":"My previous manager valued the reasoning behind decisions as much as the results. Initially, it took time to align on reporting standards. I built trust by presenting options, evidence and risks together whenever a key decision was needed.","pitfalls":"Personal criticism, one-sided judgment or excessive flattery."},{"no":11,"q":"Where do you see yourself in five years?","intent":"To assess your long-term direction, growth mindset and alignment with this opportunity.","strategy":"Focus on the problems you want to solve and capabilities you want to develop, rather than only a job title. Distinguish your near-term contribution from your longer-term goals, and connect both to the role.","sample":"My first priority is to deliver meaningful results in this role and solve the company's important challenges. Over the longer term, I hope to develop into a leader who grows both the business and its people while taking responsibility for increasingly complex problems.","pitfalls":"Targeting the interviewer's position, offering vague aspirations, or describing plans unrelated to the role."},{"no":12,"q":"What are your compensation expectations?","intent":"To determine whether your expectations are compatible with the responsibilities and the company's compensation structure.","strategy":"Prepare a range based on total compensation, including base salary, bonus, equity and benefits. First understand the scope of responsibility and performance criteria. Consult your recruiter as appropriate and describe current compensation accurately if you choose to share it.","sample":"I am looking for a fair total compensation package reflecting the responsibilities and expected outcomes. I would like to better understand the scope of the role and the company's compensation structure before discussing specific terms.","pitfalls":"Insisting on an inflexible figure, giving false compensation details or avoiding necessary discussions."},{"no":13,"q":"Do you have any questions for us?","intent":"To evaluate preparation, business understanding and your ability to make informed decisions through questions.","strategy":"Prepare two or three questions that have not been answered. Prioritize the role's objectives, authority, success measures and culture. Discuss compensation, working conditions and next steps at an appropriate time.","sample":"What is the most important challenge for this role to address after joining? How would you evaluate a successful hire after six months or a year? What level of decision-making authority would the leader have?","pitfalls":"Repeating already answered questions, having no questions because of lack of preparation, or taking an unnecessarily confrontational tone."}],"deepGroups":[{"id":"A","title":"Value & Company Understanding","sub":"Show how your capabilities connect to the role."},{"id":"B","title":"Performance & Organizational Leadership","sub":"Demonstrate leadership and execution through concrete examples."},{"id":"C","title":"Failure, Feedback & Change","sub":"These questions reveal your approach to challenges and your ability to learn."},{"id":"D","title":"Leadership & Career Choices","sub":"Show how you lead people and make long-term career decisions."},{"id":"E","title":"Relationships, Motivation & Interests","sub":"Be candid and concise while highlighting meaning relevant to your work."}],"deep":[{"no":1,"group":"A","q":"What unique contribution would you bring?","tip":"Connect two core strengths to the company's challenges and substantiate them with examples. Ask first about priorities you do not yet understand."},{"no":2,"group":"A","q":"How successful have you been so far?","tip":"Define what success means to you, then support it with evidence of business performance, team growth or customer value."},{"no":3,"group":"A","q":"What are your career aspirations?","tip":"Connect your immediate goal of delivering results in this role with your long-term professional and leadership development."},{"no":4,"group":"A","q":"What do you know about our company?","tip":"Research products, markets and publicly disclosed strategy. Share observations and thoughtful questions, rather than reciting facts."},{"no":5,"group":"A","q":"What qualities would help you succeed here?","tip":"Identify two or three capabilities closest to the role's requirements and demonstrate them through actual achievements."},{"no":6,"group":"A","q":"What matters most to you in your work?","tip":"Connect your genuine values to the role. Be clear about priorities such as growth, autonomy and customer value."},{"no":7,"group":"B","q":"How long would it take you to deliver results?","tip":"Understand the organization's current position, then propose a realistic timeframe and staged objectives. Do not promise rapid results without evidence."},{"no":8,"group":"B","q":"How would you describe your management style?","tip":"Explain goal setting, delegation, feedback and how you adapt decision-making to different situations, using a real example."},{"no":9,"group":"B","q":"What was your most challenging management situation?","tip":"Describe your judgment criteria, actions, results and lessons under complex stakeholder demands and constraints."},{"no":10,"group":"B","q":"What do you prioritize when hiring talent?","tip":"Explain how you evaluate role-specific capabilities, evidence of performance, collaboration and growth potential using consistent criteria."},{"no":11,"group":"B","q":"How have you handled underperformance or workforce changes?","tip":"Protect privacy and explain the situation, feedback and support, process, decision and lessons. If inexperienced, describe your approach."},{"no":12,"group":"B","q":"Tell us about meeting a deadline under pressure.","tip":"Describe prioritization, scheduling, resource allocation and collaboration, including both quality and outcomes."},{"no":13,"group":"C","q":"What was your most difficult work situation?","tip":"Focus on your problem-solving skills, stakeholder coordination, calm judgment and lessons, rather than on the problem alone."},{"no":14,"group":"C","q":"Describe a goal you did not achieve. Why?","tip":"Explain the gap between target and outcome, your judgment, controllable and uncontrollable factors, and subsequent corrective actions."},{"no":15,"group":"C","q":"Have you ever received criticism about your work?","tip":"Describe the feedback, how you evaluated it, what you changed and the results that followed."},{"no":16,"group":"C","q":"What have you learned from failure?","tip":"Acknowledge the root cause and your responsibility. Explain the processes you changed to reduce the likelihood of recurrence."},{"no":17,"group":"C","q":"What major changes do you see in our industry?","tip":"Select two or three shifts in markets, customers, technology or competition. Explain the evidence and business implications."},{"no":18,"group":"C","q":"What is your ideal work environment?","tip":"Describe the context in which you perform best, your working style and realistic conditions for success."},{"no":19,"group":"D","q":"How many people have you managed?","tip":"Distinguish direct and indirect reports, team composition, budget responsibility and accountability for results."},{"no":20,"group":"D","q":"Tell us about a time you demonstrated leadership.","tip":"Connect the situation, shared objective, specific actions you took to mobilize people, and outcomes for the team and business."},{"no":21,"group":"D","q":"How would your team describe you?","tip":"Use real feedback to discuss strengths, development areas, team member growth and trust-building."},{"no":22,"group":"D","q":"How would your former manager describe your strengths and weaknesses?","tip":"Ground your response in actual feedback and working practices. Maintain consistency with your resume and references."},{"no":23,"group":"D","q":"What kind of company or role would you like to commit to?","tip":"Explain the business and role conditions in which you can contribute long term, then connect them to this opportunity."},{"no":24,"group":"D","q":"How would you change the organization after joining?","tip":"First listen to executives, team members and customers and review data. Then assess whether and where change is necessary."},{"no":25,"group":"E","q":"Are you interviewing with other companies?","tip":"Be honest about your progress and decision criteria within the scope you can share. You need not disclose company names."},{"no":26,"group":"E","q":"What books or content do you enjoy?","tip":"Briefly explain your genuine interests and how the content has influenced your work or thinking."},{"no":27,"group":"E","q":"What motivates you?","tip":"Connect your answer to real situations that energized you, such as solving complex problems, creating customer value or developing people."},{"no":28,"group":"E","q":"Tell us about a time you demonstrated originality.","tip":"Explain the limits of the previous approach, your new idea, how you tested it and the resulting outcome."},{"no":29,"group":"E","q":"How do you build relationships with managers, peers and reports?","tip":"Give an example of aligning different expectations, clarifying shared goals and building trust."},{"no":30,"group":"E","q":"What do you enjoy outside work?","tip":"Respond genuinely and concisely. Let your interests and way of life come through naturally."}],"bspe":[{"key":"BUSINESS","name":"Results","desc":"How have you influenced key metrics such as revenue, profitability, customer growth or market share? Specify the figures, timeframes and scope of your accountability."},{"key":"STRATEGY","name":"Judgment","desc":"What assumptions and data guided your strategy? Explain realistic alternatives, the risks you accepted and how you validated your decisions."},{"key":"PEOPLE","name":"Leadership","desc":"How have you hired, developed and empowered key talent? Demonstrate changes in team capability and results, not merely team size."},{"key":"EXECUTION","name":"Accountability","desc":"Under constraints, what did you prioritize or deprioritize? Describe your execution framework and performance management approach."}],"days90":[{"range":"0–30","title":"Listen & diagnose","desc":"Meet leaders, teams and customers. Assess key metrics and risks."},{"range":"31–60","title":"Align priorities","desc":"Agree on objectives, initiatives, ownership and success criteria."},{"range":"61–90","title":"Execute & validate","desc":"Launch initial improvements and report outcomes and lessons."}],"days90Title":"A hypothetical first 90 days","days90Caution":"Avoid promising restructuring or results before understanding the organization. Treat the plan as a hypothesis to be refined alongside the company's expectations.","ask":[{"label":"Success measures","q":"What outcomes or metrics would define success after six months or one year?"},{"label":"Business priorities","q":"What are the organization's most important business challenges right now?"},{"label":"Scope & authority","q":"How are decision-making authority and key stakeholder relationships structured?"},{"label":"Culture","q":"When opinions differ, how does the organization generally make decisions?"},{"label":"Next steps","q":"Is there anything else you would like to explore or clarify based on today's conversation?"}],"askTitle":"Five questions to ask your interviewer","checklist":["I have reviewed the company's products, markets, recent developments and job description.","I can introduce myself and explain my reason for moving in a natural 60-90 second response.","I have prepared three key achievements using the STAR framework.","I can distinguish metrics, timing, my personal contribution and team achievements.","I can discuss failures, conflicts and development areas honestly and explain corrective actions.","I understand why I am interested and what I could contribute to the company.","For executive roles, I am ready to discuss business, leadership and execution.","I have prepared two or three questions and clarified my career decision criteria.","I am ready to discuss compensation, availability and other processes accurately.","I have confirmed the interview time, location or meeting link and tested my setup."]}};
+
+/* ── BSPE 4축 + 90일 가설 — 연습용 질문·주의점 (가이드 p.15 원문 취지 그대로) ── */
+const EXEC_BS_EXTRA = {
+  ko: {
+    bspeQ: {
+      Business: 'Business | 사업 성과 — 매출·수익성·고객·시장 점유율 등 핵심 지표에 어떤 영향을 만들었는지, 수치와 기간, 본인의 책임 범위와 함께 말씀해 주세요.',
+      Strategy: 'Strategy | 전략적 판단 — 어떤 가설과 데이터로 전략을 선택했는지, 현실적인 대안과 감수한 리스크, 결정 이후의 검증 과정을 설명해 주세요.',
+      People: 'People | 조직 리더십 — 핵심 인재를 어떻게 발굴·육성·위임했는지, 팀 규모뿐 아니라 조직의 역량 변화와 성과를 제시해 주세요.',
+      Execution: 'Execution | 실행력과 책임 — 제약이 있는 상황에서 무엇을 우선하고 무엇을 포기했는지, 실행 체계와 성과 관리 방법을 보여주세요.'
+    },
+    bspePitfall: {
+      Business: '수치·기간 없이 성과를 주장하거나, 본인의 책임 범위를 밝히지 않는 답변.',
+      Strategy: '가설·데이터 없이 결과만 말하거나, 대안과 감수한 리스크·검증 과정을 빠뜨리는 답변.',
+      People: '팀 규모만 말하거나, 조직의 역량 변화와 성과를 보여주지 못하는 답변.',
+      Execution: '무엇을 우선하고 포기했는지, 실행 체계와 성과 관리 방법이 드러나지 않는 답변.'
+    },
+    days90Q: '합류 후 90일을 가설로 말씀해 주세요. 0–30일(진단·경청), 31–60일(우선순위 합의), 61–90일(실행·검증) — 각 단계에서 무엇을 확인하고 어떤 순서로 움직이겠습니까? 실제 조직을 이해하기 전에는 개편이나 성과를 단정하지 말고 가설로 제시해 주세요.'
+  },
+  en: {
+    bspeQ: {
+      Business: 'Business | Results — How have you influenced key metrics such as revenue, profitability, customer growth or market share? Specify the figures, timeframes and scope of your accountability.',
+      Strategy: 'Strategy | Judgment — What assumptions and data guided your strategy? Explain realistic alternatives, the risks you accepted and how you validated your decisions.',
+      People: 'People | Leadership — How have you hired, developed and empowered key talent? Demonstrate changes in team capability and results, not merely team size.',
+      Execution: 'Execution | Accountability — Under constraints, what did you prioritize or deprioritize? Describe your execution framework and performance management approach.'
+    },
+    bspePitfall: {
+      Business: 'Claiming results without figures or timeframes, or leaving the scope of your accountability unclear.',
+      Strategy: 'Describing outcomes without assumptions or data, or skipping alternatives, accepted risks and validation.',
+      People: 'Talking only about team size without showing changes in capability and results.',
+      Execution: 'Not saying what you prioritized or dropped, and showing no execution framework or performance management.'
+    },
+    days90Q: 'Share your first 90 days as a hypothesis — days 0–30 (listen & diagnose), days 31–60 (align priorities), days 61–90 (execute & validate). What would you examine and in what order? Avoid promising restructuring or results before understanding the organization; frame the plan as a hypothesis.'
+  }
+};
+
+function execLk(lang){ return lang === 'en' ? 'en' : 'ko'; }
+function execIsEn(){ return ai.lang === 'en'; }
+
+function execBspeItem(lang, b){
+  const lk = execLk(lang); const L = lk === 'en';
+  const keyN = String(b.key || '').charAt(0).toUpperCase() + String(b.key || '').slice(1).toLowerCase();
+  const ex = EXEC_BS_EXTRA[lk];
+  return {
+    set: 'bspe', no: 0, key: keyN,
+    label: 'BSPE · ' + keyN, tag: 'BSPE · ' + keyN,
+    q: ex.bspeQ[keyN] || (keyN + ' — ' + b.desc),
+    intent: (L ? 'Executive interview core axis · ' : '임원 면접 핵심 축 · ') + keyN + (b.name ? ' | ' + b.name : '') + ' — ' + b.desc,
+    strategy: b.desc, sample: '',
+    pitfalls: ex.bspePitfall[keyN] || ''
+  };
+}
+function execDays90Item(lang){
+  const lk = execLk(lang); const L = lk === 'en';
+  const g = EXEC_GUIDE[lk]; const ex = EXEC_BS_EXTRA[lk];
+  const stages = (g.days90 || []).map(d => d.range + ' ' + d.title + ' — ' + d.desc).join(' / ');
+  return {
+    set: 'days90', no: 0, key: 'days90',
+    label: g.days90Title || (L ? 'First 90 days' : '합류 후 90일 가설'),
+    tag: L ? '90-day hypothesis' : '합류 후 90일 가설',
+    q: ex.days90Q,
+    intent: (L ? 'Executive focus · ' : '임원 면접 핵심 · ') + stages,
+    strategy: stages + (g.days90Caution ? ' — ' + g.days90Caution : ''),
+    sample: '', pitfalls: g.days90Caution || ''
+  };
+}
+
+/* 가이드 데이터 → 연습 큐 (core 13 · deep 30 · bspe 4축 + 90일 가설) */
+function buildExecQueue(lang, setKey){
+  const lk = execLk(lang); const g = EXEC_GUIDE[lk]; const L = lk === 'en';
+  if (setKey === 'deep'){
+    const gm = {}; (g.deepGroups || []).forEach(gr => { gm[gr.id] = gr; });
+    return g.deep.map(d => {
+      const gr = gm[d.group] || { title: '', sub: '' };
+      return {
+        set: 'deep', no: d.no, group: d.group,
+        label: (L ? 'Deep ' : '심화 ') + pad2(d.no), tag: (L ? 'Deep Dive ' : '심화 30 · ') + pad2(d.no),
+        q: d.q,
+        intent: (L ? 'Deep-dive area · ' : '심화 영역 · ') + (gr.title || '') + (gr.sub ? ' — ' + gr.sub : ''),
+        strategy: d.tip || '', sample: '', pitfalls: '',
+        groupTitle: gr.title || '', qEn: ''
+      };
+    });
+  }
+  if (setKey === 'bspe'){
+    return g.bspe.map(b => execBspeItem(lk, b)).concat([execDays90Item(lk)]);
+  }
+  return g.core.map(c => ({
+    set: 'core', no: c.no,
+    label: (L ? 'Core ' : '핵심 ') + pad2(c.no), tag: (L ? 'Core 13 · ' : '핵심 13 · ') + pad2(c.no),
+    q: c.q, qEn: c.qEn || '',
+    intent: c.intent, strategy: c.strategy, sample: c.sample, pitfalls: c.pitfalls
+  }));
+}
+
+/* 질문 말풍선 아래에 붙는 대표님 가이드 코칭 루브릭 */
+function execRubricHTML(it){
+  const L = execIsEn();
+  if (!it) return '';
+  const rows = [];
+  if (it.intent) rows.push([L ? 'Interviewer intent' : '면접관의 의도', it.intent]);
+  if (it.strategy) rows.push([L ? 'Response strategy' : '답변 전략', it.strategy]);
+  if (it.sample) rows.push([L ? 'Sample answer' : '답변 예시', it.sample]);
+  if (it.pitfalls) rows.push([L ? 'Pitfalls' : '주의할 점', it.pitfalls]);
+  return `<details class="exec-rubric" open>` +
+    `<summary>📋 ${L ? 'Peter Bang Guide coaching rubric' : 'Peter Bang 가이드 코칭 루브릭'}${it.tag ? `<span class="er-tag">${esc(it.tag)}</span>` : ''}</summary>` +
+    `<div class="er-body">` +
+    (it.groupTitle ? `<div class="er-group">${esc(it.groupTitle)}</div>` : '') +
+    (it.qEn && !L ? `<div class="er-en">EN · ${esc(it.qEn)}</div>` : '') +
+    rows.map(r => `<div class="er-row"><b>${esc(r[0])}</b><span>${esc(r[1])}</span></div>`).join('') +
+    `</div></details>`;
+}
+
+/* ── 실시간 AI 코칭(스페셜) — STAR + 대표님 가이드 핵심 포인트(수치·개인 기여·비난 금지 등) ── */
+const EXEC_BLAME_RE = /(전\s*상사|전\s*회사|전\s*직장|이전\s*상사|상사가|회사가\s*싫|때문에\s*그만|최악|싫어서|짜증)/;
+const EXEC_ABS_RE = /(무조건|최고다|최고입니다|누구보다\s*잘|다른\s*후보|제일\s*잘)/;
+
+function buildExecCoach(rec){
+  const L = ai.lang === 'en';
+  const it = rec.execItem || {};
+  const x = analyzeText(rec.a, ai.job, ai.lang);
+  const ss = scoreAnswer(x);
+  const fit = Math.min(98, 45 + (x.size >= (L ? 55 : 60) ? 15 : 6) + (x.outcome ? 15 : 0) + (x.own >= 1 ? 10 : 0) + (x.reflect ? 8 : 0) + (x.digits > 0 ? 5 : 0) + (x.star ? 10 : 0));
+  const score = Math.max(35, Math.min(98, Math.round(0.32 * ss.structure + 0.14 * fit + 0.22 * ss.delivery + 0.32 * ss.impact)));
+
+  const good = [];
+  if (x.digits > 0) good.push(L ? `You backed the result with a number${x.firstDigit ? ` (“${x.firstDigit}”)` : ''} — the guide asks for figures, timeframe and scope.` : `‘${x.firstDigit || '수치'}’로 성과를 구체화했어요 — 가이드의 ‘수치·기간·기준’을 충족합니다.`);
+  if (x.own >= 1) good.push(L ? 'You separated your own contribution from the team’s — exactly what the guide asks for.' : '‘제가·직접’ 표현으로 본인 기여를 팀 성과와 구분해 말했어요.');
+  if (x.star) good.push(L ? 'The Situation → Task → Action → Result flow came through clearly.' : '상황·과제·행동·결과(STAR) 흐름이 드러났어요.');
+  if (x.outcome) good.push(L ? 'You closed the action with a result.' : '행동 뒤에 결과(성과)를 붙여 설득력이 있었어요.');
+  if (x.reflect) good.push(L ? 'You added what you learned — growth potential came through.' : '배운 점·원칙을 덧붙여 성장 가능성이 보였어요.');
+  if (L ? (x.words >= 70 && x.words <= 230) : (x.len >= 80 && x.len <= 380)) good.push(L ? `Length fits the 60–90 second target (${x.words} words).` : `60~90초 분량(${x.len}자)으로 길이가 적절했어요.`);
+  if (!good.length) good.push(L ? 'You answered honestly and on the question’s intent.' : '질문의 의도에 맞게 성실히 답하려는 태도가 좋았어요.');
+
+  const fix = [];
+  if (L ? x.words < 60 : x.len < 70) fix.push(L ? `Aim for 60–90 seconds — right now it's ${x.words} words. Use STAR on one case: Situation → Task → Action → Result.` : `60~90초 분량으로 답해 보세요. 지금 ${x.len}자예요 — 상황 → 과제 → 행동 → 결과(STAR) 순서로 한 사례를 끝까지 풀어 주세요.`);
+  if (L ? x.words > 230 : x.len > 420) fix.push(L ? `Trim to 60–90 seconds (${x.words} words now). Put the conclusion in the first two sentences and keep one case.` : `결론을 첫 두 문장에 두고 사례는 하나만 남겨 60~90초 분량으로 줄여 보세요. 지금 ${x.len}자예요.`);
+  if (x.digits === 0) fix.push(L ? 'Add a number — timeframe, baseline and before→after. E.g. “improved conversion by 15% over six months”.' : '성과는 수치로 말해 주세요 — 기간·기준·전후 수치를 붙이면 “개선했다”보다 훨씬 강해요. 예: “6개월간 전환율 15% 상대 개선”.');
+  if (x.own === 0) fix.push(L ? 'Separate your contribution from the team’s — add one “I personally …” sentence.' : '본인 기여를 구분해 주세요 — “제가 직접 ~했습니다”처럼 팀 성과와 내 역할을 나눠 말하세요.');
+  if (!x.outcome) fix.push(L ? 'Close the action with a result: “As a result, …”.' : '행동 뒤에 결과를 한 문장 붙여보세요. “그래서 ○○가 □□% 좋아졌어요.”');
+  if (!x.star) fix.push(L ? 'Use STAR structure — lead with the conclusion, then Situation → Task → Action → Result.' : 'STAR(상황·과제·행동·결과) 구조로 답해 보세요 — 첫 문장은 결론(핵심 성과)부터.');
+  if (!x.reflect && (it.set === 'core' || it.set === 'deep')) fix.push(L ? 'End with one line on what you learned — the guide values lessons and principles.' : '마지막에 “그때 배운 점은 ~”을 한 문장 붙이면 성장 가능성이 전달돼요.');
+  if (EXEC_BLAME_RE.test(String(rec.a || ''))) fix.push(L ? 'Avoid criticizing a former employer or manager — stick to facts, actions and lessons.' : '전 직장·상사에 대한 비난은 피하고, 사실·행동·교훈 중심으로 말하세요.');
+  if (EXEC_ABS_RE.test(String(rec.a || ''))) fix.push(L ? 'Do not compare yourself with other candidates or claim you are “the best” — show evidence instead.' : '다른 후보와 비교하거나 ‘무조건·최고’라고 주장하지 말고, 역할의 요구사항에 맞춘 성과로 보여주세요.');
+  const fx = fix.filter((v, i, a) => a.indexOf(v) === i).slice(0, 2);
+  if (fx.length < 2 && it.pitfalls) fx.push((L ? 'Guide caution: ' : '가이드 주의할 점: ') + it.pitfalls);
+  if (fx.length < 2 && it.strategy) fx.push((L ? 'Guide strategy: ' : '가이드 답변 전략: ') + it.strategy);
+  if (!fx.length) fx.push(L ? 'Keep the STAR flow and one clear result.' : 'STAR 흐름과 결과 한 가지를 더 분명히 해 보세요.');
+
+  const grade = L
+    ? (score >= 85 ? 'Excellent — persuasive and ready to use.' : score >= 70 ? 'Good — one small fix takes you into the 90s.' : score >= 55 ? 'Decent — fix the two points below and it improves a lot.' : 'Starting point — read the sample or guide point aloud once.')
+    : (score >= 85 ? '아주 좋아요! 임원 면접에서 바로 쓸 수 있을 만큼 설득력이 있어요.' : score >= 70 ? '좋아요! 한 끗만 다듬으면 90점대예요.' : score >= 55 ? '괜찮아요! 아래 두 가지만 고치면 훨씬 좋아져요.' : '이제 시작이에요. 아래 예시·가이드 포인트를 소리 내어 한 번 읽어보세요.');
+  return {
+    score, grade,
+    good: good.slice(0, 2),
+    fix: fx.slice(0, 2),
+    model: it.sample || it.strategy || '',
+    modelIsGuide: !it.sample,
+    execGuide: { intent: it.intent || '', strategy: it.strategy || '', pitfalls: it.pitfalls || '' }
+  };
+}
+
+/* ── 스페셜 트랙 시작 — 핵심 13 · 심화 30 · BSPE 4축+90일 가설 ── */
+function startExecTrack(lang, setKey, pickNo, pickKey){
+  clearCoachTimer(); stopModelAudio();
+  const lk = execLk(lang); const L = lk === 'en';
+  const sk = (setKey === 'deep' || setKey === 'bspe') ? setKey : 'core';
+  let queue = buildExecQueue(lk, sk);
+  if (pickNo != null || pickKey){
+    queue = queue.filter(q => (pickNo != null && q.no === Number(pickNo)) || (pickKey && q.key === pickKey));
+  }
+  if (!queue.length) queue = buildExecQueue(lk, 'core');
+  switchTab('ai');
+  if (ai.phase === 'answering' || ai.phase === 'coaching') Flow.reset();
+  Flow.reset();
+  showAIView('home');
+  setInterviewLang(lk, true);
+  renderLang();
+  ai.mode = 'exec';
+  ai.execSet = sk;
+  ai.execQueue = queue;
+  ai.lang = lk;
+  interviewLang = lk;
+  ai.persona = 'ceo';
+  ai.job = L ? 'Executive Interview' : '경력직·임원';
+  ai.bg = ''; ai.company = '';
+  ai.stage = 0; ai.inTail = false; ai.answers = []; ai.pendingTail = null; ai.pendingNext = null;
+  ai.busy = false; ai.phase = 'answering';
+  ai.maxQuestions = queue.length;
+  $('#chatLog').innerHTML = '';
+  $('#ansInput').value = ''; $('#ansErr').hidden = true; updateCount();
+  $('#composer').hidden = false;
+  $('#voiceHow').hidden = true;
+  const ms = $('#micStatus'); if (ms) ms.hidden = true;
+  ai.currentMain = queue[0].q;
+  showAIView('room');
+  roomHeader();
+  addMessage('ai', ai.currentMain, false);
+  setQuestionAudio('');
+  recResetDraft();
+  /* AI 비서 인사(TTS)가 끝나거나 greetMaxMs 안에 질문 TTS로 넘어간다 */
+  const beginFlow = () => { if (ai.mode === 'exec' && ai.phase === 'answering' && !$('#aiRoom').hidden) Flow.begin(); };
+  if (TTS.speaking && TTS._lastPromise) Promise.race([TTS._lastPromise, new Promise(r => setTimeout(r, FLOW_DELAYS.greetMaxMs))]).then(beginFlow);
+  else beginFlow();
+}
+
+function doRobotExecStart(cmd){
+  const lang = execLk(cmd.lang || interviewLang);
+  const L = lang === 'en';
+  const setKey = cmd.execSet || 'core';
+  const label = setKey === 'deep' ? (L ? '30 in-depth questions' : '심화 30문항') : setKey === 'bspe' ? (L ? 'BSPE 4 axes + 90-day hypothesis' : '임원 BSPE 4축·90일 가설') : (L ? '13 essential questions' : '핵심 13문항');
+  Robot.say(L ? `Great — starting the Executive Interview practice (${label}).` : `좋아요, 경력직·임원 실전 면접 ${label}으로 바로 들어갈게요!`, { speak: !!robotVoiceTurn, ms: 6000 });
+  startExecTrack(lang, setKey);
+}
+
+/* ── 가이드 · 체크리스트 시트 (황금색 럭셔리 시트) ── */
+let execSheetLang = 'ko';
+function execLsGet(key){ return readJSON(key) || {}; }
+function execLsSet(key, o){ LS.set(key, JSON.stringify(o)); return Object.keys(o).length; }
+
+function renderExecSheet(){
+  const body = $('#execSheetBody'); if (!body) return;
+  const lk = execLk(execSheetLang); const L = lk === 'en';
+  const g = EXEC_GUIDE[lk]; const meta = g.meta || {};
+  const chk = execLsGet('myeonjeopon.exec.check.' + lk);
+  const ask = execLsGet('myeonjeopon.exec.ask.' + lk);
+  const days = execLsGet('myeonjeopon.exec.days.' + lk);
+  const chkCount = Object.keys(chk).length;
+  const grp = {}; (g.deepGroups || []).forEach(x => { grp[x.id] = x; });
+
+  const coreHTML = g.core.map(c => `
+    <article class="es-q" data-es-core="${c.no}">
+      <div class="es-q-head"><span class="es-no">${pad2(c.no)}</span><b>${esc(c.q)}</b></div>
+      ${lk === 'ko' && c.qEn ? `<div class="es-q-en">${esc(c.qEn)}</div>` : ''}
+      <div class="es-rubric">
+        <div><b>${L ? 'Interviewer intent' : '면접관의 의도'}</b><span>${esc(c.intent)}</span></div>
+        <div><b>${L ? 'Response strategy' : '답변 전략'}</b><span>${esc(c.strategy)}</span></div>
+        <div><b>${L ? 'Sample answer' : '답변 예시'}</b><span>${esc(c.sample)}</span></div>
+        <div class="warn"><b>${L ? 'Pitfalls' : '주의할 점'}</b><span>${esc(c.pitfalls)}</span></div>
+      </div>
+      <button type="button" class="btn btn-ghost btn-sm es-prac" data-exec-practice="core" data-exec-no="${c.no}">▶ ${L ? 'Practice this question' : '이 질문 연습'}</button>
+    </article>`).join('');
+
+  const deepHTML = (g.deepGroups || []).map(gr => `
+    <div class="es-group">
+      <div class="es-group-head"><span class="es-gid">${esc(gr.id)}</span><div><b>${esc(gr.title)}</b><em>${esc(gr.sub)}</em></div></div>
+      ${g.deep.filter(d => d.group === gr.id).map(d => `
+        <article class="es-q es-deep">
+          <div class="es-q-head"><span class="es-no">${pad2(d.no)}</span><b>${esc(d.q)}</b></div>
+          <p class="es-tip">💡 ${esc(d.tip)}</p>
+          <button type="button" class="btn btn-ghost btn-sm es-prac" data-exec-practice="deep" data-exec-no="${d.no}">▶ ${L ? 'Practice' : '연습'}</button>
+        </article>`).join('')}
+    </div>`).join('');
+
+  const bspeHTML = g.bspe.map(b => {
+    const it = execBspeItem(lk, b);
+    return `
+    <article class="es-q es-bspe">
+      <div class="es-q-head"><span class="es-no">BSPE</span><b>${esc(it.key)}${b.name ? ' | ' + esc(b.name) : ''}</b></div>
+      <p class="es-tip">${esc(b.desc)}</p>
+      <button type="button" class="btn btn-ghost btn-sm es-prac" data-exec-practice="bspe" data-exec-key="${esc(it.key)}">▶ ${L ? 'Practice this axis' : '이 축 연습'}</button>
+    </article>`;
+  }).join('');
+
+  const daysHTML = `
+    <div class="es-days">
+      ${g.days90.map((d, i) => `
+        <label class="es-day ${days[i] ? 'is-done' : ''}">
+          <input type="checkbox" data-exec-days="${i}" ${days[i] ? 'checked' : ''}>
+          <span class="es-day-r">${esc(d.range)}</span>
+          <span class="es-day-t"><b>${esc(d.title)}</b><em>${esc(d.desc)}</em></span>
+        </label>`).join('')}
+    </div>
+    <p class="es-caution">⚠️ ${esc(g.days90Caution)}</p>
+    <button type="button" class="btn btn-ghost btn-sm es-prac" data-exec-practice="bspe" data-exec-key="days90">▶ ${L ? 'Practice the 90-day hypothesis' : '90일 가설로 답변 연습'}</button>`;
+
+  const askHTML = g.ask.map((a, i) => `
+    <div class="es-ask ${ask[i] ? 'is-done' : ''}">
+      <input type="checkbox" id="exAsk_${lk}_${i}" data-exec-ask="${i}" ${ask[i] ? 'checked' : ''}>
+      <label for="exAsk_${lk}_${i}" class="es-ask-t"><b>${esc(a.label)}</b><em>${esc(a.q)}</em></label>
+      <button type="button" class="es-say" data-exec-say="${i}" aria-label="${L ? 'Play question' : '질문 듣기'}">🔊</button>
+    </div>`).join('');
+
+  const checkHTML = g.checklist.map((c, i) => `
+    <label class="es-check ${chk[i] ? 'is-done' : ''}">
+      <input type="checkbox" data-exec-check="${i}" ${chk[i] ? 'checked' : ''}>
+      <span>${esc(c)}</span>
+    </label>`).join('');
+
+  const langBtns = `<div class="es-lang" role="group" aria-label="가이드 언어">
+      <button type="button" class="${lk === 'ko' ? 'is-on' : ''}" data-exec-lang="ko" aria-pressed="${lk === 'ko'}">🇰🇷 한국어 가이드</button>
+      <button type="button" class="${lk === 'en' ? 'is-on' : ''}" data-exec-lang="en" aria-pressed="${lk === 'en'}">🇺🇸 English</button>
+    </div>`;
+
+  body.innerHTML = `
+    <div class="es-head">
+      <div class="es-kicker">PETER BANG'S CAREER INSIGHT · ${esc(meta.edition || '')}</div>
+      <h3 class="es-title">${esc(meta.subtitle || meta.title || '')}</h3>
+      <p class="es-cover">“${esc(meta.coverLine || '')}”</p>
+      <p class="es-author">${esc(meta.author || '')}</p>
+      ${langBtns}
+      <p class="es-note">${esc(meta.note || '')}</p>
+    </div>
+
+    <section class="es-sec es-prep">
+      <h4>${L ? 'The purpose of an interview' : '면접의 본질'}</h4>
+      <p class="es-quote">“${esc(g.prep.quote)}”</p>
+      <div class="es-axes">${g.prep.axes.map(a => `<div class="es-axis"><b>${esc(a.name)}</b><span>${esc(a.q)}</span></div>`).join('')}</div>
+      <div class="es-star">${g.prep.star.map(s => `<div><b>${esc(s.letter)}</b><em>${esc(s.en)}</em><span>${esc(s.desc)}</span></div>`).join('')}</div>
+      <ul class="es-prep-list">${g.prep.prep.map(p => `<li><b>${esc(p.title)}</b> — ${esc(p.desc)}</li>`).join('')}</ul>
+    </section>
+
+    <section class="es-sec" id="esCore">
+      <div class="es-sec-head"><h4>${L ? '13 Essential Interview Questions' : '핵심 면접 질문 13'}</h4>
+        <button type="button" class="btn btn-primary btn-sm" data-exec-set="core">▶ ${L ? 'Start all 13' : '핵심 13 전체 연습'}</button></div>
+      <p class="es-sec-sub">${L ? 'Every question carries interviewer intent, response strategy, a sample answer and pitfalls.' : '각 질문에 면접관의 의도 · 답변 전략 · 답변 예시 · 주의할 점을 그대로 담았습니다.'}</p>
+      ${coreHTML}
+    </section>
+
+    <section class="es-sec" id="esDeep">
+      <div class="es-sec-head"><h4>${L ? '30 In-Depth Practice Questions' : '심화 예상 질문 30'}</h4>
+        <button type="button" class="btn btn-primary btn-sm" data-exec-set="deep">▶ ${L ? 'Start all 30' : '심화 30 전체 연습'}</button></div>
+      <p class="es-sec-sub">${L ? 'Grouped A–E: value & company, performance & organization, failure & change, leadership & career, relationships & motivation.' : 'A~E 5개 영역 — 기여가치·성과/조직·실패·변화/리더십/관계·동기.'}</p>
+      ${deepHTML}
+    </section>
+
+    <section class="es-sec" id="esBspe">
+      <div class="es-sec-head"><h4>${L ? 'Executive focus — BSPE 4 axes' : '임원 면접의 핵심 — BSPE 4축'}</h4>
+        <button type="button" class="btn btn-primary btn-sm" data-exec-set="bspe">▶ ${L ? 'BSPE + 90-day' : 'BSPE 4축 + 90일 가설 연습'}</button></div>
+      <p class="es-sec-sub">${L ? 'C-level interviews go beyond individual expertise to judgment, organizational leadership and accountability for outcomes.' : 'C-Level 인터뷰에서는 개인의 전문성을 넘어 경영 판단, 조직 운영, 성과 책임을 확인합니다.'}</p>
+      ${bspeHTML}
+      <h5 class="es-h5">${esc(g.days90Title)}</h5>
+      ${daysHTML}
+    </section>
+
+    <section class="es-sec" id="esAsk">
+      <h4>${esc(g.askTitle)}</h4>
+      <p class="es-sec-sub">${L ? 'Tick each question once you are ready to ask it — tap 🔊 to hear it.' : '면접관에게 물어볼 준비가 되면 체크하세요 — 🔊 로 질문을 들어볼 수 있어요.'}</p>
+      ${askHTML}
+    </section>
+
+    <section class="es-sec" id="esCheck">
+      <div class="es-sec-head"><h4>${esc(meta.checkTitle)} <span class="es-count" id="execCheckCount">${chkCount} / ${g.checklist.length}</span></h4></div>
+      <p class="es-sec-sub">${esc(meta.checkSub)}</p>
+      ${checkHTML}
+      <p class="es-closing">${esc(meta.closing)}</p>
+    </section>`;
+}
+
+function openExecGuide(langKey){
+  execSheetLang = langKey === 'en' ? 'en' : 'ko';
+  renderExecSheet();
+  openOverlay('ovExec');
+  const sb = $('#execSheetBody'); if (sb) sb.scrollTop = 0;
+}
+
+function bindExecSheet(){
+  const body = $('#execSheetBody'); if (!body) return;
+  body.addEventListener('change', e => {
+    const t = e.target;
+    if (!t || !t.matches) return;
+    if (t.matches('[data-exec-check]')){
+      const lk = execLk(execSheetLang); const o = execLsGet('myeonjeopon.exec.check.' + lk);
+      if (t.checked) o[t.dataset.execCheck] = 1; else delete o[t.dataset.execCheck];
+      const n = execLsSet('myeonjeopon.exec.check.' + lk, o);
+      const lab = t.closest('.es-check'); if (lab) lab.classList.toggle('is-done', t.checked);
+      const el = $('#execCheckCount'); if (el) el.textContent = n + ' / ' + EXEC_GUIDE[lk].checklist.length;
+    } else if (t.matches('[data-exec-ask]')){
+      const lk = execLk(execSheetLang); const o = execLsGet('myeonjeopon.exec.ask.' + lk);
+      if (t.checked) o[t.dataset.execAsk] = 1; else delete o[t.dataset.execAsk];
+      execLsSet('myeonjeopon.exec.ask.' + lk, o);
+      const row = t.closest('.es-ask'); if (row) row.classList.toggle('is-done', t.checked);
+    } else if (t.matches('[data-exec-days]')){
+      const lk = execLk(execSheetLang); const o = execLsGet('myeonjeopon.exec.days.' + lk);
+      if (t.checked) o[t.dataset.execDays] = 1; else delete o[t.dataset.execDays];
+      execLsSet('myeonjeopon.exec.days.' + lk, o);
+      const row = t.closest('.es-day'); if (row) row.classList.toggle('is-done', t.checked);
+    }
+  });
+  body.addEventListener('click', e => {
+    const lb = e.target.closest('[data-exec-lang]');
+    if (lb){ execSheetLang = lb.dataset.execLang === 'en' ? 'en' : 'ko'; renderExecSheet(); const sb = $('#execSheetBody'); if (sb) sb.scrollTop = 0; return; }
+    const say = e.target.closest('[data-exec-say]');
+    if (say){ const g = EXEC_GUIDE[execLk(execSheetLang)]; const a = g.ask[Number(say.dataset.execSay)]; if (a) TTS.speak(a.q, { lang: execLk(execSheetLang), gender: voiceGender, force: true }); return; }
+    const pr = e.target.closest('[data-exec-practice]');
+    if (pr){ const set = pr.dataset.execPractice; const no = (pr.dataset.execNo != null && pr.dataset.execNo !== '') ? Number(pr.dataset.execNo) : null; const key = pr.dataset.execKey || null; closeOverlay('ovExec'); startExecTrack(execSheetLang, set, no, key); return; }
+    const st = e.target.closest('[data-exec-set]');
+    if (st){ closeOverlay('ovExec'); startExecTrack(execSheetLang, st.dataset.execSet, null, null); return; }
+  });
+}
+
+function bindExecHero(){
+  const hero = $('#execHero'); if (!hero) return;
+  const bko = $('#btnExecStartKo'), ben = $('#btnExecStartEn'), bgd = $('#btnExecGuide');
+  if (bko) bko.addEventListener('click', e => { e.stopPropagation(); startExecTrack('ko', 'core'); });
+  if (ben) ben.addEventListener('click', e => { e.stopPropagation(); startExecTrack('en', 'core'); });
+  if (bgd) bgd.addEventListener('click', e => { e.stopPropagation(); openExecGuide(interviewLang); });
+  hero.addEventListener('click', e => { if (e.target.closest('button')) return; startExecTrack(interviewLang, 'core'); });
+  const gr = $('#btnExecGuideRoom'); if (gr) gr.addEventListener('click', () => openExecGuide(interviewLang));
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   v1.4 ② 접속 즉시 AI 코치 환영인사 & 버튼 없이 대화 시작
+   · 로드 직후: 환영 오버레이 + 환영 인사 자동 재생(TTS) 시도 → 되면 바로 1회 듣기
+   · 모바일 Chrome/Safari 정책으로 자동 재생·마이크가 막히면:
+     화면 아무 곳이나 한 번 터치 → 인사 음성 + 마이크 ON → 들은 말로 면접 화면 이동
+   ═══════════════════════════════════════════════════════════════════════ */
+const WELCOME_GREET = '안녕하세요! 면접픽 AI 코치입니다. 오늘 어떤 면접을 연습해 볼까요? 경력직·임원 면접이나 원하시는 직무를 편하게 말씀해 주세요.';
+const WELCOME_HINT_TAP = '👆 화면을 한 번 탭하면 인사 음성과 마이크가 바로 켜져요';
+
+let autoListenArmed = true; /* initWeb 에서 저장값으로 초기화 · 첫 탭에 ‘항상 듣기’ 자동 ON */
+
+const Welcome = {
+  open: false, phase: 'idle', tapped: false, autoTried: false, dismissed: false,
+  sr: null, srRunning: false, attempts: 0, interim: '', finalText: '',
+  timer: null, restartTimer: null,
+
+  isOpen(){ return !!this.open; },
+  setStatus(t){ const el = $('#welcomeStatus'); if (el) el.textContent = t; },
+  setLive(t){
+    const box = $('#welcomeLive'), lt = $('#welcomeLiveText');
+    if (box) box.hidden = !t;
+    if (lt) lt.textContent = t || '';
+  },
+
+  start(){
+    if (typeof MINI_APP !== 'undefined' && MINI_APP) return; /* 피클 미니앱: 실시간 마이크·자동 대화 없음 */
+    if (currentTab !== 'ai') return;
+    const ov = $('#welcomeOverlay'); if (!ov) return;
+    this.open = true; this.dismissed = false; this.phase = 'idle'; this.tapped = false; this.autoTried = false;
+    this.attempts = 0; this.interim = ''; this.finalText = '';
+    ov.hidden = false;
+    document.body.classList.add('welcome-open');
+    const wc = $('#welcomeChar'); if (wc) wc.dataset.char = assistantChar;
+    this.setStatus(WELCOME_HINT_TAP);
+    this.setLive('');
+    setTimeout(() => { if (this.open && !this.dismissed) this.autoTry(); }, 60);
+  },
+
+  /* 로드 직후 자동 재생 시도 — 되면 이어서 자동 1회 듣기, 막히면 탭 안내로 전환 */
+  autoTry(){
+    if (!this.open || this.autoTried || this.dismissed) return;
+    this.autoTried = true;
+    this.phase = 'greeting';
+    this.setStatus('🔊 환영 인사를 준비하고 있어요…');
+    try { setRobotMood('speaking'); } catch(e){}
+    let pr;
+    try { pr = TTS.speak(WELCOME_GREET, { force: true, lang: 'ko', gender: voiceGender, startTimeoutMs: 900 }); } catch(e){ pr = Promise.resolve(false); }
+    Promise.resolve(pr).then(ok => {
+      if (!this.open || this.dismissed || this.phase !== 'greeting') return;
+      if (ok){ this.listen(); }
+      else {
+        this.phase = 'idle';
+        try { setRobotMood('idle'); } catch(e){}
+        this.setStatus(WELCOME_HINT_TAP);
+      }
+    });
+  },
+
+  /* 화면 아무 곳이나 첫 터치 → 인사 음성 + 마이크 ON */
+  onTap(){
+    if (!this.open || this.dismissed) return;
+    if (this.phase === 'greeting' || this.phase === 'listening') return;
+    this.tapped = true;
+    autoListenArmed = false;
+    this.greetThenListen();
+  },
+
+  greetThenListen(){
+    this.phase = 'greeting';
+    this.setStatus('🔊 환영 인사를 들려드리고 있어요…');
+    try { setRobotMood('speaking'); } catch(e){}
+    let pr;
+    try { pr = TTS.speak(WELCOME_GREET, { force: true, lang: 'ko', gender: voiceGender }); } catch(e){ pr = Promise.resolve(false); }
+    Promise.resolve(pr).then(() => {
+      if (!this.open || this.dismissed || this.phase !== 'greeting') return;
+      this.listen();
+    });
+  },
+
+  listen(){
+    if (!this.open || this.dismissed) return;
+    if (!SpeechRec){
+      this.phase = 'manual';
+      this.setStatus('이 브라우저에서는 음성 인식을 쓸 수 없어요. 아래 버튼으로 바로 시작하거나 화면에서 골라 주세요.');
+      try { setRobotMood('idle'); } catch(e){}
+      return;
+    }
+    this.phase = 'listening';
+    this.attempts = 0; this.interim = ''; this.finalText = '';
+    this.setStatus('🎙️ 듣고 있어요… “경력직 면접 시작”처럼 편하게 말씀해 주세요');
+    try { setRobotMood('listening'); } catch(e){}
+    /* 백그라운드 ‘항상 듣기’가 켜져 있으면 잠시 내려 인식기 1개 제한 충돌을 막는다 */
+    try { if (robotSRRunning) stopRobotSR(); } catch(e){}
+    this.startSR();
+  },
+
+  startSR(){
+    if (!this.open || this.dismissed || this.phase !== 'listening') return;
+    clearTimeout(this.restartTimer); this.restartTimer = null;
+    try {
+      if (!this.sr){
+        this.sr = new SpeechRec();
+        this.sr.continuous = false;
+        this.sr.interimResults = true;
+        this.sr.maxAlternatives = 1;
+      }
+      this.sr.lang = interviewLang === 'en' ? 'en-US' : 'ko-KR';
+      this.sr.onresult = ev => {
+        if (!this.open || this.phase !== 'listening') return;
+        let interim = '', finalText = '';
+        try {
+          for (let i = ev.resultIndex; i < ev.results.length; i++){
+            const r = ev.results[i]; const t = (r[0] && r[0].transcript) || '';
+            if (r.isFinal) finalText += ' ' + t; else interim += ' ' + t;
+          }
+        } catch(e){}
+        const live = (finalText || interim).trim();
+        if (live) this.setLive(live);
+        if (finalText.trim()) this.handle(finalText.trim());
+        else this.interim = interim.trim();
+      };
+      this.sr.onerror = ev => {
+        if (!this.open || this.phase !== 'listening') return;
+        const e = (ev && ev.error) || '';
+        if (e === 'not-allowed' || e === 'service-not-allowed' || e === 'audio-capture' || e === 'network') this.onBlocked(e);
+      };
+      this.sr.onend = () => {
+        if (!this.open || this.phase !== 'listening') return;
+        const last = String(this.interim || '').trim();
+        if (last){ this.interim = ''; this.handle(last); return; }
+        this.attempts += 1;
+        if (this.attempts >= 2){ this.onBlocked('nospeech'); return; }
+        this.restartTimer = setTimeout(() => { if (this.open && this.phase === 'listening') this.startSR(); }, 240);
+      };
+      this.attempts += 1;
+      this.srRunning = true;
+      this.sr.start();
+      clearTimeout(this.timer);
+      this.timer = setTimeout(() => { if (this.open && this.phase === 'listening') this.onBlocked('timeout'); }, 12000);
+    } catch(e){ this.onBlocked('unavailable'); }
+  },
+
+  stopSR(){
+    clearTimeout(this.timer); this.timer = null;
+    clearTimeout(this.restartTimer); this.restartTimer = null;
+    this.srRunning = false;
+    try { if (this.sr){ this.sr.onresult = null; this.sr.onend = null; this.sr.onerror = null; this.sr.abort(); } } catch(e){}
+  },
+
+  onBlocked(reason){
+    this.stopSR();
+    this.phase = 'blocked';
+    const msg = reason === 'nospeech'
+      ? '잘 안 들렸어요. 화면을 한 번 탭하고 다시 말씀해 주세요.'
+      : (reason === 'network' ? '음성 인식 연결이 안 돼요. 화면을 한 번 탭하면 다시 시도할게요.' : '마이크를 켜려면 화면을 한 번 탭해 주세요.');
+    this.setStatus('👆 ' + msg + ' 또는 아래 버튼으로 바로 시작할 수 있어요.');
+    this.setLive('');
+    try { setRobotMood('idle'); } catch(e){}
+  },
+
+  handle(text){
+    const t = String(text || '').trim();
+    if (!t || !this.open || this.dismissed) return;
+    this.stopSR();
+    clearTimeout(this.timer); this.timer = null;
+    const cmd = parseRobotCommand(t);
+    this.open = false; this.dismissed = true; this.phase = 'done';
+    const ov = $('#welcomeOverlay'); if (ov) ov.hidden = true;
+    document.body.classList.remove('welcome-open');
+    autoListenArmed = false;
+    if (SpeechRec){ robotListenOn = true; const sw = $('#swRobotListen'); if (sw) sw.checked = true; }
+    try { setRobotMood('idle'); } catch(e){}
+    robotVoiceTurn = true;
+    try { executeRobotCommand(cmd, 'welcome'); } finally { robotVoiceTurn = false; }
+    try { syncRobotListen(); } catch(e){}
+  },
+
+  pickExec(){
+    if (!this.open) return;
+    this.stopSR();
+    try { TTS.cancel(); } catch(e){}
+    this.open = false; this.dismissed = true; this.phase = 'done';
+    const ov = $('#welcomeOverlay'); if (ov) ov.hidden = true;
+    document.body.classList.remove('welcome-open');
+    autoListenArmed = false;
+    if (SpeechRec && !robotListenOn){ robotListenOn = true; const sw = $('#swRobotListen'); if (sw) sw.checked = true; }
+    try { setRobotMood('idle'); } catch(e){}
+    startExecTrack(execLk(interviewLang), 'core');
+  },
+
+  /* 테스트 · 건너뛰기용: 환영 오버레이를 조용히 닫는다 (arm=true 면 기존 첫 탭처럼 ‘항상 듣기’ ON) */
+  skip(arm){
+    this.stopSR();
+    try { TTS.cancel(); } catch(e){}
+    clearTimeout(this.timer); this.timer = null;
+    this.open = false; this.dismissed = true; this.phase = 'done';
+    const ov = $('#welcomeOverlay'); if (ov) ov.hidden = true;
+    document.body.classList.remove('welcome-open');
+    try { setRobotMood('idle'); } catch(e){}
+    if (arm && SpeechRec && !robotListenOn){
+      autoListenArmed = false;
+      try { setRobotListen(true); } catch(e){}
+    }
+  }
+};
+
+function bindWelcome(){
+  const ov = $('#welcomeOverlay'); if (!ov) return;
+  ov.addEventListener('click', e => {
+    if (e.target.closest('#welcomeExecBtn')){ e.stopPropagation(); Welcome.pickExec(); return; }
+    if (e.target.closest('#welcomeSkipBtn')){ e.stopPropagation(); Welcome.skip(false); return; }
+    Welcome.onTap();
+  });
+  document.addEventListener('keydown', e => {
+    if (!Welcome.isOpen()) return;
+    if (e.key === 'Enter' || e.key === ' '){ Welcome.onTap(); }
+  });
+}
+
+(function setupV14(){
+  bindExecHero();
+  bindExecSheet();
+  bindWelcome();
+})();
+
 
 init();
 
