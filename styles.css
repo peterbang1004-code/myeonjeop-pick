@@ -828,6 +828,10 @@ input[type=range]{display:block; width:100%; height:40px; margin:0; accent-color
 .picky-img{display:block; width:100%; height:100%; object-fit:cover; object-position:50% 42%; pointer-events:none; -webkit-user-drag:none; user-select:none; -webkit-user-select:none}
 /* 작은 원형 얼굴(목소리 선택·캐릭터 선택 칩)은 머리 중심으로 살짝 확대 */
 .co-face .picky-img, .vo-face .picky-img{object-position:50% 20%; transform:scale(1.28); transform-origin:50% 18%}
+/* v1.4.10 — 면접관 임원 아바타(정장 남성/여성) : 작은 원형에서도 정장 실루엣·얼굴이 또렷하게 */
+.exec-art{display:block; width:100%; height:100%; border-radius:50%; overflow:hidden; background:#F2ECE0; transform-origin:50% 100%}
+.exec-img{display:block; width:100%; height:100%; object-fit:cover; object-position:50% 28%; pointer-events:none; -webkit-user-drag:none; user-select:none; -webkit-user-select:none}
+.co-face .exec-img, .vo-face .exec-img{object-position:50% 24%; transform:scale(1.06); transform-origin:50% 30%}
 .ch-bob{transform-origin:60px 120px; animation:chBob 3.6s ease-in-out infinite}
 @keyframes chBob{0%,100%{transform:translateY(0)} 50%{transform:translateY(-1.6px)}}
 .ch-eyes{transform-origin:60px 52px; animation:chBlink 4.4s infinite}
@@ -1107,6 +1111,7 @@ body{
 .exec-hero-title{margin:12px 0 0; font-family:var(--font-display); font-weight:400; font-size:clamp(26px, 7.4vw, 40px); line-height:1.18; color:#FBF6EA; letter-spacing:-.01em; text-shadow:0 2px 16px rgba(0,0,0,.35)}
 .exec-hero-sub{margin:10px 0 0; font-size:13.5px; line-height:1.66; color:rgba(245,240,228,.84); word-break:keep-all}
 .exec-hero-sub b{color:var(--exec-gold-2); font-weight:800}
+.exec-hero-sub .eh-brand{white-space:nowrap}
 .exec-hero-actions{display:flex; flex-wrap:wrap; gap:8px; margin-top:14px}
 .exec-btn-main{
   min-height:50px; padding:0 16px; border-radius:14px; font-size:15px; font-weight:800;
