@@ -1242,3 +1242,12 @@ body.welcome-open{overflow:hidden}
   .exec-hero-stats{grid-template-columns:repeat(4, 1fr); max-width:560px}
   .welcome-card{max-width:460px}
 }
+
+/* ══════════ v1.4.1 — 모범답안 · 코칭 미리보기 카드 / 면접방 음성 명령 ══════════ */
+.coach.coach-preview{border-color:rgba(201,162,90,.75)}
+.coach-preview .coach-head .c-score.preview-tag b{font-size:12px; letter-spacing:.02em; padding:3px 9px; border-radius:999px; background:#0F1B33; color:var(--exec-gold-2, #E6C987); font-family:var(--font-num); line-height:1.25}
+.coach-preview .cp-rows{margin-top:9px; display:flex; flex-direction:column; gap:6px}
+.coach-preview .cp-row{display:grid; grid-template-columns:88px 1fr; gap:8px; font-size:12.5px; line-height:1.55}
+.coach-preview .cp-row b{font-size:11.5px; font-weight:800; color:#7A5B1E; letter-spacing:.01em; word-break:normal; overflow-wrap:normal}
+.coach-preview .cp-row span{word-break:keep-all; overflow-wrap:anywhere}
+@media (prefers-color-scheme: dark){ .coach-preview .cp-row b{color:var(--exec-gold-2)} }
