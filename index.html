@@ -27,7 +27,7 @@
   <div class="topbar-in">
     <div class="brand">
       <div class="wordmark">면접픽<span class="on">PICK</span></div>
-      <div class="tagline">당신의 면접을 켜다 <span class="ver-badge" id="verBadge" title="앱 버전" aria-label="앱 버전 v1.4.3">v1.4.3</span></div>
+      <div class="tagline">당신의 면접을 켜다 <span class="ver-badge" id="verBadge" title="앱 버전" aria-label="앱 버전 v1.4.4">v1.4.4</span></div>
     </div>
     <div class="dial" id="dial" aria-hidden="true">
       <span class="dial-lamp"></span>
@@ -216,6 +216,7 @@
       <div class="flow-strip" id="flowStrip" data-state="idle" aria-live="polite">
         <span class="fs-dot" aria-hidden="true"></span><span id="flowText">면접을 준비하고 있어요</span>
       </div>
+      <button type="button" class="sim-bar" id="simBar" hidden aria-live="polite" title="탭하면 모범답안 시뮬레이션을 멈춰요">🔊 모범답안 시뮬레이션 중 · '그만' 말하거나 탭하면 멈춤</button>
       <audio id="qAudio" preload="auto"></audio>
       <audio id="modelAudio" preload="auto"></audio>
       <div class="chat" id="chatLog" aria-live="polite"></div>
@@ -509,6 +510,9 @@
     <p class="welcome-note">“경력직 면접 시작”, “삼성전자 마케팅 면접 시작”처럼 한 번에 말해도 되고, “신입입니다”·“경력직”·“영어 인터뷰”처럼 단계별로 말해도 AI 코치가 되물어보며 이어가요.</p>
   </div>
 </div>
+
+<!-- ══ v1.4.4 AI 발화 중 원탭 중단(Barge-in) 바 — TTS가 말하는 동안 탭하면 즉시 끊고 마이크 ON ══ -->
+<button type="button" class="barge-bar" id="bargeBar" hidden aria-label="AI 말을 끊고 말하기">🛑 말 끊고 말하기 / 그만</button>
 
 <!-- ══ 상주형 AI 비서 '면접픽 AI 비서' (남성/여성 정장 캐릭터) ══ -->
 <div class="robot-dock" id="robotDock">
