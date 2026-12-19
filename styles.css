@@ -1251,3 +1251,12 @@ body.welcome-open{overflow:hidden}
 .coach-preview .cp-row b{font-size:11.5px; font-weight:800; color:#7A5B1E; letter-spacing:.01em; word-break:normal; overflow-wrap:normal}
 .coach-preview .cp-row span{word-break:keep-all; overflow-wrap:anywhere}
 @media (prefers-color-scheme: dark){ .coach-preview .cp-row b{color:var(--exec-gold-2)} }
+
+/* v1.4.2 — 영어 면접방 상단 🇰🇷 한국어로 바꾸기 원탭 전환 버튼 */
+.room-ko-bar{margin:0 0 12px}
+.room-ko-bar[hidden]{display:none}
+.room-ko-quick{display:flex; align-items:center; justify-content:center; gap:6px; width:100%; min-height:46px; padding:10px 14px;
+  border:2px solid var(--ink); border-radius:14px; background:var(--signal); color:var(--on-signal); font-size:14.5px; font-weight:800;
+  box-shadow:0 3px 0 var(--ink); cursor:pointer; letter-spacing:-.01em}
+.room-ko-quick:hover{background:var(--signal-press)}
+.room-ko-quick:active{transform:translateY(2px); box-shadow:0 1px 0 var(--ink)}
