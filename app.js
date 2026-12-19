@@ -3187,7 +3187,7 @@ function onTtsSpeakEnd(){
    ═══════════════════════════════════════════════════════════════════════ */
 const SMART_BARGE = {
   GUARD_MS: 200,         /* 발화 시작 뒤 에코·소음 기준선 측정 시간 — 이 구간에서는 끊지 않는다 (v1.4.9 350 → 200ms) */
-  HOLD_MS: 90,           /* 음성 대역 돌출이 이만큼 연속 지속되어야 사람 목소리로 판정 (80~110ms) */
+  HOLD_MS: 60,           /* v1.4.13 — 90 → 60ms: 발화 시작 앞말 손실을 줄이기 위해 감지 지속 시간을 단축(50~70ms) */
   POLL_MS: 20,           /* 음성 대역 에너지 샘플링 간격 (50Hz) */
   BAND_LO_HZ: 300,       /* 사람 목소리 대역 하한 — 환풍기 저주파(~250Hz 이하) 차단 */
   BAND_HI_HZ: 3400,      /* 사람 목소리 대역 상한 — 고주파 화이트노이즈 차단 */
@@ -3256,6 +3256,7 @@ const SmartBarge = {
   timer: null, starting: false, armed: false, active: false, session: 0,
   guardUntil: 0, echoFloor: 0, noiseFloor: 0, noiseEma: 0, threshold: 0, overSince: 0, samples: 0, ring: [],
   lastRms: 0, fires: 0, reason: 'idle', denied: false, backoffUntil: 0, calibrated: false, media: false, gumCalls: 0,
+  fireAt: 0, handoffMs: null, handoffBusy: false,
   enabled(){
     return BARGE_ECHO_RISK && !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)
       && !!(window.AudioContext || window.webkitAudioContext);
@@ -3264,7 +3265,11 @@ const SmartBarge = {
   alive(){ return this.speaking() || (typeof ModelSim !== 'undefined' && !!ModelSim.active); },
   contextOpen(){
     if (typeof Welcome !== 'undefined' && Welcome.isOpen()) return Welcome.phase !== 'listening';
-    return robotInRoom();
+    if (robotInRoom()) return true;
+    /* v1.4.13 — 메인 화면 AI 코치(피키) 말풍선 안내(TTS) 중에도 끼어들기(바지인) 허용 */
+    const bs = $('#brandStage');
+    if (bs && !bs.hidden) return false;
+    return !!TTS.speaking && !robotOneShotActive && !Rec.active && !Rec.starting;
   },
   canArm(){
     return this.enabled() && this.speaking() && this.contextOpen()
@@ -3368,27 +3373,46 @@ const SmartBarge = {
     if (!this.active) return;
     this.fires += 1;
     this.reason = 'cut';
+    this.fireAt = Date.now();
     const wasWelcome = (typeof Welcome !== 'undefined' && Welcome.isOpen());
-    this.release();
-    /* 즉시 AI 발화 정지 (0ms) */
-    try { window.speechSynthesis.cancel(); } catch(e){}
-    try { TTS.stop(); } catch(e){}
-    try { Flow._clear(); } catch(e){}
-    try { $('#qAudio').pause(); } catch(e){}
-    try { stopModelAudio(); } catch(e){}
-    this.media = false;
-    if (wasWelcome){
-      /* 웰컴 인사·코치 멘트를 끊고 바로 사람 말을 듣는다 */
-      try {
-        if (Welcome.open && !Welcome.dismissed && Welcome.phase !== 'listening'){
-          Welcome.interim = ''; Welcome.finalText = '';
-          Welcome.listen();
-        }
-      } catch(e){}
-      return;
+    const inRoom = robotInRoom();
+    /* v1.4.13 — 앞말 잘림 최소화를 위한 0ms 핸드오프 순서:
+       ① AI 발화 엔진부터 즉시 정지 (speechSynthesis.cancel → TTS.stop)
+          · 이 때 TTS 종료 콜백이 백그라운드 ‘항상 듣기’ SR을 먼저 켜지 않도록 handoffBusy 로 잠시 막는다.
+       ② 감시 스트림(마이크 트랙·AudioContext) 즉시 해제 — 마이크를 바로 반환
+       ③ 같은 틱에서 SpeechRecognition 시작 (웰컴 listen / 면접방 Rec.start / 메인 1회 듣기) */
+    this.handoffBusy = true;
+    try {
+      try { window.speechSynthesis.cancel(); } catch(e){}
+      try { TTS.stop(); } catch(e){}
+      this.release();
+      try { Flow._clear(); } catch(e){}
+      try { $('#qAudio').pause(); } catch(e){}
+      try { stopModelAudio(); } catch(e){}
+      this.media = false;
+      if (wasWelcome){
+        /* 웰컴 인사·코치 멘트를 끊고 바로 사람 말을 듣는다 */
+        try {
+          if (Welcome.open && !Welcome.dismissed && Welcome.phase !== 'listening'){
+            Welcome.interim = ''; Welcome.finalText = '';
+            Welcome.listen({ barge: true });
+          }
+        } catch(e){}
+        this.handoffMs = Date.now() - this.fireAt;
+        return;
+      }
+      if (inRoom){
+        /* 면접방 — 무조건 사용자 말 듣기(Rec.start)로 직행. 에코 재시도 루프 없음 */
+        try { bargeInSpeak('', 'smart'); } catch(e){}
+        this.handoffMs = Date.now() - this.fireAt;
+        return;
+      }
+      /* 메인 화면(피키 말풍선 안내 중) — 즉시 끊고 바로 1회 집중 듣기 */
+      try { startRobotOneShot(); } catch(e){}
+      this.handoffMs = Date.now() - this.fireAt;
+    } finally {
+      this.handoffBusy = false;
     }
-    /* 면접방 — 무조건 사용자 말 듣기(Rec.start)로 직행. 에코 재시도 루프 없음 */
-    try { bargeInSpeak('', 'smart'); } catch(e){}
   },
   release(){
     clearInterval(this.timer); this.timer = null;
@@ -3437,7 +3461,7 @@ function bargeInSpeak(text, source){
     Flow.state = 'listening';
     setFlowStrip('listening', ai.lang === 'en' ? '🎙️ Interrupted — go ahead and speak' : '🎙️ 말 끊고 말하기 — 편하게 말씀해 주세요');
     setRobotMood('answering');
-    Rec.start('answer', seed ? { seed, fast: true } : { fast: true });
+    Rec.start('answer', Object.assign({ fast: true, barge: true }, seed ? { seed } : {}));
     return true;
   }
   return false;
@@ -3620,6 +3644,21 @@ function extractCompany(text, jobMatch){
 
 /* 일상 인사·마이크 테스트·일반 대화 패턴 (명령으로 못 알아듣지 않고 다정하게 대화형으로 응답) */
 const ROBOT_CHAT_RE = /들리|들려|테스트|아아|여보세요|안녕|반가|피터|비서|뭐야|누구|(^|\s)(하이|헬로|hello|hi|hey)(\s|$)/;
+/* v1.4.13 — 인사·오프닝 건너뛰기 명령 (“바로 넘어가”·“넘어가 줘”·“건너뛰어”·“스킵”·“인사 그만”·“그만하고 넘어가”·“넘어가 좋아” 등)
+   · “그만” 종료보다 먼저 판정한다(단, “인사/오프닝”이 붙은 경우만 — 단독 “그만”은 기존대로 종료).
+   · “다음·스킵·딴 거·다른 질문”은 기존대로 intent 'next' 로 통일한다. */
+const ROBOT_SKIP_RE = /^(?:(?:네|응|어|좋아|좋아요|그래|그래요|그럼|자|바로|지금|일단|좀|빨리|그냥|잠깐|오케이|ok|okay|now|just)\s+)*(?:(?:(?:환영\s*인사|시작\s*인사|인사말|인사|오프닝)(?:은|는|도|이|가|을|를)?\s*(?:그만(?:해|해요|해줘|해주세요|하고|두고|됐어|됐어요|이야)?|관둬|관둘래|생략(?:해|해줘|해요|해주세요)?|빼고|빼|말고|없이|안\s*해도\s*(?:돼|돼요)|필요\s*없(?:어|어요)|됐어(?:요)?|스킵(?:해|해줘|해요)?|건너\s*뛰(?:어|어줘|어요|기|고)|넘어가\s*(?:줘|요|주세요|줘요)?|넘겨)(?:\s*(?:좋아|좋아요|그래|그래요|네|응|어|해|해줘|해요|줘|주세요|please|now|부탁해|부탁해요))*)|(?:(?:(?:환영\s*인사|시작\s*인사|인사말|인사|오프닝)(?:은|는|도|이|가|을|를)?\s*)?(?:그만(?:하고|두고)\s+)?(?:바로\s*|빨리\s*|그냥\s*|좀\s*)?(?:넘어가\s*(?:줘|줘요|주세요|요|세요|볼게|볼래|주실래|갈래|가요|볼까|시다)?|너머가\s*(?:줘|줘요|주세요|요|볼게)?|건너\s*뛰(?:어|어\s*줘|어줘|어요|어주세요|어\s*좋아|어\s*좋아요|기|고|자|어\s*볼래)?|스킵(?:해|해줘|해요|해주세요|할래|하고|좋아)?|skip|next|pass|다음(?:\s*(?:으로|질문|단계|화면|진행|넘어가|이동|시작))?|넥스트(?:\s*(?:질문|퀘스천))?)(?:\s*(?:좋아|좋아요|그래|그래요|네|응|어|해|해줘|해요|줘|주세요|please|now|부탁해|부탁해요))*))$/;
+/* v1.4.13 — 앞말이 잘린 부분 발화(예: “준비해 줘”, “해 줘”, “시작”) 판별.
+   · 직무·회사·면접 같은 실제 내용이 없는 짧은 조각만 해당한다(일반 대화·답변은 제외). */
+const PARTIAL_JOB_RE = /(마케팅|인사\s*담당|인사|개발|백엔드|프론트|디자인|영업|재무|회계|전략|기획|데이터|운영|생산|품질|구매|물류|유통|광고|홍보|고객|서비스|연구|분석|관리|비서|법무|투자|상품|콘텐츠|마케터|엔지니어|프로덕트|pm|pd|hr|ux|ui|삼성|토스|네이버|카카오|쿠팡|현대|lg|sk|신입|경력|임원|영어|한국어)/i;
+const PARTIAL_FRAGMENT_RE = /^(?:(?:좀|그냥|바로|지금|일단|제발|빨리|그거|그걸|이거|이걸)\s+)*(?:준비\s*(?:해|해\s*줘|해\s*주세요)?|해\s*줘|해\s*주세요|해줘|해줘요|해주세요|해\s*볼래|해볼래|시작|시작\s*해|시작해\s*줘|시작해줘|시작해\s*주세요|시작해주세요|하고\s*싶어|하고\s*싶어요|하고\s*싶다|할래|할래요|볼래|볼래요|원해|원해요|주세요|줘|줘요|도와\s*줘|도와줘|열어\s*줘|열어줘|틀어\s*줘|틀어줘|보여\s*줘|보여줘|가\s*줘|갈래|면접|인터뷰|연습|연습\s*해|연습해\s*줘|연습해줘|하면\s*돼|할\s*수\s*있어|도와|help)(?:\s*(?:줘|줘요|주세요|요|해|해요|해줘|해주세요|할래|볼래|좋아|좋아요))*$/;
+function isPartialUtterance(raw){
+  const t = normalizeCmd(raw);
+  const compact = t.replace(/\s+/g, '');
+  if (!compact || compact.length > 14) return false;
+  if (PARTIAL_JOB_RE.test(t)) return false;
+  return PARTIAL_FRAGMENT_RE.test(t);
+}
 function parseRobotCommand(raw){
   const text = normalizeCmd(raw);
   const out = { raw: String(raw || ''), text, intent: 'unknown', job: null, jobEn: null, lang: null, persona: null, voice: null, tab: null, count: null, company: null, execSet: null };
@@ -3629,6 +3668,10 @@ function parseRobotCommand(raw){
   const has = re => re.test(text);
   const compact = text.replace(/\s+/g, '');
   const isShort = compact.length <= 30;
+
+  /* v1.4.13 — 인사·오프닝 건너뛰기 ("바로 넘어가"·"넘어가 줘"·"건너뛰어"·"스킵"·"인사 그만"·"그만하고 넘어가"·"넘어가 좋아") → next (종료 '그만'보다 먼저)
+     단독 '그만'·'그만하고 싶어'는 ROBOT_SKIP_RE 에 걸리지 않으므로 기존대로 stop 이다. */
+  if (isShort && ROBOT_SKIP_RE.test(text)){ out.intent = 'next'; out.skip = true; return out; }
 
   /* 그만 / 종료 → stop  (먼저 검사: "그만"은 멈춤보다 강하다) */
   if (isShort && (has(/(^|\s)(그만|그만해|그만해줘|그만둘래|그만할래|그만할게|그만하고\s*싶어\w*|이제\s*그만|종료|종료해|끝|끝내|끝내줘|끝낼래|중지|중단|중단해|스톱|stop|quit|exit)(\s|$)/)
@@ -3661,7 +3704,7 @@ function parseRobotCommand(raw){
   }
   /* 면접 시작 (회사명 · 문항 수 · 직무 · 언어 · 면접관 유형 추출) */
   const interviewWord = has(/(면접|interview|인터뷰)/);
-  const startWord = has(/(시작|시작해|시작해줘|스타트|start|begin|켜줘|틀어|해줘|해봐|go\b)/)
+  const startWord = has(/(시작|시작해|시작해줘|스타트|start|begin|켜줘|틀어|해줘|해\s*줘|준비해\s*줘|준비\s*해\s*줘|해봐|해\s*봐|go\b)/)
     || (interviewWord && has(/(바꿔\s*줘|바꿔\s*주세요|전환해\s*줘|전환해\s*주세요|돌려\s*줘|돌려\s*주세요|틀어\s*줘|틀어\s*주세요)/));
   if (interviewWord && startWord){
     out.intent = 'start';
@@ -4303,7 +4346,7 @@ const Rec = {
   audioCtx: null, analyser: null, srcNode: null, buf: null,
   timer: null, startedAt: 0, lastVoiceAt: 0, speechStarted: false, level: 0,
   lastUrl: null, lastSec: 0, fresh: false, stopReason: '', cancelNext: false, _roomCmd: null,
-  _roomCmdTimer: null, _roomCmdPending: '',
+  _roomCmdTimer: null, _roomCmdPending: '', bargeHandoffMs: null,
 
   readLevel(){
     if (!this.analyser) return 0;
@@ -4625,6 +4668,10 @@ const Rec = {
           this._scheduleSrRestart(wasNoSpeech ? REC_SR_RESUME_MS : REC_SR_RESTART_MS);
         };
         this.sr.start();
+        /* v1.4.13 — 바지인 컷 → SpeechRecognition 시작까지의 핸드오프 지연 계측(ms) */
+        if (opt && opt.barge && typeof SmartBarge !== 'undefined' && SmartBarge.fireAt){
+          this.bargeHandoffMs = Date.now() - SmartBarge.fireAt;
+        }
       } catch(e){ this.sr = null; }
     } else {
       showRecNote(NO_SPEECH_MSG, 'alert');
@@ -5098,6 +5145,45 @@ function robotUnknownReplyText(raw){
   const shown = t.length > 40 ? (t.slice(0, 40) + '…') : t;
   return `방금 ‘${shown}’라고 하셨죠? ‘마케팅 면접 시작’이나 ‘삼성전자 질문 10개 해줘’처럼 말씀하시면 바로 열어드릴게요!`;
 }
+/* v1.4.13 — 앞말이 잘린 부분 인식(“준비해 줘”·“해 줘”·“시작” 등) 처리:
+   긴 안내 TTS 로 마이크를 다시 막지 않는다. 화면 토스트만 띄우고, 무음 상태로 즉시 계속 듣는다. */
+const PARTIAL_PROMPT_TEXT = '어떤 직무로 시작할까요? 예: 마케팅 면접';
+function robotPartialListen(raw){
+  try { TTS.cancel(); } catch(e){}
+  try { if (typeof SmartBarge !== 'undefined') SmartBarge.disarm(); } catch(e){}
+  try { setRobotMood('listening'); } catch(e){}
+  toast(PARTIAL_PROMPT_TEXT);
+  const b = $('#robotBubble');
+  if (b){
+    b.textContent = '어떤 직무로 시작할까요? 예: “마케팅 면접”이라고 말씀해 주세요.';
+    b.hidden = false;
+    clearTimeout(Robot.bubbleTimer);
+    Robot.bubbleTimer = setTimeout(() => { b.hidden = true; }, 5000);
+  }
+  if (robotInRoom()){
+    if (!Rec.active && !Rec.starting){ try { Rec.start('answer', { fast: true, barge: true }); } catch(e){} }
+    return;
+  }
+  if (robotOneShotActive) return; /* 이미 듣고 있으면 그대로 유지 */
+  if (SpeechRec){ try { startRobotOneShot(); } catch(e){} }
+}
+/* v1.4.13 — 메인 화면에서 “바로 넘어가·건너뛰어·인사 그만” → 인사·오프닝을 끊고 직무 선택으로 */
+function robotSkipToMain(){
+  try { TTS.cancel(); } catch(e){}
+  try { if (typeof SmartBarge !== 'undefined') SmartBarge.disarm(); } catch(e){}
+  try { stopRobotOneShot(true); } catch(e){}
+  try { if (typeof Welcome !== 'undefined' && Welcome.isOpen()) Welcome.skip(false); } catch(e){}
+  try { if (typeof Intro !== 'undefined' && Intro.isOpen()) Intro.close('start'); } catch(e){}
+  try { setRobotMood('idle'); } catch(e){}
+  toast('바로 직무 선택으로 넘어갈게요 — ' + PARTIAL_PROMPT_TEXT);
+  try { if (typeof Intro !== 'undefined') Intro.scrollToStart(); } catch(e){}
+  if (!robotInRoom() && SpeechRec && !robotListenOn){
+    /* 계속 듣기(무음) — 다음 말을 바로 받을 수 있게 */
+    try { startRobotOneShot(); } catch(e){}
+  } else {
+    try { syncRobotListen(); } catch(e){}
+  }
+}
 /* 대화형으로 대답(말풍선+TTS)한 뒤, 바로 이어서 들을 준비(1회 집중 듣기)를 다시 켠다 */
 function robotReplyAndKeepListening(reply){
   const t0 = Date.now();
@@ -5202,6 +5288,8 @@ function stopRobotSR(){
   try { if (robotSR){ robotSR.onend = null; robotSR.abort(); } } catch(e){}
 }
 function syncRobotListen(){
+  /* v1.4.13 — 바지인 컷 핸드오프 중에는 TTS 종료 콜백이 백그라운드 SR을 먼저 켜지 않게 한다 */
+  if (typeof SmartBarge !== 'undefined' && SmartBarge.handoffBusy) return;
   const qa = $('#qAudio');
   const qaPlaying = !!(qa && !qa.paused);
   if (!robotListenOn){
@@ -5513,6 +5601,7 @@ function executeRobotCommand(cmd, source){
       if (robotInRoom() && skipRoomQuestion()) return;
       if (ai.phase === 'coaching' && ai.pendingNext){ goNext(); }
       else if (ai.phase === 'answering'){ Robot.say('답변을 마치면 다음 질문으로 넘어가요. “제출”이라고 말하거나 말을 멈춰 주세요.'); }
+      else if (!robotInRoom() && source !== 'chip'){ return robotSkipToMain(); }
       else { Robot.say('지금은 넘어갈 질문이 없어요.'); }
       return;
     case 'repeat': return replayQuestionNow();
@@ -5526,6 +5615,7 @@ function executeRobotCommand(cmd, source){
     case 'skip':
       if (robotInRoom() && skipRoomQuestion()) return;
       if (ai.phase === 'coaching') goNext();
+      else if (!robotInRoom() && source !== 'chip'){ return robotSkipToMain(); }
       else Robot.say('답변을 말하고 “제출”이라고 하거나, 핸즈프리로 말을 멈춰 주세요.');
       return;
     case 'count':
@@ -5553,9 +5643,13 @@ function executeRobotCommand(cmd, source){
     /* 인사·마이크 테스트(“지금 잘 들리나요?”, “안녕”, “여보세요”) → 다정하게 대화형 응답 + 이어 듣기 */
     case 'chat': return robotReplyAndKeepListening(ROBOT_CHAT_REPLY);
     /* 그 밖의 알 수 없는 말 → 방금 들린 말을 확인해 주며 안내 (인식 실패처럼 말하지 않는다) */
-    case 'unknown':
+    /* v1.4.13 — 앞말이 잘린 부분 발화면 긴 TTS 없이 토스트만 띄우고 조용히 계속 듣는다 */
+    case 'unknown': {
       if (source === 'chip') return;
-      return robotReplyAndKeepListening(robotUnknownReplyText(cmd.raw || cmd.text));
+      const rawU = cmd.raw || cmd.text || '';
+      if (isPartialUtterance(rawU)) return robotPartialListen(rawU);
+      return robotReplyAndKeepListening(robotUnknownReplyText(rawU));
+    }
     default: return;
   }
 }
@@ -5857,7 +5951,7 @@ function initWeb(){
   } catch(e){}
   /* 진단·테스트용 훅 */
   window.MO = {
-    version: '1.4.12',
+    version: '1.4.13',
     parseRobotCommand, silenceDecision, handleRobotChip, robotHear, toggleAnswerAudio, setAssistantChar,
     ttsMaxMs, shortVoiceLine, coachVoiceLine, REC_LIMITS, FLOW_DELAYS, ROOM_CMD_STABILIZE_MS, REC_SR_RESTART_MS, REC_SR_RESUME_MS,
     looseRoomCommand, coachOnboardingTurn, welcomeState,
@@ -5880,7 +5974,8 @@ function initWeb(){
       return true;
     },
     isAndroid: IS_ANDROID, srOnlyAndroid: SR_ONLY_ANDROID,
-    ROBOT_CHAT_REPLY, robotUnknownReplyText,
+    ROBOT_CHAT_REPLY, robotUnknownReplyText, isPartialUtterance, PARTIAL_FRAGMENT_RE, PARTIAL_PROMPT_TEXT, PARTIAL_JOB_RE,
+    ROBOT_SKIP_RE, robotPartialListen, robotSkipToMain,
     getAnswerUrl(){ return Rec.lastUrl; },
     getState(){
       return {
@@ -5909,6 +6004,9 @@ function initWeb(){
         smartBargeActive: !!SmartBarge.active, smartBargeArmed: !!SmartBarge.armed, smartBargeFires: SmartBarge.fires || 0,
         smartBargeFloor: SmartBarge.echoFloor || 0, smartBargeNoiseFloor: SmartBarge.noiseFloor || 0, smartBargeThreshold: SmartBarge.threshold || 0,
         smartBargeHoldMs: SMART_BARGE.HOLD_MS, smartBargeBandLo: SMART_BARGE.BAND_LO_HZ, smartBargeBandHi: SMART_BARGE.BAND_HI_HZ,
+        smartBargeHandoffMs: SmartBarge.handoffMs == null ? null : SmartBarge.handoffMs,
+        recBargeHandoffMs: Rec.bargeHandoffMs == null ? null : Rec.bargeHandoffMs,
+        smartBargeFireAt: SmartBarge.fireAt || 0,
         smartBargeRms: SmartBarge.lastRms || 0, smartBargeReason: SmartBarge.reason || '',
         smartBargeMedia: !!SmartBarge.media, simKind: ModelSim.kind || '', smartBargeGumCalls: SmartBarge.gumCalls || 0, smartBargeCalibrated: !!SmartBarge.calibrated, smartBargeSamples: SmartBarge.samples || 0
       };
@@ -7132,6 +7230,11 @@ function coachOnboardingTurn(raw, source){
     return { kind: 'continue', cmd: autoEn };
   }
 
+  /* v1.4.13 — 인사·오프닝 건너뛰기 (“바로 넘어가”·“넘어가 줘”·“건너뛰어”·“스킵”·“인사 그만”·“넘어가 좋아” 등) → 오버레이 닫고 메인(직무 선택)으로 */
+  if (compact.length <= 30 && !ROOM_ANSWER_SIGNAL_RE.test(text) && ROBOT_SKIP_RE.test(text)){
+    resetWelcomeState();
+    return { kind: 'skip' };
+  }
   /* ① 그만 — 환영 대화·마이크·TTS 즉시 중단 */
   if (compact.length <= 24 && !ROOM_ANSWER_SIGNAL_RE.test(text) && ONB_CANCEL_RE.test(text)){
     resetWelcomeState();
@@ -7142,6 +7245,8 @@ function coachOnboardingTurn(raw, source){
     const fz0 = fuzzyMatchCommand(text);
     if (fz0 && fz0.intent === 'roomstop'){ resetWelcomeState(); return { kind: 'cancel' }; }
   }
+  /* v1.4.13 — 앞말이 잘린 부분 발화(“준비해 줘”·“해 줘”·“시작”) → 긴 TTS 없이 토스트 + 다시 듣기 */
+  if (full.intent === 'unknown' && isPartialUtterance(text)) return { kind: 'partial' };
   /* ② 한 번에 말한 완성된 시작 명령은 바로 실행 (단 “임원”·“경력직”처럼 트랙만 말하면 대화로 이어간다) */
   if ((full.intent === 'start' || full.intent === 'special' || full.intent === 'execguide')
       && (hasInterviewWord || full.intent === 'execguide' || (hasStartVerb && full.intent === 'start'))){
@@ -7415,6 +7520,8 @@ const Welcome = {
     const onb = coachOnboardingTurn(t, 'welcome');
     if (onb.kind === 'handled'){ this.sayAndListen(onb.reply); return; }
     if (onb.kind === 'cancel'){ this.cancelDialog(); return; }
+    if (onb.kind === 'skip'){ this.skipToMain(); return; }
+    if (onb.kind === 'partial'){ this.partialPrompt(); return; }
     const cmd = onb.cmd || parseRobotCommand(t);
     this.open = false; this.dismissed = true; this.phase = 'done';
     const ov = $('#welcomeOverlay'); if (ov) ov.hidden = true;
@@ -7440,6 +7547,36 @@ const Welcome = {
     startExecTrack(execLk(interviewLang), 'core');
   },
 
+  /* v1.4.13 — “바로 넘어가·건너뛰어·인사 그만” → 웰컴 TTS·오버레이 즉시 닫고 메인(직무 선택)으로 */
+  skipToMain(){
+    this.stopSR();
+    clearTimeout(this.timer); this.timer = null;
+    try { TTS.cancel(); } catch(e){}
+    try { if (typeof SmartBarge !== 'undefined') SmartBarge.disarm(); } catch(e){}
+    this.open = false; this.dismissed = true; this.phase = 'done';
+    const ov = $('#welcomeOverlay'); if (ov) ov.hidden = true;
+    document.body.classList.remove('welcome-open');
+    this.setLive('');
+    autoListenArmed = false;
+    resetWelcomeState();
+    try { setRobotMood('idle'); } catch(e){}
+    toast('바로 직무 선택으로 넘어갈게요 — ' + PARTIAL_PROMPT_TEXT);
+    try { if (typeof Intro !== 'undefined') Intro.scrollToStart(); } catch(e){}
+    if (SpeechRec && !robotListenOn){ robotListenOn = true; const sw = $('#swRobotListen'); if (sw) sw.checked = true; }
+    try { syncRobotListen(); } catch(e){}
+  },
+
+  /* v1.4.13 — 앞말이 잘린 부분 발화: 긴 TTS 없이 토스트만 띄우고 조용히 계속 듣는다 */
+  partialPrompt(){
+    if (!this.open || this.dismissed) return;
+    toast(PARTIAL_PROMPT_TEXT);
+    try { TTS.cancel(); } catch(e){}
+    const msg = $('#welcomeMsg'); if (msg) msg.textContent = '어떤 직무로 시작할까요? 예: “마케팅 면접”이라고 말씀해 주세요.';
+    this.setLive('');
+    this.setStatus('🎙️ 계속 듣고 있어요 — ' + PARTIAL_PROMPT_TEXT);
+    this.listen();
+  },
+
   /* 테스트 · 건너뛰기용: 환영 오버레이를 조용히 닫는다 (arm=true 면 기존 첫 탭처럼 ‘항상 듣기’ ON) */
   skip(arm){
     this.stopSR();
@@ -7456,49 +7593,55 @@ const Welcome = {
   }
 };
 
-/* ══════════ v1.4.12 — 경량 홈페이지 오프닝 (피키(PICKY) 단독 5초 클립 1종 고정 · 첫 방문 1회 자동 + 다시 보기) ══════════
-   대표님 최종 지시: 홈페이지 오프닝은 피키 단독으로 집중, 나머지 시안(B·C·픽몬 단독)은 쇼츠·릴스용. */
+/* ══════════ v1.4.13 — 인라인 브랜드 스테이지 (피키(PICKY) 단독 5초 클립 1종 고정 · 첫 방문 1회 자동 + 다시 보기)
+   · v1.4.12 의 전면 고정(fixed) 오버레이·자동재생 영상·건너뛰기 버튼 조합이 모바일 광고 차단기에
+     전면 동영상 광고로 오인되던 문제를 해결: 홈 본문 최상단의 인라인 카드(#brandStage)에서 재생한다.
+   · 첫 방문 1회 muted 자동 재생 → 5초 후 또는 '접기' / '바로 면접 시작하기 →' 탭 시 부드럽게 접힘
+   · 재방문 0초: 숨김 상태로 시작, 히어로의 '🎬 오프닝' 버튼으로 같은 자리에서 다시 펼쳐 재생 */
 const INTRO_CLIP = { key: 'picky', src: 'assets/intro-picky.mp4', label: '피키(PICKY) 단독' };
 const INTRO_KEY_SEEN = 'mp_intro_seen';
 
 const Intro = {
-  open: false, reason: '', deferredWelcome: false, playAttempts: 0, playFails: 0,
+  open: false, reason: '', deferredWelcome: false, playAttempts: 0, playFails: 0, closeTimer: null,
 
   isOpen(){ return !!this.open; },
   seen(){ return LS.get(INTRO_KEY_SEEN) === '1'; },
 
-  /* 첫 방문(!mp_intro_seen)이면 자동으로 연다 — init()에서 호출, 열렸으면 true */
+  /* 첫 방문(!mp_intro_seen)이면 인라인 스테이지를 펼쳐 자동 재생 — 열렸으면 true */
   openOnLoad(){
     if (this.seen()) return false;
     return this.show('load');
   },
 
   show(reason){
-    const ov = $('#introOverlay'); if (!ov) return false;
-    const v = $('#introVideo'); if (!v) return false;
+    const stage = $('#brandStage'); if (!stage) return false;
+    const v = $('#brandVideo'); if (!v) return false;
     const clip = INTRO_CLIP;
+    clearTimeout(this.closeTimer); this.closeTimer = null;
     this.reason = reason || 'replay';
     this.deferredWelcome = (this.reason === 'load');
     this.open = true;
-    ov.hidden = false;
-    ov.dataset.clip = clip.key;
-    document.body.classList.add('intro-open');
-    /* 오프닝이 열려 있는 동안 환영 음성 오버레이·웰컴 TTS 가 겹쳐 울리지 않게 정리 */
+    stage.hidden = false;
+    stage.classList.remove('is-collapsing');
+    stage.dataset.clip = clip.key;
+    /* 스테이지가 펼쳐진 동안 환영 음성 오버레이·웰컴 TTS 가 겹쳐 울리지 않게 정리 */
     try { if (typeof Welcome !== 'undefined' && Welcome.isOpen()) Welcome.skip(false); } catch(e){}
     try { if (typeof TTS !== 'undefined') TTS.cancel(); } catch(e){}
     try { v.pause(); } catch(e){}
-    v.src = clip.src;
+    if (v.getAttribute('src') !== clip.src) v.src = clip.src;
     v.muted = true;
     try { v.currentTime = 0; } catch(e){}
     try { v.load(); } catch(e){}
     this.setSoundUI(false);
     this.setPlayHint(false);
+    /* 첫 방문 로드는 현재 화면 최상단 그대로 — 다시 보기일 때만 그 자리로 부드럽게 스크롤(상단 고정 헤더에 가리지 않게 scroll-margin-top) */
+    if (reason === 'replay'){ try { if (stage.scrollIntoView) stage.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch(e){} }
     this.tryPlay();
     return true;
   },
 
   tryPlay(){
-    const v = $('#introVideo'); if (!v) return;
+    const v = $('#brandVideo'); if (!v) return;
     this.playAttempts++;
     let pr = null;
     try { pr = v.play(); } catch(e){ pr = null; }
@@ -7511,49 +7654,59 @@ const Intro = {
     }
   },
 
-  setPlayHint(on){ const b = $('#introPlayBtn'); if (b) b.hidden = !on; },
+  setPlayHint(on){ const b = $('#brandPlayBtn'); if (b) b.hidden = !on; },
 
   setSoundUI(on){
-    const b = $('#introSoundBtn'); if (!b) return;
+    const b = $('#brandSoundBtn'); if (!b) return;
     b.textContent = on ? '🔊 소리 끄기' : '🔇 소리 켜기';
     b.setAttribute('aria-pressed', on ? 'true' : 'false');
     b.classList.toggle('is-on', !!on);
   },
 
   toggleSound(){
-    const v = $('#introVideo'); if (!v || !this.open) return;
+    const v = $('#brandVideo'); if (!v || !this.open) return;
     v.muted = !v.muted;
     this.setSoundUI(!v.muted);
     if (!v.muted && v.paused) this.tryPlay();
   },
 
   tapPlay(){
-    const v = $('#introVideo'); if (!v) return;
+    const v = $('#brandVideo'); if (!v) return;
     this.setPlayHint(false);
     try { if (v.paused) v.play(); } catch(e){}
   },
 
-  /* 오프닝 닫기 — 즉시 첫 방문 기록(mp_intro_seen) 저장 후 메인 화면으로 */
+  /* 스테이지 접기 — 첫 방문 기록(mp_intro_seen) 저장 후 부드럽게 접어 메인 히어로가 바로 보이게 */
   close(reason){
     if (!this.open) return;
-    const why = reason || 'skip';
-    const v = $('#introVideo'); if (v){ try { v.pause(); } catch(e){} }
-    const ov = $('#introOverlay'); if (ov) ov.hidden = true;
-    document.body.classList.remove('intro-open');
+    const why = reason || 'collapse';
+    const v = $('#brandVideo'); if (v){ try { v.pause(); } catch(e){} }
+    const stage = $('#brandStage');
     LS.set(INTRO_KEY_SEEN, '1');
     const wasLoad = this.deferredWelcome;
     this.open = false;
     this.deferredWelcome = false;
     this.setPlayHint(false);
-    if (why === 'start'){
-      /* “지금 면접 시작하기 →” — 환영 대화를 건너뛰고 바로 직무 선택(메인 화면)으로 */
-      this.scrollToStart();
-      return;
-    }
-    /* 첫 방문에서 오프닝이 끝나거나 건너뛰면 기존 환영 인사(웰컴 TTS) 흐름을 이어서 시작 */
-    if (wasLoad){
-      try { if (typeof Welcome !== 'undefined' && !Welcome.isOpen()) Welcome.start(); } catch(e){}
-    }
+    const finish = () => {
+      if (this.open) return; /* 그 사이 다시 펼쳐졌으면 접지 않는다 */
+      if (stage){ stage.hidden = true; stage.classList.remove('is-collapsing'); }
+      this.closeTimer = null;
+      if (why === 'start'){
+        /* “바로 면접 시작하기 →” — 환영 대화를 건너뛰고 바로 직무 선택(메인 화면)으로 */
+        this.scrollToStart();
+        try { if (typeof Welcome !== 'undefined' && Welcome.isOpen()) Welcome.skip(false); } catch(e){}
+        return;
+      }
+      /* 첫 방문에서 스테이지가 끝나거나 접히면 기존 환영 인사(웰컴 TTS) 흐름을 이어서 시작 */
+      if (wasLoad){
+        try { if (typeof Welcome !== 'undefined' && !Welcome.isOpen()) Welcome.start(); } catch(e){}
+      }
+    };
+    if (stage){
+      stage.classList.add('is-collapsing');
+      clearTimeout(this.closeTimer);
+      this.closeTimer = setTimeout(finish, 240);
+    } else finish();
   },
 
   scrollToStart(){
@@ -7567,16 +7720,16 @@ const Intro = {
 };
 
 function bindIntro(){
-  const ov = $('#introOverlay');
-  if (ov){
-    ov.addEventListener('click', e => {
-      if (e.target.closest('#introSkipBtn')){ e.stopPropagation(); Intro.close('skip'); return; }
-      if (e.target.closest('#introStartBtn')){ e.stopPropagation(); Intro.close('start'); return; }
-      if (e.target.closest('#introSoundBtn')){ e.stopPropagation(); Intro.toggleSound(); return; }
-      if (e.target.closest('#introPlayBtn')){ e.stopPropagation(); Intro.tapPlay(); return; }
+  const stage = $('#brandStage');
+  if (stage){
+    stage.addEventListener('click', e => {
+      if (e.target.closest('#brandCollapseBtn')){ e.stopPropagation(); Intro.close('collapse'); return; }
+      if (e.target.closest('#brandStartBtn')){ e.stopPropagation(); Intro.close('start'); return; }
+      if (e.target.closest('#brandSoundBtn')){ e.stopPropagation(); Intro.toggleSound(); return; }
+      if (e.target.closest('#brandPlayBtn')){ e.stopPropagation(); Intro.tapPlay(); return; }
     });
   }
-  const v = $('#introVideo');
+  const v = $('#brandVideo');
   if (v){
     v.addEventListener('ended', () => { if (Intro.isOpen()) Intro.close('ended'); });
     v.addEventListener('playing', () => { Intro.setPlayHint(false); });
@@ -7585,7 +7738,7 @@ function bindIntro(){
   if (rb) rb.addEventListener('click', e => { e.preventDefault(); Intro.replay(); });
   document.addEventListener('keydown', e => {
     if (!Intro.isOpen()) return;
-    if (e.key === 'Escape'){ e.preventDefault(); Intro.close('skip'); }
+    if (e.key === 'Escape'){ e.preventDefault(); Intro.close('collapse'); }
   });
 }
 

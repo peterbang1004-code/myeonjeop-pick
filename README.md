@@ -1,4 +1,23 @@
-# 면접픽 (MYEONJEOP PICK) — 독립 웹앱 v1.4.12
+# 면접픽 (MYEONJEOP PICK) — 독립 웹앱 v1.4.13
+
+### v1.4.13 (2026-12-20) — AI 발화 중 앞말 잘림·“바로 넘어가” 스킵·긴 안내 TTS 차단 수정 + 인라인 브랜드 스테이지(광고 차단기 오인 방지)
+- **AI 발화 중 앞말 잘림 최소화 (안드로이드 Chrome · Custom Tabs 실기기)**:
+  - `SMART_BARGE.HOLD_MS` **90 → 60ms** (음성 대역 돌출이 60ms 지속되면 사람 목소리로 판정 — 앞말이 날아가기 전에 더 빨리 끊는다. 소음 오작동은 기존 가드 200ms·적응형 노이즈 플로어·에코 ×2.5 그대로 방어).
+  - `SmartBarge.fire()` **0ms 핸드오프 순서** 재정렬: ① `speechSynthesis.cancel()` → `TTS.stop()` 로 AI 발화를 먼저 0ms 정지 → ② 감시 스트림(마이크 트랙·AudioContext) 즉시 `release()` → ③ **같은 틱에서 SpeechRecognition `start()`** (웰컴 `Welcome.listen({barge:true})` / 면접방 `bargeInSpeak('', 'smart')` → `Rec.start('answer', {fast:true, barge:true})` / 메인 화면은 1회 집중 듣기). 종전엔 스트림을 먼저 닫고 TTS를 끊어 그 사이 마이크 반환·SR을 기다렸다.
+  - 핸드오프 지연 계측: `SmartBarge.handoffMs`(컷→듣기 시작) · `Rec.bargeHandoffMs`(컷→SR `start()` 호출) 를 `getState()` 에 노출(`smartBargeHandoffMs` · `recBargeHandoffMs`).
+  - **메인 화면 AI 코치(피키) 말풍선 TTS 중에도 바지인 허용** — `SmartBarge.contextOpen()` 이 홈 TTS 중에도 켜져 말을 끊고 바로 1회 집중 듣기로 이어간다.
+- **“바로 넘어가”·“인사 그만” 스킵 명령 강화**:
+  - `ROBOT_SKIP_RE` 신설 — **“바로 넘어가” · “넘어가 줘” · “넘어가줘” · “넘어가요” · “건너뛰어” · “건너뛰어 줘” · “스킵” · “인사 그만” · “인사는 그만” · “인사말 생략” · “환영 인사 스킵” · “오프닝 건너뛰어” · “인사 그만하고 넘어가” · “그만하고 넘어가” · “넘어가 좋아” · “바로 넘어가 좋아” · “다음” · “넥스트”** 등 구어체·dictation 결합 변형을 모두 `next` 로 인식. 단독 “그만·그만해·그만하고 싶어·이제 그만”은 기존대로 `stop`.
+  - 웰컴 인사·온보딩(`coachOnboardingTurn`→`Welcome.skipToMain()`) 및 메인 화면(`robotSkipToMain()`)에서 스킵 명령이 들어오면 **즉시 웰컴 TTS를 끄고 환영 오버레이를 닫아 직무 선택(`#qsTitle`)으로 바로 이동** + 토스트 + 무음 계속 듣기. 안내 TTS 없음.
+  - “마케팅 면접 준비해 줘”(띄어쓴 `해 줘`·`준비해 줘`)도 `start` 명령으로 정확히 인식되도록 `startWord` 보강.
+- **부분 인식·앞말 잘림 시 긴 안내 TTS 차단 금지**:
+  - `isPartialUtterance()` 신설 — **“준비해 줘” · “해 줘” · “시작” · “해줘” · “하고 싶어” · “연습해줘”** 처럼 앞말이 잘린 짧은 조각(직무·회사·일반 대화가 아닌 것)을 판별.
+  - 웰컴 되묻기 단계(`Welcome.partialPrompt()`) 및 메인 화면(`executeRobotCommand('unknown') → robotPartialListen()`)에서 부분 발화가 들어오면 **긴 “방금 ‘준비해 줘’라고 하셨죠?…” TTS를 새로 틀지 않고**, 토스트 **“어떤 직무로 시작할까요? 예: 마케팅 면접”** 만 띄우고 **무음 상태로 즉시 계속 듣기**(웰컴 `Welcome.listen()` / 홈 1회 집중 듣기 SR)로 유지한다.
+- **인라인 브랜드 스테이지 — 광고 차단기 오인 방지 (v1.4.12 오프닝 대체)**:
+  - v1.4.12 의 `position: fixed; inset:0` 전면 팝업(`#introOverlay`) + 자동재생 `<video>` + `건너뛰기` 버튼 조합이 삼성 인터넷·애드가드 등 모바일 광고 차단기에 **전면 동영상 광고**로 오인되던 문제를 해결. 홈 본문 `<main>` 최상단 `#aiHome` 안의 **인라인 브랜드 스테이지 카드(`#brandStage`)**로 렌더링한다.
+  - ID/클래스/aria-label 에서 광고 필터 키워드(`ad`·`popup`·`interstitial`·`skip`·`overlay`)를 배제: `#brandStage` · `#brandFrame` · `#brandVideo` · `#brandCollapseBtn`(**`접기 ✕`**) · `#brandSoundBtn`(**`🔇 소리 켜기`**) · `#brandStartBtn`(**`바로 면접 시작하기 →`**) · `#brandPlayBtn`(▶ 폴백). `role="dialog" aria-modal`·`body.intro-open` 스크롤 잠금 제거.
+  - 동작은 v1.4.12 와 동일: 첫 방문 1회 muted 자동 재생 → 5초 종료 · `접기` · `바로 면접 시작하기 →` · Esc 어느 쪽이든 **부드럽게 접힘**(`is-collapsing`, 240ms) + `mp_intro_seen='1'` 저장. 재방문 0초 · 히어로의 `🎬 오프닝`(`#btnIntroReplay`)으로 같은 자리에서 다시 펼쳐 재생. 스테이지가 펼쳐진 동안 웰컴 오버레이·웰컴 TTS 는 양보하고, 첫 방문에서 접/종료하면 기존 환영 인사가 이어지며 `바로 면접 시작하기 →`는 직무 선택으로 바로 스크롤한다.
+- `sw.js` 캐시 `myeonjeop-pick-web-v1.4.13` · 헤더 배지 **v1.4.13** · `MO.version 1.4.13` · 피클 미니앱(`1670cf66-…`) v1.4.13 동기화 · `tests/verify_web.py` 전 항목 PASS
 
 ### v1.4.12 (2026-12-20) — 경량 홈페이지 오프닝: 피키(PICKY) 단독 5초 클립 1종 고정 · 첫 방문 1회 자동 재생 + 🎬 다시 보기
 - **피키 단독 오프닝 클립 1종(`assets/intro-picky.mp4`)**: 시안 A(취준생 훅)의 가장 임팩트 있는 0~5초 구간("면접 앞두고 떨고 있나요?" → "당신의 면접을 켜다, 면접픽!")을 **720×1280 · 24fps · H.264(High, `+faststart`) + AAC 96k**로 모바일 웹 최적화(5.0초 · **1.48MB** · 끝 0.3초 페이드아웃). 대표님 최종 지시("피키를 홈페이지 메인으로, 나머지는 쇼츠·릴스로")에 따라 홈페이지 오프닝은 **피키(PICKY) 단독 1종 고정**이며, 시안 B(프리미엄 티저)·시안 C(피키·픽몬 듀오)·픽몬 단독은 웹 에셋에 넣지 않고 쇼츠·릴스용으로 분리해 로딩·캐시를 가볍게 유지합니다(`intro-a/b/c.mp4`·`intro-2-pickmon.mp4` 등 미탑재).
