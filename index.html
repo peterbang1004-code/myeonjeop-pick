@@ -27,7 +27,7 @@
   <div class="topbar-in">
     <div class="brand">
       <div class="wordmark">면접픽<span class="on">PICK</span></div>
-      <div class="tagline">당신의 면접을 켜다</div>
+      <div class="tagline">당신의 면접을 켜다 <span class="ver-badge" id="verBadge" title="앱 버전" aria-label="앱 버전 v1.4.3">v1.4.3</span></div>
     </div>
     <div class="dial" id="dial" aria-hidden="true">
       <span class="dial-lamp"></span>
@@ -231,6 +231,7 @@
           <span class="mic-txt"><b id="btnMicTitle">누르고 말하기</b><em id="btnMicSub">빨간 버튼 한 번 — 말하면 글로 바뀌고 내 목소리도 녹음돼요</em></span>
           <span class="mic-level" id="micLevel" hidden aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
         </button>
+        <p class="rec-status" id="recStatus" hidden aria-live="polite">🎙️ 듣는 중…</p>
         <div class="live-caption" id="liveCaption" hidden aria-live="polite">
           <span class="lc-dot" aria-hidden="true"></span><span id="liveText"></span>
         </div>
@@ -500,12 +501,12 @@
     <div class="welcome-live" id="welcomeLive" hidden aria-live="polite">
       <span class="wl-dot" aria-hidden="true"></span><span id="welcomeLiveText"></span>
     </div>
-    <p class="welcome-status" id="welcomeStatus">👆 화면을 한 번 탭하면 인사 음성과 마이크가 바로 켜져요</p>
+    <p class="welcome-status" id="welcomeStatus">👆 화면을 한 번만 누르면 AI 코치가 바로 인사하고 말로 대화가 이어져요</p>
     <div class="welcome-actions">
       <button type="button" class="btn welcome-btn-primary" id="welcomeExecBtn">👔 경력직·임원 면접 바로 시작</button>
       <button type="button" class="btn welcome-btn-skip" id="welcomeSkipBtn">직접 고르기</button>
     </div>
-    <p class="welcome-note">“경력직 면접 시작”, “임원 면접 시작”, “Executive interview” 또는 “마케팅 면접 시작”처럼 말해 보세요.</p>
+    <p class="welcome-note">“경력직 면접 시작”, “삼성전자 마케팅 면접 시작”처럼 한 번에 말해도 되고, “신입입니다”·“경력직”·“영어 인터뷰”처럼 단계별로 말해도 AI 코치가 되물어보며 이어가요.</p>
   </div>
 </div>
 

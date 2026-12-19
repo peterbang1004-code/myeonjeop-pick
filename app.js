@@ -2420,7 +2420,7 @@ function parseRobotCommand(raw){
      ④ 다음 질문·건너뛰기 (다음 질문 · 패스 · 건너뛰기 · skip · next)
      ⑤ 가이드·체크리스트 열기 (가이드 · 체크리스트 → #ovExec)
    ═══════════════════════════════════════════════════════════════════════ */
-const ROOM_CMD_MAX = 44;
+const ROOM_CMD_MAX = 60; /* v1.4.3 — 구어체·앞뒤 수식어가 붙은 20~60자 발화도 핵심 의도가 분명하면 명령으로 처리 */
 /* v1.4.2 — 면접방 언어 전환 키워드: 한국말·한국말로·Korean·switch to Korean + en-US 오인식(hanguk/hangul/korea) */
 const ROOM_LANG_KO_WORD = '(?:한국말로|한국말|한국어로|한국어|한글로|한글|국문으로|국문|우리말로|우리말|korean\\s*mal|hanguk\\s*mal|hangook\\s*mal|hankuk\\s*mal|hankook\\s*mal|korean|hangul|hanguk|hangook|hankuk|hankook|korea)';
 const ROOM_LANG_EN_WORD = '(?:영어로|영어|영문으로|영문|english)';
@@ -2432,11 +2432,36 @@ const ROOM_LANG_STRIP_RE = new RegExp('(?:' + ROOM_LANG_KO_WORD + '|' + ROOM_LAN
 const ROOM_CMD_STABILIZE_MS = 250;
 const ROOM_STOP_RE = /^(?:(?:아|아이|아니|어|음|이제|그냥|잠깐|잠시|잠시만|지금|지금은|이제는|일단|면접|좀|나|난|내가|저|저는|제가|저기|저기요|여보세요|이봐|이봐요|자|근데|그런데|그래서|아무튼|암튼|수고\s*하셨습니다|수고\s*했어요|수고\s*했어|고생\s*했어요|고생\s*했어|여기까지|이만|ok|okay|now|alright|all\s*right|um|uh|well|so|then|just|please|hey|peter)\s+)*(?:그\s*만(?:\s*(?:해|해요|해줘|해주세요|하고\s*싶어[가-힣]*|하고\s*싶습니다|하고\s*싶다|하고\s*싶은데[가-힣]*|하고\s*싶어서|할래[가-힣]*|할게[가-힣]*|할까[가-힣]*|둘래[가-힣]*|둘게[가-힣]*|하자[가-힣]*|두고\s*싶어[가-힣]*|두겠[가-힣]*))*|그만두고\s*싶어[가-힣]*|그만둘래[가-힣]*|그만둘게[가-힣]*|그만두겠[가-힣]*|그만두자[가-힣]*|관두고\s*싶어[가-힣]*|관둘래[가-힣]*|관둘게[가-힣]*|안\s*할래[가-힣]*|안할래[가-힣]*|하지\s*않을래[가-힣]*|접을래[가-힣]*|때려\s*칠래[가-힣]*|때려칠래[가-힣]*|이제\s*됐어[가-힣]*|됐어\s*그만|이만\s*그만|그만\s*이만|멈춰(?:\s*(?:줘|줘요|주세요))?|그만해(?:\s*(?:줘|요|주세요))?|중단(?:\s*(?:해|해요|해줘|해주세요|할래|할게))?|중지(?:\s*(?:해|해요|해줘|해주세요))?|끝내(?:\s*(?:줘|줘요|주세요|줄래|줄게))?|끝낼래|종료(?:\s*(?:해|해요|해줘|해주세요|할래))?|스톱|스탑|stop(?:\s*(?:it|this|now|please|the\s*interview))?|quit|exit|(?:i\s*(?:want|wanna|would\s*like)\s*to|let\s*me)\s*(?:stop|quit|end)(?:\s*(?:it|this|the\s*interview))?|i\s*dont\s*want\s*to\s*(?:continue|do\s*this|go\s*on)|thats\s*enough|that\s*is\s*enough|end\s*(?:it|this|the\s*interview)|(?:ku|gu|geu|keu)\s*man(?:\s*(?:hae|haeyo|hago\s*(?:sipeo|shipeo|shipo|sippo)|hal\s*lae|hal\s*ge|dul\s*lae|dul\s*ge))?)(?:\s*(?:please|now|부탁해|부탁해요|제발))?$/;
 const ROOM_NEXT_RE = /^(?:(?:네|응|어|좋아|좋아요|그래|그래요|자|그럼|바로|지금|잠깐|ok|okay|now|alright|please|yeah|yes)\s+)*(?:다음(?:\s*(?:질문|문제|문항|걸음|단계|것|거|으로|로|넘어가|넘어가줘|넘어가요|넘어가주세요|가|가자|가요|해|해줘|해요|해주세요|틀어|틀어줘|보여줘|보여|시작|할래|할게))*|넘어가(?:\s*(?:줘|요|주세요|볼게|볼래))?|패스(?:\s*(?:할래|할게|해|해줘|해요))?|건너\s*뛰(?:\s*(?:기|어|어줘|어요|어주세요|자|어\s*볼래))?|스킵(?:\s*(?:해|해줘|해요|할래))?|skip(?:\s*(?:it|this|one|please|now))*|next(?:\s*(?:question|one|please|now|go))*|pass(?:\s*(?:it|this|please|now))*|go\s*next|move\s*on)(?:\s*(?:please|now|부탁해|부탁해요|제발))?$/;
-const ROOM_SAMPLE_KW_RE = /(모범\s*답안|모범\s*답변|모법\s*답안|모법\s*답변|못\s*본\s*답안|못본\s*답안|모든\s*답안|예시\s*답변|답변\s*예시|예시\s*답|샘플\s*답변|가이드\s*답안|(?:sample|model|example)\s*answers?|mobeom|mobeom\s*dahan|mot\s*bon\s*(?:dahan|dapan|dab\s*an)|sample\s*dahan|model\s*dahan)/;
+const ROOM_SAMPLE_KW_RE = /(모범\s*답안|모범\s*답변|모법\s*답안|모법\s*답변|모험\s*다음|모험\s*답안|모험\s*다반|모범\s*다반|못\s*본\s*답안|못본\s*답안|모든\s*답안|모음\s*답안|모범\s*방안|모델\s*답안|모범\s*답|답안\s*알려|예시\s*답변|답변\s*예시|예시\s*답|샘플\s*답변|가이드\s*답안|(?:sample|model|example)\s*answers?|mobeom|mobeom\s*dahan|mot\s*bon\s*(?:dahan|dapan|dab\s*an)|sample\s*dahan|model\s*dahan)/;
 const ROOM_SAMPLE_FILLER_RE = /(알려줘|알려|보여줘|보여주세요|보여|보기|들려줘|들려|열어줘|열어|켜줘|해줘|주세요|줘|좀|지금|바로|다시|한번|한\s*번|please|show|me|the|a|let|see|what|is|whats|s|to|tell|give|read|can|could|would|you|now|again|for|it|question|부탁해|부탁해요|말해|말해줘|대답해줘|대답)/g;
 const ROOM_GUIDE_RE = /^(?:(?:네|자|잠깐|지금)\s+)*(?:가이드|체크\s*리스트|체크리스트|guide|checklist|check\s*list)(?:\s*(?:좀|보여줘|보여주세요|보여|열어줘|열어|열어주세요|켜줘|틀어줘|보기|시트|화면|볼래|열어\s*볼래|보자|해줘|줘|해))*$/;
 /* v1.4.2 — 면접방 안에서 다른 직무·회사 면접으로 전환하는 요청 문장의 끝맺음 (“…면접 해줘”, “…인터뷰 준비해줘”) */
 const ROOM_START_TAIL_RE = /(?:준비해\s*(?:줘|줘요|주세요|볼래|볼래요)|시작해\s*(?:줘|줘요|주세요|볼래|볼래요)|시작|해\s*(?:줘|줘요|주세요|줄래|줄래요|볼래|볼래요)|돌려\s*(?:줘|주세요|줄래)|바꿔\s*(?:줘|주세요|줄래)|전환해\s*(?:줘|주세요)|틀어\s*(?:줘|주세요)|해봐|prepare|start|go)(?:\s*please)?$/;
+/* v1.4.3 — 구어체·앞뒤 수식어가 붙어 20~60자로 길어진 발화도 ‘답변 신호’가 없으면 핵심 의도로 즉시 명령 처리 */
+const ROOM_ANSWER_SIGNAL_RE = /(프로젝트|성과|매출|전환율|팀원|담당했|개선했|달성|고객|경력|리드했|근무|말씀드리|분석|줄였|늘렸|했습니다|했어요|이끌었|직접|데이터|팀과|결과|시절|면접관으로|일했|합니다|입니다)/;
+const ROOM_STOP_CORE_RE = /(?:그\s*만(?!큼|둔|두었)|멈춰|끝내|중단)/;
+const ROOM_SAMPLE_CORE_RE = /(?:모범(?!적)|모험\s*다음|모험\s*답|모험\s*다반|모법\s*답|모음\s*답안|못\s*본\s*답안|예시\s*답변|샘플\s*답변|모델\s*답안|답안\s*알려)/;
+function looseRoomCommand(text){
+  /* 실제 면접 답변 신호가 있으면 절대 명령으로 가로채지 않는다 */
+  if (ROOM_ANSWER_SIGNAL_RE.test(text)) return null;
+  /* ① 즉시 종료 — “지금 인터뷰가 있을 때 나 그만하고 싶어”, “이제 그만하고 싶은데요” */
+  if (ROOM_STOP_CORE_RE.test(text)) return { intent: 'roomstop' };
+  /* ② 모범답안 — STT 오인식 “이거 모험 다음 바로 알려줘” 포함 */
+  if (ROOM_SAMPLE_CORE_RE.test(text)) return { intent: 'sample' };
+  /* ③ 언어 전환 — “영어 버전으로 바꿔줘”, “한국말로 다시 말해줘” */
+  if (ROOM_LANG_WORD_RE.test(text)){
+    const lang = roomLangCommandIntent(text);
+    if (lang) return { intent: 'roomlang', lang };
+    const en = ROOM_LANG_EN_RE.test(text), ko = ROOM_LANG_KO_RE.test(text);
+    if (en !== ko && /(바꿔|바꾸|전환|변경|돌려|switch|change|turn)/.test(text)) return { intent: 'roomlang', lang: en ? 'en' : 'ko' };
+  }
+  /* ④ 직무 전환 — “인터뷰 준비해줘”, “면접 해줘”, “면접 시작” */
+  if (/(?:인터뷰\s*준비|면접\s*(?:준비|해\s*줘|해줘|시작|바꿔|전환))/.test(text)){
+    const rb = parseRobotCommand(text);
+    if (rb.intent === 'start' || rb.intent === 'special') return { intent: 'roomstart', lang: rb.lang || null, robot: rb };
+  }
+  return null;
+}
 const ROBOT_ROOM_LISTEN_HINT = '“영어로 바꿔줘”, “모범답안 알려줘”, “다음 질문”, “그만”처럼 편하게 말 걸어 주세요.';
 
 /* 언어 전환: 언어 키워드와 명령 어미만 남기고 전부 지워지면 명령으로 판정 (답변 문장 속 ‘영어’ 오인 방지)
@@ -2501,6 +2526,15 @@ function parseRoomVoiceCommand(raw){
             || /(다시|새로|처음부터|다른|바꿔|전환|change|switch|another|new)/.test(text))){
       out.intent = 'roomstart'; out.lang = rb.lang || null; out.robot = rb; return out;
     }
+  }
+  /* ⑦ v1.4.3 — 앞뒤에 접속사·구어체가 붙어 길어진(≤60자) 발화도 답변 신호가 없고 핵심 의도가 분명하면 즉시 명령으로 실행
+        (예: “이거 모험 다음 바로 알려줘” → sample, “지금 인터뷰가 있을 때 나 그만하고 싶어” → roomstop) */
+  const loose = looseRoomCommand(text);
+  if (loose){
+    out.intent = loose.intent;
+    if (loose.lang) out.lang = loose.lang;
+    if (loose.robot) out.robot = loose.robot;
+    return out;
   }
   return out;
 }
@@ -2979,6 +3013,14 @@ const Rec = {
     const target = this.mode === 'answer' ? $('#ansInput') : $('#aiJob');
     if (target) target.value = text;
     const lt = $('#liveText'); if (lt) lt.textContent = text || '듣고 있어요…';
+    /* v1.4.3 — 실시간 인식 자막: interim으로 듣고 있는 말을 듣기 바(#recStatus)에 즉시 표시 */
+    const rs = $('#recStatus');
+    if (rs && this.mode === 'answer'){
+      const ip = String(this.srInterim || '').trim();
+      const shown = ip || String(this.srFinal || '').trim() || text;
+      if (this.active){ rs.hidden = false; rs.textContent = shown ? ('🎙️ 듣는 중: "' + shown + '"') : '🎙️ 듣는 중…'; }
+      else { rs.hidden = true; }
+    }
     if (this.mode === 'answer'){
       if (typeof updateCount === 'function') updateCount();
       /* v1.4.2 — 즉시 실행 경로(테스트 훅 등 immediateCmd=true)만 여기서 바로 인터셉트.
@@ -3210,6 +3252,7 @@ const Rec = {
         : (this.srOnly ? '빨간 버튼 한 번 — 말하면 글이 돼요 (안드로이드: 실시간 글 변환 우선 모드)' : '빨간 버튼 한 번 — 말하면 글로 바뀌고 내 목소리도 녹음돼요');
       const cap = $('#liveCaption'); if (cap) cap.hidden = !recording;
       const lt = $('#liveText'); if (lt && recording) lt.textContent = '듣고 있어요…';
+      const rs = $('#recStatus'); if (rs){ rs.hidden = !recording; if (recording) rs.textContent = '🎙️ 듣는 중…'; }
       const timer = $('#recTimer'); if (timer){ timer.hidden = !recording; if (recording) timer.textContent = '● 0:00'; }
       const lv = $('#micLevel'); if (lv){ lv.hidden = !recording || !!this.srOnly; if (recording) lv.style.setProperty('--lv', '0'); }
       micArmed = recording;
@@ -3258,6 +3301,7 @@ function recResetDraft(){
   Rec.fresh = false;
   const st = $('#micStatus'); if (st){ st.hidden = true; st.classList.remove('is-alert'); }
   const cap = $('#liveCaption'); if (cap) cap.hidden = true;
+  const rs = $('#recStatus'); if (rs) rs.hidden = true;
   const timer = $('#recTimer'); if (timer) timer.hidden = true;
   const lv = $('#micLevel'); if (lv) lv.hidden = true;
   Rec.setUI(false);
@@ -3908,7 +3952,20 @@ function handleRobotOneShotText(text){
       const rc = parseRoomVoiceCommand(text);
       if (rc.intent && executeRoomVoiceCommand(rc, 'robot')) return true;
     }
-    const cmd = parseRobotCommand(text);
+    /* v1.4.3 — 홈에서는 쌍방 대화형 AI 코치 온보딩(신입/경력/영어 → 되묻고 자동으로 마이크 다시 ON)을 먼저 본다 */
+    let cmd = null;
+    if (!robotInRoom()){
+      const onb = coachOnboardingTurn(text, 'robot');
+      if (onb.kind === 'handled'){ robotReplyAndKeepListening(onb.reply); return true; }
+      if (onb.kind === 'cancel'){
+        try { TTS.cancel(); } catch(e){}
+        try { setRobotMood('idle'); } catch(e){}
+        robotListenBubble(true, '', '알겠어요. 준비되면 다시 불러 주세요.', '🤖 AI 비서');
+        return true;
+      }
+      if (onb.cmd) cmd = onb.cmd;
+    }
+    if (!cmd) cmd = parseRobotCommand(text);
     executeRobotCommand(cmd, 'voice');
   } finally { robotVoiceTurn = false; }
   try { resumeRoomAfterRobotCommand(); } catch(e){}
@@ -4322,17 +4379,35 @@ function initWeb(){
   setRobotMood('idle');
   try { refreshSpeechRecNotice(); } catch(e){}
   try { if (typeof Welcome !== 'undefined') Welcome.start(); } catch(e){}
-  /* PWA 서비스 워커 (https 또는 localhost 에서만) */
+  /* PWA 서비스 워커 (https 또는 localhost 에서만) — v1.4.3: 새 배포 즉시 반영 (reg.update + controllerchange) */
   try {
     if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)){
-      window.addEventListener('load', () => { navigator.serviceWorker.register('sw.js').catch(() => {}); });
+      window.addEventListener('load', () => {
+        const hadCtrl = !!navigator.serviceWorker.controller;
+        let swReloaded = false;
+        navigator.serviceWorker.addEventListener('controllerchange', () => {
+          /* 새 버전 SW 가 활성화(claim)되면 즉시 최신 화면으로 전환 — 첫 설치 때는 새로고침하지 않는다 */
+          if (!hadCtrl || swReloaded) return;
+          swReloaded = true;
+          try { window.location.reload(); } catch(e){}
+        });
+        navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => {
+          const poke = () => { try { reg.update(); } catch(e){} };
+          poke();
+          /* 탭이 다시 보이거나 포커스를 받을 때·1분마다 sw.js 변경 확인 → 새 버전이 있으면 즉시 설치·활성화 */
+          document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') poke(); });
+          window.addEventListener('focus', poke);
+          setInterval(poke, 60000);
+        }).catch(() => {});
+      });
     }
   } catch(e){}
   /* 진단·테스트용 훅 */
   window.MO = {
-    version: '1.4.2',
+    version: '1.4.3',
     parseRobotCommand, silenceDecision, handleRobotChip, robotHear, toggleAnswerAudio, setAssistantChar,
     ttsMaxMs, shortVoiceLine, coachVoiceLine, REC_LIMITS, FLOW_DELAYS, ROOM_CMD_STABILIZE_MS,
+    looseRoomCommand, coachOnboardingTurn, welcomeState,
     startRobotOneShot, stopRobotOneShot,
     parseRoomVoiceCommand, interceptRoomVoiceCommand, executeRoomVoiceCommand, switchRoomLang,
     showModelAnswerNow, skipRoomQuestion, resumeAnsweringFromPreview, acceptAnswerFromPreview, openRoomGuide,
@@ -4360,7 +4435,8 @@ function initWeb(){
         speechRec: !!SpeechRec, ttsSupported: TTS_SUPPORTED, view: $('#aiRoom').hidden === false ? 'room' : ($('#aiReport').hidden === false ? 'report' : ($('#aiAnalyzing').hidden === false ? 'analyzing' : 'home')),
         mode: ai.mode || 'standard', execSet: ai.execSet || '', execCount: (ai.execQueue || []).length, execLang: ai.lang,
         welcomeOpen: Welcome.isOpen(), welcomePhase: Welcome.phase, welcomeTapped: !!Welcome.tapped,
-        preview: !!ai.preview, coachPreview: !!document.getElementById('coachPreview'), ttsSpeaking: !!TTS.speaking
+        preview: !!ai.preview, coachPreview: !!document.getElementById('coachPreview'), ttsSpeaking: !!TTS.speaking,
+        onbStep: welcomeState.step, onbLevel: welcomeState.level, onbLangSlot: welcomeState.lang, onbJob: welcomeState.job
       };
     },
     flow: Flow, rec: Rec, tts: TTS, setHandsFree, setInterviewLang, setVoiceGender, doRobotStart,
@@ -5204,9 +5280,134 @@ function bindExecHero(){
      화면 아무 곳이나 한 번 터치 → 인사 음성 + 마이크 ON → 들은 말로 면접 화면 이동
    ═══════════════════════════════════════════════════════════════════════ */
 const WELCOME_GREET = '안녕하세요! 면접픽 AI 코치입니다. 오늘 어떤 면접을 연습해 볼까요? 경력직·임원 면접이나 원하시는 직무를 편하게 말씀해 주세요.';
-const WELCOME_HINT_TAP = '👆 화면을 한 번 탭하면 인사 음성과 마이크가 바로 켜져요';
+const WELCOME_HINT_TAP = '👆 화면을 한 번만 누르면 AI 코치가 바로 인사하고 말로 대화가 이어져요';
 
 let autoListenArmed = true; /* initWeb 에서 저장값으로 초기화 · 첫 탭에 ‘항상 듣기’ 자동 ON */
+
+/* ═══════════════════════════════════════════════════════════════════════
+   v1.4.3 — 쌍방 대화형 AI 코치 온보딩 (Welcome · #robotBtn 공용 상태 머신)
+   · 한 번에 “삼성전자 마케팅 면접 시작”처럼 말하면 기존처럼 바로 시작
+   · 단계적으로 말하면(슬롯) 코치가 되묻고 자동으로 마이크를 다시 켠다
+     “신입입니다”/“취준생”/“주니어” → 직무 묻기 → “인사 담당자” → 해당 직무 면접
+     “경력직”/“경력자”/“임원” → 언어 묻기 → “영어”/“한국어” → 스페셜 임원 트랙
+     “영어 버전 하고 싶다”/“영어 인터뷰” → 트랙 묻기 → “임원”/“인사 담당자” → 영어 트랙
+     “그만하고 싶다”/“그만” → 즉시 환영 대화·마이크·TTS 중단
+   ═══════════════════════════════════════════════════════════════════════ */
+const welcomeState = { level: null, lang: null, job: null, step: null };
+(function(){ try { const s = LS.get('myeonjeopon.web.welcome'); if (s) Object.assign(welcomeState, JSON.parse(s)); } catch(e){} })();
+function saveWelcomeState(){ try { LS.set('myeonjeopon.web.welcome', JSON.stringify(welcomeState)); } catch(e){} }
+function resetWelcomeState(){ welcomeState.level = null; welcomeState.lang = null; welcomeState.job = null; welcomeState.step = null; saveWelcomeState(); }
+
+const ONB_ASK_JOB = '좋아요! 신입·주니어 면접으로 준비해 드릴게요. 어떤 직무를 희망하시나요? (예: 마케팅, 인사, 개발)';
+const ONB_ASK_JOB_AGAIN = '어떤 직무를 희망하시나요? 마케팅, 인사, 개발처럼 편하게 말씀해 주세요.';
+const ONB_ASK_JOB_EN = '영어로 진행할게요! 어떤 직무를 희망하시나요? (예: Marketing, HR, Engineering)';
+const ONB_ASK_LANG = '경력·임원 트랙이시군요! 한국어와 영어 중 어느 버전으로 연습할까요?';
+const ONB_ASK_LANG_AGAIN = '한국어와 영어 중 어느 버전으로 연습할까요?';
+const ONB_ASK_TRACK_EN = '바로 영어 면접으로 준비할게요! 경력·임원 면접과 직무별 면접 중 어떤 걸 희망하시나요?';
+const ONB_ASK_TRACK_EN_AGAIN = '경력·임원 면접과 직무별 면접 중 어떤 걸 희망하시나요?';
+const ONB_ASK_JOB_EN_JUNIOR = '좋아요! 신입·주니어 영어 면접으로 준비해 드릴게요. 어떤 직무를 희망하시나요? (예: Marketing, HR, Engineering)';
+const ONB_JUNIOR_RE = /(신입|취준생|주니어|new\s*grad|junior|entry[\s-]*level)/;
+const ONB_EXEC_RE = /(경력직|경력자|경력\s*직|경력\s*면접|임원|executive|experienced)/;
+const ONB_EN_RE = /(영어|english|in\s*english)/;
+const ONB_KO_RE = /(한국어|한국말|국문|우리말|korean)/;
+const ONB_CANCEL_RE = /(?:그\s*만(?!큼)|관둬|관둘래|중단|멈춰|종료|스톱|스탑|\bstop\b|\bquit\b|\bcancel\b)/;
+
+function extractJobFromText(text){
+  for (const [re, ko, en] of ROBOT_JOB_MAP){ if (re.test(text)) return { job: ko, jobEn: en }; }
+  if (/(개발|developer|engineer|엔지니어|프로그래머|코딩)/.test(text)) return { job: '백엔드 개발', jobEn: 'Backend Engineer' };
+  return null;
+}
+
+/* 반환값: {kind:'handled', reply} — 코치가 되물음(자동 마이크 다시 ON)
+           {kind:'start', cmd}   — 슬롯이 다 차서 면접 시작
+           {kind:'cancel'}       — 그만 → 대화/마이크/TTS 중단
+           {kind:'continue', cmd} — 온보딩과 무관 → 기존 명령 파서 결과 그대로 실행 */
+function coachOnboardingTurn(raw, source){
+  const text = normalizeCmd(raw);
+  if (!text) return { kind: 'continue' };
+  const compact = text.replace(/\s+/g, '');
+  const step = welcomeState.step;
+  const full = parseRobotCommand(text);
+  const hasInterviewWord = /(면접|인터뷰|interview)/.test(text);
+  const hasStartVerb = /(면접|인터뷰|interview|시작|start|begin|연습|practice|해\s*줘|해줘|준비)/.test(text);
+
+  /* ① 그만 — 환영 대화·마이크·TTS 즉시 중단 */
+  if (compact.length <= 24 && !ROOM_ANSWER_SIGNAL_RE.test(text) && ONB_CANCEL_RE.test(text)){
+    resetWelcomeState();
+    return { kind: 'cancel' };
+  }
+  /* ② 한 번에 말한 완성된 시작 명령은 바로 실행 (단 “임원”·“경력직”처럼 트랙만 말하면 대화로 이어간다) */
+  if ((full.intent === 'start' || full.intent === 'special' || full.intent === 'execguide')
+      && (hasInterviewWord || full.intent === 'execguide' || (hasStartVerb && full.intent === 'start'))){
+    resetWelcomeState();
+    return { kind: 'continue', cmd: full };
+  }
+
+  /* ③ 슬롯 채우기 — 코치가 되묻는 중 */
+  if (step === 'askJob'){
+    const j = extractJobFromText(text);
+    if (j){
+      const lang = welcomeState.lang || (interviewLang === 'en' ? 'en' : 'ko');
+      welcomeState.job = j.job; welcomeState.step = null; saveWelcomeState();
+      return { kind: 'start', cmd: { intent: 'start', job: j.job, jobEn: j.jobEn, lang, count: null, company: null, persona: null } };
+    }
+    if (ONB_EXEC_RE.test(text)){
+      welcomeState.level = 'exec'; welcomeState.step = 'askLang'; saveWelcomeState();
+      return { kind: 'handled', reply: ONB_ASK_LANG };
+    }
+    if (ONB_EN_RE.test(text) && welcomeState.lang !== 'en'){
+      welcomeState.lang = 'en'; saveWelcomeState();
+      return { kind: 'handled', reply: ONB_ASK_JOB_EN };
+    }
+    return { kind: 'handled', reply: ONB_ASK_JOB_AGAIN };
+  }
+  if (step === 'askLang'){
+    const en = ONB_EN_RE.test(text), ko = ONB_KO_RE.test(text);
+    if (en && !ko){
+      welcomeState.lang = 'en'; welcomeState.step = null; saveWelcomeState();
+      return { kind: 'start', cmd: { intent: 'special', lang: 'en', execSet: 'core' } };
+    }
+    if (ko && !en){
+      welcomeState.lang = 'ko'; welcomeState.step = null; saveWelcomeState();
+      return { kind: 'start', cmd: { intent: 'special', lang: 'ko', execSet: 'core' } };
+    }
+    const j = extractJobFromText(text);
+    if (j && !ONB_EXEC_RE.test(text)){
+      const lang = welcomeState.lang || (interviewLang === 'en' ? 'en' : 'ko');
+      welcomeState.job = j.job; welcomeState.step = null; saveWelcomeState();
+      return { kind: 'start', cmd: { intent: 'start', job: j.job, jobEn: j.jobEn, lang, count: null, company: null, persona: null } };
+    }
+    return { kind: 'handled', reply: ONB_ASK_LANG_AGAIN };
+  }
+  if (step === 'askTrackEn'){
+    if (ONB_EXEC_RE.test(text)){
+      welcomeState.lang = 'en'; welcomeState.step = null; saveWelcomeState();
+      return { kind: 'start', cmd: { intent: 'special', lang: 'en', execSet: 'core' } };
+    }
+    const j = extractJobFromText(text);
+    if (j){
+      welcomeState.lang = 'en'; welcomeState.job = j.job; welcomeState.step = null; saveWelcomeState();
+      return { kind: 'start', cmd: { intent: 'start', job: j.job, jobEn: j.jobEn, lang: 'en', count: null, company: null, persona: null } };
+    }
+    if (ONB_JUNIOR_RE.test(text)) return { kind: 'handled', reply: ONB_ASK_JOB_EN_JUNIOR };
+    return { kind: 'handled', reply: ONB_ASK_TRACK_EN_AGAIN };
+  }
+
+  /* ④ 새 대화 — 신입/경력/영어 첫 슬롯 */
+  if (ONB_JUNIOR_RE.test(text) && !ONB_EXEC_RE.test(text)){
+    welcomeState.level = 'junior'; welcomeState.step = 'askJob'; saveWelcomeState();
+    return { kind: 'handled', reply: ONB_ASK_JOB };
+  }
+  if (ONB_EXEC_RE.test(text)){
+    welcomeState.level = 'exec'; welcomeState.step = 'askLang'; saveWelcomeState();
+    return { kind: 'handled', reply: ONB_ASK_LANG };
+  }
+  if (ONB_EN_RE.test(text)){
+    welcomeState.lang = 'en'; welcomeState.step = 'askTrackEn'; saveWelcomeState();
+    return { kind: 'handled', reply: ONB_ASK_TRACK_EN };
+  }
+  return { kind: 'continue', cmd: full };
+}
 
 const Welcome = {
   open: false, phase: 'idle', tapped: false, autoTried: false, dismissed: false,
@@ -5227,6 +5428,8 @@ const Welcome = {
     const ov = $('#welcomeOverlay'); if (!ov) return;
     this.open = true; this.dismissed = false; this.phase = 'idle'; this.tapped = false; this.autoTried = false;
     this.attempts = 0; this.interim = ''; this.finalText = '';
+    resetWelcomeState();
+    const wm = $('#welcomeMsg'); if (wm) wm.textContent = WELCOME_GREET.replace(/^안녕하세요! 면접픽 AI 코치입니다\.\s*/, '');
     ov.hidden = false;
     document.body.classList.add('welcome-open');
     const wc = $('#welcomeChar'); if (wc) wc.dataset.char = assistantChar;
@@ -5274,6 +5477,36 @@ const Welcome = {
       if (!this.open || this.dismissed || this.phase !== 'greeting') return;
       this.listen();
     });
+  },
+
+  /* v1.4.3 — 코치가 되묻는 말을 말풍선(#welcomeMsg) + 음성으로 전하고 자동으로 마이크를 다시 켠다 */
+  sayAndListen(reply){
+    if (!this.open || this.dismissed) return;
+    this.phase = 'greeting';
+    const msg = $('#welcomeMsg'); if (msg) msg.textContent = reply;
+    this.setLive('');
+    this.setStatus('🔊 코치가 말하고 있어요…');
+    try { setRobotMood('speaking'); } catch(e){}
+    let pr;
+    try { pr = TTS.speak(reply, { force: true, lang: 'ko', gender: voiceGender }); } catch(e){ pr = Promise.resolve(false); }
+    Promise.resolve(pr).then(() => {
+      if (!this.open || this.dismissed || this.phase !== 'greeting') return;
+      this.listen();
+    });
+  },
+
+  /* v1.4.3 — “그만” → 환영 대화·마이크·TTS 즉시 중단 후 오버레이 닫기 */
+  cancelDialog(){
+    this.stopSR();
+    clearTimeout(this.timer); this.timer = null;
+    try { TTS.cancel(); } catch(e){}
+    this.open = false; this.dismissed = true; this.phase = 'done';
+    const ov = $('#welcomeOverlay'); if (ov) ov.hidden = true;
+    document.body.classList.remove('welcome-open');
+    this.setLive('');
+    autoListenArmed = false;
+    try { setRobotMood('idle'); } catch(e){}
+    resetWelcomeState();
   },
 
   listen(){
@@ -5362,7 +5595,12 @@ const Welcome = {
     if (!t || !this.open || this.dismissed) return;
     this.stopSR();
     clearTimeout(this.timer); this.timer = null;
-    const cmd = parseRobotCommand(t);
+    this.setLive('');
+    /* v1.4.3 — 쌍방 티키타카 온보딩: 슬롯을 되묻는 중이거나 단계형 답변이면 오버레이를 유지한 채 대화를 이어간다 */
+    const onb = coachOnboardingTurn(t, 'welcome');
+    if (onb.kind === 'handled'){ this.sayAndListen(onb.reply); return; }
+    if (onb.kind === 'cancel'){ this.cancelDialog(); return; }
+    const cmd = onb.cmd || parseRobotCommand(t);
     this.open = false; this.dismissed = true; this.phase = 'done';
     const ov = $('#welcomeOverlay'); if (ov) ov.hidden = true;
     document.body.classList.remove('welcome-open');
