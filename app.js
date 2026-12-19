@@ -2160,13 +2160,14 @@ const TTS = {
   stop(){ this.cancel(); },
   cancel(){
     if (!TTS_SUPPORTED) return;
+    /* v1.4.5 — 0ms 즉시 정지: 어떤 JS 처리보다 먼저 브라우저 음성 엔진을 끊는다 */
+    try { window.speechSynthesis.cancel(); } catch(e){}
     const f = this._fin; this._fin = null;
     this.speaking = false;
     this._curText = '';
     /* v1.4.4 — 다른 경로로 TTS가 끊기면 모범답안 시뮬레이션도 함께 멈춘다 */
     try { if (typeof ModelSim !== 'undefined' && ModelSim.active) haltModelSim(); } catch(e){}
     try { onTtsSpeakEnd(); } catch(e){}
-    try { window.speechSynthesis.cancel(); } catch(e){}
     try { if (f) f(false); } catch(e){}
   }
 };
@@ -2236,6 +2237,8 @@ function fuzzCoreOf(text){
 function fuzzyMatchCommand(raw){
   const text = normalizeCmd(raw);
   if (!text) return null;
+  /* v1.4.5 — “잠깐/잠시만/잠깐 멈춰”는 소프트 인터럽트(종료 아님) — 퍼지 종료 매칭에서 제외 */
+  try { if (BARGE_HOLD_RE.test(text)) return null; } catch(e){}
   const compact = text.replace(/\s+/g, '');
   if (compact.length > 24) return null;
   if (ROOM_ANSWER_SIGNAL_RE.test(text)) return null;
@@ -2293,6 +2296,13 @@ const SIM_BAR_TEXT_KO = "🔊 모범답안 시뮬레이션 중 · '그만' 말�
 const SIM_BAR_TEXT_EN = "🔊 Simulating the model answer · say 'stop' or tap to stop";
 const BARGE_BAR_TEXT_KO = '🛑 말 끊고 말하기 / 그만';
 const BARGE_BAR_TEXT_EN = '🛑 Interrupt & speak / stop';
+/* v1.4.5 — Barge-in 고도화 상수 */
+const BARGE_START_DELAY_MS = 120; /* TTS 시작 후 감시 인식기 가동 지연 (v1.4.4 280ms → 120ms: 첫 음절부터 잡는다) */
+const BARGE_RESTART_MS = 70;      /* 감시 인식기 onend 후 재시동 지연 (v1.4.4 260ms → 70ms: 인식 공백 최소화) */
+const BARGE_VAD_GUARD_MS = 350;   /* v1.4.5 — TTS 시작 직후 스피커 초기 잔향만 피하는 가드(이후 사람 목소리 시작 신호엔 즉시 반응) */
+const BARGE_CAPTURE_MS = 2200;    /* v1.4.5 — VAD 로 끊은 뒤 첫 인식 결과를 기다리는 최대 시간 */
+/* “잠깐/잠시만/잠깐 멈춰” 소프트 인터럽트 — 면접을 끝내지 않고 AI 말만 끊고 마이크를 연다 */
+const BARGE_HOLD_RE = /^(?:(?:잠깐|잠시)(?:만|요|만요)?(?:\s*(?:멈춰|멈춰줘|멈춰요|멈춰주세요|기다려|기다려줘|기다려요|해줘|해요|주세요))*|(?:wait|hold\s*on|one\s*second|just\s*a\s*second)(?:\s*(?:a\s*second|please|now))*)$/;
 const ModelSim = { active: false, token: 0, model: '', lang: 'ko', en: false, chunks: [], idx: 0 };
 
 function modelSimChunks(text, en){
@@ -2382,6 +2392,32 @@ function finishModelSim(token){
     setRobotMood('idle');
   }
 }
+/* v1.4.5 — VAD 에코 오작동으로 끊긴 모범답안 시뮬레이션을 중단된 청크부터 이어서 재생 */
+function resumeModelSim(fromIdx){
+  if (!ModelSim.model || !ModelSim.chunks || !ModelSim.chunks.length) return false;
+  const en = ModelSim.lang === 'en';
+  const token = ++ModelSim.token;
+  ModelSim.active = true;
+  ModelSim.idx = Math.max(0, Math.min(ModelSim.chunks.length - 1, fromIdx | 0));
+  try { Flow._clear(); } catch(e){}
+  Flow.state = 'preview';
+  ai.preview = true; ai.phase = 'coaching';
+  setSimBar(true, en);
+  setFlowStrip('preview', en ? "🔊 Playing the model answer — say 'stop' or tap the bar to stop"
+                             : "🔊 모범답안을 들려드리는 중 · '그만'이라고 말하거나 바를 누르면 멈춰요");
+  setRobotMood('speaking');
+  const step = i => {
+    if (!ModelSim.active || ModelSim.token !== token) return;
+    if (i >= ModelSim.chunks.length){ finishModelSim(token); return; }
+    ModelSim.idx = i;
+    TTS.speak(ModelSim.chunks[i], { lang: ModelSim.lang, gender: voiceGender, force: !audioMuted }).then(() => {
+      if (!ModelSim.active || ModelSim.token !== token) return;
+      setTimeout(() => { if (ModelSim.active && ModelSim.token === token) step(i + 1); }, 30);
+    });
+  };
+  step(ModelSim.idx);
+  return true;
+}
 /* “그만”·“이제 그만 듣고 싶어” 또는 상태 바 탭 → 즉시 시뮬레이션 TTS를 끊고 대기 상태로 */
 function stopModelSimulation(opt){
   const was = haltModelSim();
@@ -2405,24 +2441,45 @@ function stopModelSimulation(opt){
   return true;
 }
 
-/* ── AI 발화 중 실시간 중단(Barge-in) — 경량 키워드 감시 + 원탭 중단 바 ── */
+/* ── AI 발화 중 실시간 중단(Barge-in) v1.4.5 — VAD(onspeechstart) 0.1초 컷 + 키워드 감시 + 일반 발화 캡처 + 원탭 중단 바 ── */
 const BargeIn = {
   sr: null, running: false, timer: null, restartTimer: null, attempts: 0, fails: 0,
-  spoken: '', stopDelay: null, backoffUntil: 0, lastStartAt: 0, maxAttempts: 8,
+  spoken: '', recent: [], stopDelay: null, backoffUntil: 0, lastStartAt: 0, maxAttempts: 12,
+  speakStartedAt: 0, capturing: false, captureText: '', captureTimer: null, captureStabTimer: null,
+  vadSpoken: '', vadWasSim: false, vadSimIdx: 0, vadBackoffUntil: 0, vadEchoFails: 0, armTries: 0,
   supported(){ return !!SpeechRec && !(typeof MINI_APP !== 'undefined' && MINI_APP); },
   canWatch(){ return this.supported() && TTS.speaking && robotInRoom() && !Welcome.isOpen() && !Rec.active && !Rec.starting && !robotOneShotActive; },
   onSpeakStart(text){
-    this.spoken = String(text || '');
+    const t = String(text || '');
+    this.spoken = t;
+    this.speakStartedAt = Date.now();
+    /* v1.4.5 — 최근 발화 4개를 7초간 기억해 문장 사이 에코도 거른다 */
+    if (t){ this.recent.push({ t, at: Date.now() }); while (this.recent.length > 4) this.recent.shift(); }
     if (this.stopDelay){ clearTimeout(this.stopDelay); this.stopDelay = null; }
+    if (this.capturing) return;
     syncBargeUI();
-    if (!this.canWatch()) return;
+    this._armWatch();
+  },
+  /* v1.4.5 — 감시 인식기 가동 예약. Rec가 막 내려간 직후처럼 잠시 canWatch 가 false 면 곧바로 재시도한다 */
+  _armWatch(){
+    clearTimeout(this.timer); this.timer = null;
+    if (!TTS.speaking || this.capturing) return;
     if (Date.now() < this.backoffUntil) return;
-    this.attempts = 0; this.fails = 0;
-    clearTimeout(this.timer);
-    this.timer = setTimeout(() => { this.timer = null; this.start(); }, 280);
+    if (this.canWatch()){
+      this.armTries = 0;
+      this.attempts = 0; this.fails = 0;
+      /* v1.4.5 — 280ms → 120ms: 사용자가 말을 끊는 첫 음절부터 잡는다 */
+      this.timer = setTimeout(() => { this.timer = null; this.start(); }, BARGE_START_DELAY_MS);
+      return;
+    }
+    if (Rec.active || Rec.starting || robotOneShotActive){
+      this.armTries = (this.armTries || 0) + 1;
+      if (this.armTries <= 40) this.timer = setTimeout(() => { this.timer = null; this._armWatch(); }, 60);
+    }
   },
   onSpeakEnd(){
     syncBargeUI();
+    if (this.capturing) return; /* v1.4.5 — VAD 캡처 중에는 감시 인식기를 유지한다 */
     if (ModelSim.active && this.running) return; /* 시뮬레이션 문장 사이에도 감시 유지 */
     clearTimeout(this.timer); this.timer = null;
     if (this.stopDelay) clearTimeout(this.stopDelay);
@@ -2440,15 +2497,19 @@ const BargeIn = {
         this.sr.maxAlternatives = SR_MAX_ALT;
         this.sr.__barge = true;
       }
-      this.sr.lang = (ai.lang === 'en') ? 'en-US' : 'ko-KR';
+      /* v1.4.5 — barge 감시 인식기는 항상 ko-KR: 영어 면접방이어도 “그만·다음·한국말로”를 한국어로 알아듣는다 */
+      this.sr.lang = 'ko-KR';
       this.sr.onresult = ev => { this.onResult(ev); };
       this.sr.onerror = ev => { this.onError(ev); };
+      this.sr.onspeechstart = () => { this.onSpeechStart(); };
       this.sr.onend = () => {
         this.running = false;
+        if (this.capturing){ this._captureOnEnd(); return; }
         if (!TTS.speaking) return;
         if (!this.canWatch() || this.attempts >= this.maxAttempts) return;
         clearTimeout(this.restartTimer);
-        this.restartTimer = setTimeout(() => { this.restartTimer = null; if (TTS.speaking && this.canWatch()) this.start(); }, 260);
+        /* v1.4.5 — 재시동 260ms → 70ms: 말을 끊는 사이의 인식 공백을 줄인다 */
+        this.restartTimer = setTimeout(() => { this.restartTimer = null; if (TTS.speaking && this.canWatch()) this.start(); }, BARGE_RESTART_MS);
       };
       this.attempts += 1;
       this.lastStartAt = Date.now();
@@ -2459,10 +2520,13 @@ const BargeIn = {
   stop(){
     clearTimeout(this.timer); this.timer = null;
     clearTimeout(this.restartTimer); this.restartTimer = null;
+    clearTimeout(this.captureTimer); this.captureTimer = null;
+    clearTimeout(this.captureStabTimer); this.captureStabTimer = null;
+    this.capturing = false;
     if (!this.running && !this.sr) return false;
     const was = this.running;
     this.running = false;
-    try { if (this.sr){ this.sr.onresult = null; this.sr.onend = null; this.sr.onerror = null; this.sr.abort(); } } catch(e){}
+    try { if (this.sr){ this.sr.onresult = null; this.sr.onend = null; this.sr.onerror = null; this.sr.onspeechstart = null; this.sr.abort(); } } catch(e){}
     return was;
   },
   onError(ev){
@@ -2473,19 +2537,134 @@ const BargeIn = {
     this.guardError();
   },
   guardError(){
-    /* 안전 가드: 안드로이드에서 TTS·SR 동시 사용으로 마이크가 먹통이 되지 않도록
-       실패가 겹치면 barge-in 감시를 조용히 접고(8초 휴식) 기존 흐름·녹음 상태는 건드리지 않는다 */
     if (this.fails >= 2){
       this.backoffUntil = Date.now() + 8000;
       clearTimeout(this.timer); this.timer = null;
       clearTimeout(this.restartTimer); this.restartTimer = null;
-      try { if (this.sr){ this.sr.onresult = null; this.sr.onend = null; this.sr.onerror = null; this.sr.abort(); } } catch(e){}
+      try { if (this.sr){ this.sr.onresult = null; this.sr.onend = null; this.sr.onerror = null; this.sr.onspeechstart = null; this.sr.abort(); } } catch(e){}
       this.running = false;
     }
   },
-  isSelfEcho(text){
-    const t = String(text || '').replace(/[\s.,!?~"'“”‘’()]/g, '').toLowerCase();
-    const s = String(this.spoken || '').replace(/[\s.,!?~"'“”‘’()]/g, '').toLowerCase();
+  /* ── v1.4.5 — VAD(onspeechstart): 사람 목소리 시작 신호가 오면 단어 매칭을 기다리지 않고 0.1초 컷 ── */
+  onSpeechStart(){
+    if (!this.running || this.capturing) return;
+    if (!TTS.speaking || !this.canWatch()) return;
+    if (Date.now() - this.speakStartedAt < BARGE_VAD_GUARD_MS) return; /* TTS 시작 직후 350ms 초기 잔향 가드 */
+    if (Date.now() < this.vadBackoffUntil) return;                    /* 에코 오작동 뒤 백오프 */
+    this.beginVadCapture();
+  },
+  beginVadCapture(){
+    if (this.capturing) return;
+    this.capturing = true;
+    this.captureText = '';
+    this.vadSpoken = this.spoken || '';
+    this.vadWasSim = !!ModelSim.active;
+    this.vadSimIdx = ModelSim.idx || 0;
+    /* 즉시 AI 발화 끊기 — TTS.stop() → TTS.cancel() 첫 줄에서 speechSynthesis.cancel() 이 0ms 로 실행된다 */
+    try { TTS.stop(); } catch(e){}
+    try { Flow._clear(); } catch(e){}
+    try { Flow.state = 'listening'; } catch(e){}
+    try { $('#qAudio').pause(); } catch(e){}
+    try { stopModelAudio(); } catch(e){}
+    setFlowStrip('listening', ai.lang === 'en' ? '🎙️ Interrupted — listening…' : '🎙️ 말 끊고 듣고 있어요…');
+    setRobotMood('answering');
+    syncBargeUI();
+    clearTimeout(this.captureTimer);
+    this.captureTimer = setTimeout(() => {
+      this.captureTimer = null;
+      if (!this.capturing) return;
+      const text = String(this.captureText || '').trim();
+      this.capturing = false;
+      clearTimeout(this.captureStabTimer); this.captureStabTimer = null;
+      if (text) this.fireSpeech(text); else { this.stop(); try { bargeInSpeak('', 'vad'); } catch(e){} }
+    }, BARGE_CAPTURE_MS);
+  },
+  _captureOnEnd(){
+    const text = String(this.captureText || '').trim();
+    this.capturing = false;
+    clearTimeout(this.captureTimer); this.captureTimer = null;
+    clearTimeout(this.captureStabTimer); this.captureStabTimer = null;
+    if (text) this.fireSpeech(text);
+    else { this.stop(); try { bargeInSpeak('', 'vad'); } catch(e){} }
+  },
+  _captureCands(ev){
+    const results = (ev && ev.results) || [];
+    const ri = (ev && typeof ev.resultIndex === 'number' && isFinite(ev.resultIndex)) ? ev.resultIndex : 0;
+    const cands = []; let anyFinal = false;
+    try {
+      for (let i = ri; i < results.length; i++){
+        if (results[i] && results[i].isFinal) anyFinal = true;
+        for (const a of srAltTexts(results[i], SR_MAX_ALT)) cands.push(a);
+      }
+    } catch(e){}
+    return { cands, anyFinal };
+  },
+  _captureHandle(ev){
+    const cap = this._captureCands(ev);
+    const cands = cap.cands;
+    if (!cands.length) return;
+    const stopCap = () => { this.capturing = false; clearTimeout(this.captureTimer); this.captureTimer = null; clearTimeout(this.captureStabTimer); this.captureStabTimer = null; };
+    /* ① 명령이 완성되어 보이면 (interim 이라도) 즉시 실행 */
+    for (const c of cands){
+      const t = String(c || '').trim(); if (!t) continue;
+      if (t.replace(/\s+/g, '').length > 24) continue;
+      const f = this.echoFreeText(t); if (!f) continue;
+      const rc = parseRoomVoiceCommand(f);
+      if (rc && rc.intent && (rc.intent === 'roomstop' || rc.intent === 'roomnext' || rc.intent === 'sample' || rc.intent === 'roomlang' || rc.intent === 'roomjob' || rc.intent === 'roomguide' || rc.intent === 'roomstart')){
+        stopCap(); this.fire(rc, f); return;
+      }
+      if (BARGE_HOLD_RE.test(f)){ stopCap(); this.fireHold(f); return; }
+    }
+    /* ② 자유 발화 — 에코가 아닌 부분을 모아 180ms 안정화 뒤 시드로 넘긴다 */
+    let best = '';
+    for (const c of cands){
+      const raw = String(c || '').trim(); if (!raw) continue;
+      const f = this.echoFreeText(raw);
+      if (f.length > best.length) best = f;
+    }
+    if (best){
+      this.captureText = best;
+      if (cap.anyFinal){ stopCap(); this.fireSpeech(best); return; }
+      clearTimeout(this.captureStabTimer);
+      this.captureStabTimer = setTimeout(() => {
+        this.captureStabTimer = null;
+        if (!this.capturing) return;
+        const text = String(this.captureText || '').trim();
+        this.capturing = false;
+        clearTimeout(this.captureTimer); this.captureTimer = null;
+        if (text) this.fireSpeech(text); else { this.stop(); try { bargeInSpeak('', 'vad'); } catch(e){} }
+      }, 180);
+      return;
+    }
+    /* ③ 모든 후보가 자기 TTS 에코 → VAD 가 AI 자기 목소리를 잡은 것 → 끊은 말을 이어서 다시 들려준다 */
+    if (cands.some(c => String(c || '').trim())) this.resumeAfterVadEcho();
+  },
+  resumeAfterVadEcho(){
+    const sp = this.vadSpoken;
+    const wasSim = this.vadWasSim, simIdx = this.vadSimIdx;
+    this.capturing = false;
+    clearTimeout(this.captureTimer); this.captureTimer = null;
+    clearTimeout(this.captureStabTimer); this.captureStabTimer = null;
+    this.stop();
+    /* 같은 발화에서 VAD 가 또 오작동하지 않도록 에코 백오프(1.5s → 3s → 6s → 최대 15s) */
+    this.vadEchoFails = (this.vadEchoFails || 0) + 1;
+    this.vadBackoffUntil = Date.now() + Math.min(15000, 1500 * Math.pow(2, this.vadEchoFails - 1));
+    if (wasSim){ try { resumeModelSim(simIdx); } catch(e){} return; }
+    if (!sp) return;
+    try {
+      if (ai.phase === 'coaching' && !ai.preview) Flow.state = 'coaching';
+      const pr = TTS.speak(sp, { lang: ai.lang, gender: voiceGender, force: !audioMuted });
+      if (pr && pr.then) pr.then(() => {
+        if (TTS.speaking) return;
+        if (ai.phase === 'answering' && Flow.state === 'listening' && handsFree && !Flow.paused) Flow.startListening();
+        else if (ai.phase === 'coaching' && Flow.state === 'coaching' && handsFree && !Flow.paused){
+          Flow._later(() => { if (Flow.state === 'coaching' && handsFree && !Flow.paused && ai.phase === 'coaching') goNext(); }, FLOW_DELAYS.nextMs);
+        }
+      });
+    } catch(e){}
+  },
+  _normEcho(s){ return String(s || '').replace(/[\s.,!?~"'“”‘’()]/g, '').toLowerCase(); },
+  _echoMatchesText(t, s){
     if (!t) return true;
     if (!s) return false;
     if (s.indexOf(t) >= 0) return true; /* TTS 가 말한 문장 속 단어 = 자기 목소리 에코 */
@@ -2500,7 +2679,31 @@ const BargeIn = {
     }
     return false;
   },
+  isSelfEcho(text){
+    const t = this._normEcho(text);
+    if (!t) return true;
+    /* v1.4.5 — 현재 문장 + 최근 7초 발화 4개까지 에코 후보로 본다 */
+    const now = Date.now();
+    this.recent = (this.recent || []).filter(r => now - r.at < 7000);
+    const pool = [this.spoken].concat((this.recent || []).map(r => r.t));
+    for (const s0 of pool){
+      const s = this._normEcho(s0);
+      if (!s) continue;
+      if (this._echoMatchesText(t, s)) return true;
+    }
+    return false;
+  },
+  /* v1.4.5 — 인식 문장에서 자기 TTS 에코 토큰을 걷어내고 ‘사용자가 실제로 말한 부분’만 남긴다 */
+  echoFreeText(text){
+    const raw = String(text || '').trim();
+    if (!raw) return '';
+    const toks = raw.split(/\s+/).filter(Boolean);
+    if (toks.length <= 1) return this.isSelfEcho(raw) ? '' : raw;
+    const kept = toks.filter(tk => !this.isSelfEcho(tk));
+    return kept.join(' ').trim();
+  },
   onResult(ev){
+    if (this.capturing){ this._captureHandle(ev); return; }
     if (!TTS.speaking || !this.canWatch()) return;
     const results = (ev && ev.results) || [];
     const ri = (ev && typeof ev.resultIndex === 'number' && isFinite(ev.resultIndex)) ? ev.resultIndex : 0;
@@ -2511,6 +2714,7 @@ const BargeIn = {
         for (const a of alts) cands.push(a);
       }
     } catch(e){}
+    /* ① 키워드 명령 (0~4번 대안 전체) — “그만”·“다음”·“모범답안”·“영어로”·“다른 직무”·“잠깐” */
     for (const c of cands){
       const t = String(c || '').trim();
       if (!t) continue;
@@ -2518,19 +2722,61 @@ const BargeIn = {
       if (compact.length > 24) continue; /* barge-in 키워드는 짧은 발화만 */
       if (this.isSelfEcho(t)) continue;  /* 자기 TTS 에코 필터 */
       const rc = parseRoomVoiceCommand(t);
-      if (!rc || !rc.intent) continue;
-      if (!(rc.intent === 'roomstop' || rc.intent === 'roomnext' || rc.intent === 'sample' || rc.intent === 'roomlang')) continue;
-      this.fire(rc, t);
+      if (rc && rc.intent){
+        if (!(rc.intent === 'roomstop' || rc.intent === 'roomnext' || rc.intent === 'sample' || rc.intent === 'roomlang' || rc.intent === 'roomjob' || rc.intent === 'roomguide' || rc.intent === 'roomstart')) continue;
+        this.fire(rc, t);
+        return;
+      }
+      /* v1.4.5 — “잠깐/잠시만/잠깐 멈춰” 소프트 인터럽트: 면접 종료 아님, 말 끊고 마이크 ON */
+      if (BARGE_HOLD_RE.test(t)){ this.fireHold(t); return; }
+    }
+    /* ② v1.4.5 — 명령이 아닌 일반 발화도 놓치지 않는다:
+          AI가 말하는 중 사용자가 끼어들면 즉시 TTS를 멈추고 그 첫 부분을 답변/다음 말로 이어받는다 */
+    for (const c of cands){
+      const raw = String(c || '').trim();
+      if (!raw) continue;
+      const t = this.echoFreeText(raw);
+      if (!t) continue;
+      /* 에코를 걷어낸 부분에 명령이 숨어 있으면 먼저 실행한다 (예: “지원자님의 강점을 말씀해 그만”) */
+      const rc2 = parseRoomVoiceCommand(t);
+      if (rc2 && rc2.intent && (rc2.intent === 'roomstop' || rc2.intent === 'roomnext' || rc2.intent === 'sample' || rc2.intent === 'roomlang' || rc2.intent === 'roomjob' || rc2.intent === 'roomguide' || rc2.intent === 'roomstart')){
+        this.fire(rc2, t); return;
+      }
+      if (BARGE_HOLD_RE.test(t)){ this.fireHold(t); return; }
+      const compact = t.replace(/\s+/g, '');
+      if (compact.length < 3) continue; /* 추임새·잡음(2글자 이하)은 거른다 */
+      if (compact.length > 120) continue; /* 너무 긴 인식 결과는 오인식으로 본다 */
+      this.fireSpeech(t);
       return;
     }
   },
   fire(rc, text){
+    this.capturing = false;
+    clearTimeout(this.captureTimer); this.captureTimer = null;
+    clearTimeout(this.captureStabTimer); this.captureStabTimer = null;
+    this.vadEchoFails = 0;
     this.stop();
     const wasSim = ModelSim.active;
     if (wasSim && rc.intent === 'roomstop'){ stopModelSimulation(); return; }
     if (wasSim) haltModelSim();
     try { TTS.stop(); } catch(e){}
     try { executeRoomVoiceCommand(rc, 'barge-in'); } catch(e){}
+  },
+  fireHold(text){
+    this.capturing = false;
+    clearTimeout(this.captureTimer); this.captureTimer = null;
+    clearTimeout(this.captureStabTimer); this.captureStabTimer = null;
+    this.vadEchoFails = 0;
+    this.stop();
+    try { bargeInSpeak('', 'hold'); } catch(e){}
+  },
+  fireSpeech(text){
+    this.capturing = false;
+    clearTimeout(this.captureTimer); this.captureTimer = null;
+    clearTimeout(this.captureStabTimer); this.captureStabTimer = null;
+    this.vadEchoFails = 0;
+    this.stop();
+    try { bargeInSpeak(text, 'speech'); } catch(e){}
   }
 };
 function stopBargeInWatch(silent){
@@ -2554,7 +2800,41 @@ function onTtsSpeakEnd(){
   syncBargeUI();
   try { BargeIn.onSpeakEnd(); } catch(e){}
 }
-/* 원탭 중단 바 탭 → 즉시 TTS.stop() + 마이크 ON */
+/* v1.4.5 — 사용자가 말을 끊었을 때(일반 발화·“잠깐”) 즉시 TTS를 멈추고 그 말을 이어받는다.
+   - 질문 TTS 중: 캡처한 첫 부분을 답변 시드로 넣고 바로 마이크 ON
+   - 모범답안 시뮬레이션/미리보기 중: 시뮬레이션 중단 + 직접 답변 모드로 전환하며 캡처한 부분 이어받기
+   - 코칭 TTS 중: TTS만 끊고 자동 다음 질문 취소, 코칭 카드 유지 + 마이크로 다음 말·명령 받기 */
+function bargeInSpeak(text, source){
+  const seed = String(text || '').trim();
+  try { TTS.stop(); } catch(e){}
+  stopBargeInWatch(true);
+  try { Flow._clear(); } catch(e){}
+  try { $('#qAudio').pause(); } catch(e){}
+  try { stopModelAudio(); } catch(e){}
+  if (ai.preview && ai.phase === 'coaching'){
+    /* 미리보기·모범답안 시뮬레이션 중 끼어들기 → 시뮬레이션 중지 + 직접 답변 모드로 전환, 캡처한 말 이어받기 */
+    return resumeAnsweringFromPreview(seed ? { seed } : undefined);
+  }
+  if (ai.phase === 'coaching'){
+    /* 코칭 TTS 중 끼어들기 → 자동 다음 질문 취소, 코칭 카드 유지 */
+    Flow.state = 'idle';
+    setFlowStrip('idle', ai.lang === 'en' ? '🎙️ Interrupted — say “next question” or “stop”.' : '🎙️ 말씀하세요 — 준비되면 “다음 질문”이라고 말해 주세요.');
+    setRobotMood('answering');
+    if (Rec.active) Rec.cancel();
+    Rec.start('answer', seed ? { seed, fast: true } : { fast: true });
+    return true;
+  }
+  if (ai.phase === 'answering'){
+    if (Rec.active) Rec.cancel();
+    Flow.state = 'listening';
+    setFlowStrip('listening', ai.lang === 'en' ? '🎙️ Interrupted — go ahead and speak' : '🎙️ 말 끊고 말하기 — 편하게 말씀해 주세요');
+    setRobotMood('answering');
+    Rec.start('answer', seed ? { seed, fast: true } : { fast: true });
+    return true;
+  }
+  return false;
+}
+/* 원탭 중단 바/마이크 탭 → 0ms 즉시 TTS.stop() + 대기 없이 마이크 ON */
 function bargeInTap(){
   const wasSim = ModelSim.active;
   if (wasSim){ stopModelSimulation(); return true; }
@@ -2569,8 +2849,15 @@ function bargeInTap(){
     Flow.state = 'listening';
     setFlowStrip('listening', ai.lang === 'en' ? '🎙️ Interrupted — go ahead and speak' : '🎙️ 말 끊고 말하기 — 편하게 말씀해 주세요');
     setRobotMood('answering');
-    if (hadRec) setTimeout(() => { if (robotInRoom() && Flow.state === 'listening' && (ai.phase === 'answering' || ai.phase === 'coaching') && !Rec.active && !Rec.starting) Rec.start('answer'); }, 260);
-    else Rec.start('answer');
+    /* v1.4.5 — 260ms 대기 제거: Rec 정리만 확인되면 20ms 폴링으로 바로 Rec.start (fast) */
+    const tryStart = (n) => {
+      if (!robotInRoom() || Flow.state !== 'listening') return;
+      if (!(ai.phase === 'answering' || ai.phase === 'coaching')) return;
+      if (Rec.active || Rec.starting){ if (n < 12) setTimeout(() => tryStart(n + 1), 20); return; }
+      Rec.start('answer', { fast: true });
+    };
+    if (hadRec && Rec.active) setTimeout(() => tryStart(0), 20);
+    else tryStart(0);
     return true;
   }
   return false;
@@ -2750,8 +3037,9 @@ function parseRobotCommand(raw){
   if (has(/(남성|남자|\bmale\b|\bman\b)/)) { out.intent = 'voice'; out.voice = 'male'; return out; }
 
   /* v1.4 스페셜 · 경력직·임원 실전 면접 (Peter Bang Executive Guide) — 일반 ‘면접 시작’보다 먼저 */
-  const execWord = has(/(경력직|경력\s*직|임원\s*면접|임원|executive|experienced|experience\s*hire|스페셜\s*면접|special\s*interview)/);
-  if (execWord && (has(/(면접|interview|가이드|guide|체크리스트|checklist|시작|start|begin|연습|practice)/) || compact === '임원' || compact === '경력직' || compact === 'executive')){
+  /* v1.4.5 — “경력직 역량 면접”·“역량 면접”·“경력자”·“임원 면접” 등 어떤 뉘앙스도 경력직·임원 스페셜 트랙으로 */
+  const execWord = has(/(경력직|경력\s*직|경력자|경력\s*면접|역량\s*면접|역량\s*인터뷰|역량\s*평가|임원\s*면접|임원|executive|experienced|experience\s*hire|competency|스페셜\s*면접|special\s*interview)/);
+  if (execWord && (has(/(면접|interview|가이드|guide|체크리스트|checklist|시작|start|begin|연습|practice)/) || compact === '임원' || compact === '경력직' || compact === '경력자' || compact === 'executive' || compact === '역량면접')){
     if (has(/(가이드|guide|체크리스트|checklist|질문\s*목록|문항\s*목록|목록|리스트)/) && !has(/(시작|start|begin|연습|practice)/)){
       out.intent = 'execguide';
       out.lang = has(/(영어|english|in english)/) ? 'en' : (has(/(한국어|한국말|한글|국문|우리말|korean|hanguk|hangook|hankuk|hankook)/) ? 'ko' : (hasHangul ? null : 'en'));
@@ -2783,7 +3071,8 @@ function parseRobotCommand(raw){
   if (has(/(영어|english)/)) { out.intent = 'lang'; out.lang = 'en'; return out; }
   if (has(/(한국어|한국말|한글|국문|우리말|korean|hangul|hanguk|hangook|hankuk|hankook)/)) { out.intent = 'lang'; out.lang = 'ko'; return out; }
   /* ── 키보드 없이 조작하는 음성 명령들 ── */
-  if (isShort && has(/^(다음|다음\s*질문|다음\s*질문으로|다음으로|다음\s*문제|넘어가|넘어가줘|스킵|skip|next)(\s|$)/)) { out.intent = 'next'; return out; }
+  /* v1.4.5 — “다음/넘어가/넘어가줘/패스/스킵/딴 거/다른 질문” 등 넘김 뉘앙스 확대 */
+  if (isShort && (has(/^(다음|다음\s*질문|다음\s*질문으로|다음으로|다음\s*문제|넘어가|넘어가줘|넘어가요|넘어가주세요|스킵|skip|next|딴\s*(?:거|것|질문|문제)|다른\s*(?:질문|문제|문항|거|것)|넥스트)(\s|$)/) || has(/^(?:딴\s*거|다른\s*질문|다른\s*거)(?:\s*(?:로|으로|해줘|해요|주세요|넘어가|넘어가줘|보여줘|틀어|할래|할게))?$/))) { out.intent = 'next'; return out; }
   if (has(/(다시\s*(들려|말해|틀어|재생)|질문\s*(다시|한\s*번\s*더)|한\s*번\s*더\s*(들려|말해)|repeat|say (it )?again|play (the )?question)/)) { out.intent = 'repeat'; return out; }
   if (has(/(내\s*(답변|목소리|말)|내가\s*(한|말한)|my (answer|voice)|replay my)/)) { out.intent = 'myanswer'; return out; }
   if (has(/(다시\s*녹음|다시\s*말할게|다시\s*말해볼게|지우고\s*다시|retry|record again)/)) { out.intent = 'retry'; return out; }
@@ -2841,7 +3130,7 @@ function parseRobotCommand(raw){
    ═══════════════════════════════════════════════════════════════════════ */
 const ROOM_CMD_MAX = 60; /* v1.4.3 — 구어체·앞뒤 수식어가 붙은 20~60자 발화도 핵심 의도가 분명하면 명령으로 처리 */
 /* v1.4.2 — 면접방 언어 전환 키워드: 한국말·한국말로·Korean·switch to Korean + en-US 오인식(hanguk/hangul/korea) */
-const ROOM_LANG_KO_WORD = '(?:한국말로|한국말|한국어로|한국어|한글로|한글|국문으로|국문|우리말로|우리말|korean\\s*mal|hanguk\\s*mal|hangook\\s*mal|hankuk\\s*mal|hankook\\s*mal|korean|hangul|hanguk|hangook|hankuk|hankook|korea)';
+const ROOM_LANG_KO_WORD = '(?:한국말로|한국말|한국어로|한국어|한글로|한글|국문으로|국문|우리말로|우리말|korean\\s*mal|hanguk\\s*malro|hangukmalro|hanguk\\s*mal|hangook\\s*malro|hangook\\s*mal|hankuk\\s*malro|hankuk\\s*mal|hankook\\s*malro|hankook\\s*mal|hangukmal|korean|hangul|hanguk|hangook|hankuk|hankook|korea)';
 const ROOM_LANG_EN_WORD = '(?:영어로|영어|영문으로|영문|english)';
 const ROOM_LANG_KO_RE = new RegExp(ROOM_LANG_KO_WORD);
 const ROOM_LANG_EN_RE = new RegExp(ROOM_LANG_EN_WORD);
@@ -2850,12 +3139,14 @@ const ROOM_LANG_STRIP_RE = new RegExp('(?:' + ROOM_LANG_KO_WORD + '|' + ROOM_LAN
 /* v1.4.2 — interim 명령 확정 안정화(ms): 이 시간 안에 추가 단어가 없으면 1.2초 침묵을 기다리지 않고 즉시 실행 */
 const ROOM_CMD_STABILIZE_MS = 250;
 const ROOM_STOP_RE = /^(?:(?:아|아이|아니|어|음|이제|그냥|잠깐|잠시|잠시만|지금|지금은|이제는|일단|면접|좀|나|난|내가|저|저는|제가|저기|저기요|여보세요|이봐|이봐요|자|근데|그런데|그래서|아무튼|암튼|수고\s*하셨습니다|수고\s*했어요|수고\s*했어|고생\s*했어요|고생\s*했어|여기까지|이만|ok|okay|now|alright|all\s*right|um|uh|well|so|then|just|please|hey|peter)\s+)*(?:그\s*만(?:\s*(?:해|해요|해줘|해주세요|하고\s*싶어[가-힣]*|하고\s*싶습니다|하고\s*싶다|하고\s*싶은데[가-힣]*|하고\s*싶어서|할래[가-힣]*|할게[가-힣]*|할까[가-힣]*|둘래[가-힣]*|둘게[가-힣]*|하자[가-힣]*|두고\s*싶어[가-힣]*|두겠[가-힣]*))*|그만두고\s*싶어[가-힣]*|그만둘래[가-힣]*|그만둘게[가-힣]*|그만두겠[가-힣]*|그만두자[가-힣]*|관두고\s*싶어[가-힣]*|관둘래[가-힣]*|관둘게[가-힣]*|안\s*할래[가-힣]*|안할래[가-힣]*|하지\s*않을래[가-힣]*|접을래[가-힣]*|때려\s*칠래[가-힣]*|때려칠래[가-힣]*|이제\s*됐어[가-힣]*|됐어\s*그만|이만\s*그만|그만\s*이만|멈춰(?:\s*(?:줘|줘요|주세요))?|그만해(?:\s*(?:줘|요|주세요))?|중단(?:\s*(?:해|해요|해줘|해주세요|할래|할게))?|중지(?:\s*(?:해|해요|해줘|해주세요))?|끝내(?:\s*(?:줘|줘요|주세요|줄래|줄게))?|끝낼래|종료(?:\s*(?:해|해요|해줘|해주세요|할래))?|스톱|스탑|stop(?:\s*(?:it|this|now|please|the\s*interview))?|quit|exit|(?:i\s*(?:want|wanna|would\s*like)\s*to|let\s*me)\s*(?:stop|quit|end)(?:\s*(?:it|this|the\s*interview))?|i\s*dont\s*want\s*to\s*(?:continue|do\s*this|go\s*on)|thats\s*enough|that\s*is\s*enough|end\s*(?:it|this|the\s*interview)|(?:ku|gu|geu|keu)\s*man(?:\s*(?:hae|haeyo|hago\s*(?:sipeo|shipeo|shipo|sippo)|hal\s*lae|hal\s*ge|dul\s*lae|dul\s*ge))?)(?:\s*(?:please|now|부탁해|부탁해요|제발))?$/;
-const ROOM_NEXT_RE = /^(?:(?:네|응|어|좋아|좋아요|그래|그래요|자|그럼|바로|지금|잠깐|ok|okay|now|alright|please|yeah|yes)\s+)*(?:다음(?:\s*(?:질문|문제|문항|걸음|단계|것|거|으로|로|넘어가|넘어가줘|넘어가요|넘어가주세요|가|가자|가요|해|해줘|해요|해주세요|틀어|틀어줘|보여줘|보여|시작|할래|할게))*|넘어가(?:\s*(?:줘|요|주세요|볼게|볼래))?|패스(?:\s*(?:할래|할게|해|해줘|해요))?|건너\s*뛰(?:\s*(?:기|어|어줘|어요|어주세요|자|어\s*볼래))?|스킵(?:\s*(?:해|해줘|해요|할래))?|skip(?:\s*(?:it|this|one|please|now))*|next(?:\s*(?:question|one|please|now|go))*|pass(?:\s*(?:it|this|please|now))*|go\s*next|move\s*on)(?:\s*(?:please|now|부탁해|부탁해요|제발))?$/;
-const ROOM_SAMPLE_KW_RE = /(모범\s*답안|모범\s*답변|모법\s*답안|모법\s*답변|모험\s*다음|모험\s*답안|모험\s*다반|모범\s*다반|못\s*본\s*답안|못본\s*답안|모든\s*답안|모음\s*답안|모범\s*방안|모델\s*답안|모범\s*답|답안\s*알려|예시\s*답변|답변\s*예시|예시\s*답|샘플\s*답변|가이드\s*답안|(?:sample|model|example)\s*answers?|mobeom|mobeom\s*dahan|mot\s*bon\s*(?:dahan|dapan|dab\s*an)|sample\s*dahan|model\s*dahan)/;
+const ROOM_NEXT_RE = /^(?:(?:네|응|어|좋아|좋아요|그래|그래요|자|그럼|바로|지금|잠깐|ok|okay|now|alright|please|yeah|yes)\s+)*(?:다음(?:\s*(?:질문|문제|문항|걸음|단계|것|거|으로|로|넘어가|넘어가줘|넘어가요|넘어가주세요|가|가자|가요|해|해줘|해요|해주세요|틀어|틀어줘|보여줘|보여|시작|할래|할게))*|넘어가(?:\s*(?:줘|요|주세요|볼게|볼래))?|패스(?:\s*(?:할래|할게|해|해줘|해요))?|건너\s*뛰(?:\s*(?:기|어|어줘|어요|어주세요|자|어\s*볼래))?|스킵(?:\s*(?:해|해줘|해요|할래))?|skip(?:\s*(?:it|this|one|please|now))*|next(?:\s*(?:question|one|please|now|go))*|pass(?:\s*(?:it|this|please|now))*|go\s*next|move\s*on|(?:딴|다른)\s*(?:질문|문제|문항|거|것)(?:\s*(?:으로|로|넘어가|넘어가줘|넘어가요|넘어가주세요|해|해줘|해요|주세요|보여줘|보여|할래|할게|틀어|시작|가|가자))*|(?:daum|daeum|taum|dahm)(?:\s*(?:jilmun|question))?|넥스트(?:\s*(?:질문|퀘스천))?)(?:\s*(?:please|now|부탁해|부탁해요|제발))?$/;
+const ROOM_SAMPLE_KW_RE = /(모범\s*답안|모범\s*답변|모법\s*답안|모법\s*답변|모험\s*다음|모험\s*답안|모험\s*다반|모범\s*다반|못\s*본\s*답안|못본\s*답안|모든\s*답안|모음\s*답안|모범\s*방안|모델\s*답안|모범\s*답|답안\s*알려|예시\s*답변|답변\s*예시|예시\s*답|샘플\s*답변|가이드\s*답안|샘플\s*앤서|모델\s*앤서|모범\s*앤서|(?:sample|model|example)\s*answers?|mobeom|mobeom\s*dahan|mot\s*bon\s*(?:dahan|dapan|dab\s*an)|sample\s*dahan|model\s*dahan)/;
 const ROOM_SAMPLE_FILLER_RE = /(알려줘|알려|보여줘|보여주세요|보여|보기|들려줘|들려|열어줘|열어|켜줘|해줘|주세요|줘|좀|지금|바로|다시|한번|한\s*번|please|show|me|the|a|let|see|what|is|whats|s|to|tell|give|read|can|could|would|you|now|again|for|it|question|부탁해|부탁해요|말해|말해줘|대답해줘|대답)/g;
 const ROOM_GUIDE_RE = /^(?:(?:네|자|잠깐|지금)\s+)*(?:가이드|체크\s*리스트|체크리스트|guide|checklist|check\s*list)(?:\s*(?:좀|보여줘|보여주세요|보여|열어줘|열어|열어주세요|켜줘|틀어줘|보기|시트|화면|볼래|열어\s*볼래|보자|해줘|줘|해))*$/;
 /* v1.4.2 — 면접방 안에서 다른 직무·회사 면접으로 전환하는 요청 문장의 끝맺음 (“…면접 해줘”, “…인터뷰 준비해줘”) */
 const ROOM_START_TAIL_RE = /(?:준비해\s*(?:줘|줘요|주세요|볼래|볼래요)|시작해\s*(?:줘|줘요|주세요|볼래|볼래요)|시작|해\s*(?:줘|줘요|주세요|줄래|줄래요|볼래|볼래요)|돌려\s*(?:줘|주세요|줄래)|바꿔\s*(?:줘|주세요|줄래)|전환해\s*(?:줘|주세요)|틀어\s*(?:줘|주세요)|해봐|prepare|start|go)(?:\s*please)?$/;
+/* v1.4.5 — 면접방 안 “다른 직무/직무 바꿔/직무 갈아타줘” 직무 갈아타기 명령 (짧은 요청만, 답변 문장은 제외) */
+const ROOM_JOB_SWITCH_RE = /^(?:(?:네|응|좀|지금|바로|잠깐|일단)\s+)?(?:다른|새|새로운|딴)\s*(?:직무|직업|포지션|job|role)(?:\s*(?:로|으로))?(?:\s*(?:바꿔|바꿔줘|바꿔주세요|바꿔볼래|변경|변경해줘|전환|전환해줘|갈아타|갈아타줘|갈아탈래|해줘|해요|줄래|할래|보여줘|골라줘|고르게|다시\s*고르|면접|인터뷰|시작|시작해줘|준비해줘|면접\s*(?:시작|준비)(?:해줘|해요|해주세요|줄래|할래)?|인터뷰\s*(?:시작|준비)(?:해줘|해요|해주세요|줄래|할래)?))*$|^(?:직무|직업|포지션)\s*(?:를|을)?\s*(?:바꿔|바꿔줘|바꿔주세요|변경|변경해줘|전환|전환해줘|갈아타|갈아타줘|갈아탈래|다시\s*고르|다시\s*고를래|다시\s*선택)(?:\s*(?:줘|줘요|주세요|해|해요|해줘|할래|볼래))?$/;
 /* v1.4.3 — 구어체·앞뒤 수식어가 붙어 20~60자로 길어진 발화도 ‘답변 신호’가 없으면 핵심 의도로 즉시 명령 처리 */
 const ROOM_ANSWER_SIGNAL_RE = /(프로젝트|성과|매출|전환율|팀원|담당했|개선했|달성|고객|경력|리드했|근무|말씀드리|분석|줄였|늘렸|했습니다|했어요|이끌었|직접|데이터|팀과|결과|시절|면접관으로|일했|합니다|입니다)/;
 const ROOM_STOP_CORE_RE = /(?:그\s*만(?!큼|둔|두었)|멈춰|끝내|중단)/;
@@ -2929,6 +3220,8 @@ function parseRoomVoiceCommand(raw){
   if (ROOM_NEXT_RE.test(text)){ out.intent = 'roomnext'; return out; }
   /* ⑤ 가이드·체크리스트 */
   if (ROOM_GUIDE_RE.test(text)){ out.intent = 'roomguide'; return out; }
+  /* ⑤-b v1.4.5 — “다른 직무/직무 바꿔/직무 갈아타줘” → 직무 갈아타기 (면접방을 나가 직무 선택으로) */
+  if (ROOM_JOB_SWITCH_RE.test(text)){ out.intent = 'roomjob'; return out; }
   /* ⑥ v1.4.2 — 면접방 안에서 다른 직무·회사 면접으로 즉시 전환 (“나는 인사 담당자 인터뷰 준비해줘”, “인사 직무 면접 해줘”)
         · 짧은 요청 문장(…해줘·준비해줘·시작해줘·시작·바꿔줘로 끝) + 면접/인터뷰 단어가 있을 때만. 답변 문장은 꼬리맺음이 달라 걸리지 않는다.
         · parseRobotCommand 의 직무·회사·문항수 파서를 그대로 재사용한다. */
@@ -2997,6 +3290,7 @@ function executeRoomVoiceCommand(cmd, source){
     case 'roomnext': return skipRoomQuestion();
     case 'roomguide': return openRoomGuide(cmd.lang || ai.lang || interviewLang);
     case 'roomstart': return executeRoomStart(cmd);
+    case 'roomjob': return switchRoomJob();
   }
   return false;
 }
@@ -3007,6 +3301,27 @@ function executeRoomStart(cmd){
   if (!rb) return false;
   if (rb.intent === 'special'){ doRobotExecStart(rb); return true; }
   doRobotStart(rb);
+  return true;
+}
+
+/* ⑤-b v1.4.5 — 직무 갈아타기: 진행 중인 면접을 정리하고 홈 직무 선택으로 안내 */
+function switchRoomJob(){
+  const room = $('#aiRoom'); if (!room || room.hidden) return false;
+  const en = ai.lang === 'en';
+  try { TTS.cancel(); } catch(e){}
+  try { stopModelAudio(); } catch(e){}
+  clearCoachTimer();
+  try { Flow.reset(); } catch(e){}
+  ai.busy = false; ai.inTail = false; ai.stage = 0; ai.answers = []; ai.pendingNext = null; ai.phase = 'answering';
+  ai.preview = false; ai.pendingTail = null;
+  ai.mode = 'standard'; ai.execQueue = null; ai.execSet = '';
+  micArmed = false;
+  const ms = $('#micStatus'); if (ms) ms.hidden = true;
+  curAudioSrc = null;
+  const a = $('#qAudio'); if (a){ try { a.pause(); } catch(e){} }
+  showAIView('home');
+  try { const cats = $('#jobCats'); if (cats && cats.scrollIntoView) cats.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch(e){}
+  try { Robot.say(en ? "Sure — let's switch to another role. Pick a role below." : '좋아요, 다른 직무로 바꿔볼게요. 아래에서 원하는 직무를 골라 주세요.', { speak: false, ms: 5000 }); } catch(e){}
   return true;
 }
 
@@ -3124,6 +3439,8 @@ function showModelAnswerNow(){
   if (intent) rows.push([L ? 'Interviewer intent' : '면접관의 의도', intent]);
   if (strategy) rows.push([L ? 'Response strategy' : '답변 전략', strategy]);
   if (pitfalls) rows.push([L ? 'Pitfalls' : '주의할 점', pitfalls]);
+  /* v1.4.5 — 같은 문항의 미리보기 카드가 이미 있으면 새로 추가하지 않고 교체한다(중복 id 방지) */
+  $$('#coachPreview').forEach(el => { if (el && el.parentNode) el.parentNode.removeChild(el); });
   const sec = document.createElement('section');
   sec.className = 'coach coach-preview';
   sec.id = 'coachPreview';
@@ -3160,7 +3477,7 @@ function showModelAnswerNow(){
   return true;
 }
 
-function resumeAnsweringFromPreview(){
+function resumeAnsweringFromPreview(opt){
   if (!ai.preview) return false;
   if (ModelSim.active){ haltModelSim(); try { TTS.cancel(); } catch(e){} }
   ai.preview = false;
@@ -3172,7 +3489,9 @@ function resumeAnsweringFromPreview(){
     const acts = card.querySelector('.coach-actions'); if (acts) acts.hidden = true;
   }
   const comp = $('#composer'); if (comp) comp.hidden = false;
-  const ta = $('#ansInput'); if (ta) ta.value = '';
+  /* v1.4.5 — 말 끊기(barge-in)로 캡처한 첫 말은 답변창에 시드로 이어받는다 */
+  const seed = (opt && opt.seed) ? String(opt.seed).trim() : '';
+  const ta = $('#ansInput'); if (ta) ta.value = seed;
   try { updateCount(); } catch(e){}
   roomHeader();
   Flow.retries = 0;
@@ -3181,10 +3500,10 @@ function resumeAnsweringFromPreview(){
     Flow.state = 'listening';
     setFlowStrip('listening', en ? '🎙️ Listening for your answer — pause to finish' : '🎙️ 직접 답변을 듣고 있어요 — 말을 멈추면 자동으로 마쳐요');
     setRobotMood('answering');
-    Rec.start('answer');
+    Rec.start('answer', seed ? { seed, fast: true } : undefined);
   } else {
     Flow.state = 'idle';
-    setFlowStrip('idle', en ? '✏️ Now try answering yourself' : '✏️ 이제 직접 답해 보세요');
+    setFlowStrip('idle', seed ? (en ? '✏️ Got it — your first words are in the answer box.' : '✏️ 말씀하신 첫 부분을 답변으로 이어받았어요 — 이어서 말하거나 제출해 주세요.') : (en ? '✏️ Now try answering yourself' : '✏️ 이제 직접 답해 보세요'));
     setRobotMood('idle');
   }
   return true;
@@ -3482,7 +3801,7 @@ const Rec = {
       const st = $('#jobMicStatus'); if (st && !st.hidden) st.textContent = '✍️ 말한 직무가 글로 들어오고 있어요: ' + (text || '…');
     }
   },
-  async start(mode){
+  async start(mode, opt){
     if (this.active){ this.stop('tap'); return; }
     if (this.starting) return;
     const wantMode = mode || 'answer';
@@ -3519,7 +3838,8 @@ const Rec = {
     try {
       const hadBarge = BargeIn.stop();
       clearTimeout(BargeIn.stopDelay); BargeIn.stopDelay = null;
-      if (hadBarge) await new Promise(r => setTimeout(r, 200));
+      /* v1.4.5 — 말 끊기 직후(fast)에는 200ms→40ms 로 대기를 줄여 즉시 듣기 시작 */
+      if (hadBarge) await new Promise(r => setTimeout(r, (opt && opt.fast) ? 40 : 200));
     } catch(e){}
     if (this.cancelNext){ this.cancelNext = false; this.starting = false; return; }
     this.chunks = []; this.mr = null; this.stream = null; this.audioCtx = null; this.analyser = null; this.srcNode = null; this.buf = null;
@@ -3580,6 +3900,16 @@ const Rec = {
     this.srAltFinal = ''; this.srAltInterim = '';
     clearTimeout(this.srRetryTimer); this.srRetryTimer = null;
     this.baseText = this.mode === 'answer' && $('#ansInput') ? $('#ansInput').value.trim() : '';
+    /* v1.4.5 — 말 끊기(barge-in)로 캡처한 첫 부분을 답변 시드로 이어받는다 (첫 음절을 놓치지 않는다) */
+    const seedText = (opt && opt.seed && this.mode === 'answer') ? String(opt.seed).trim() : '';
+    if (seedText){
+      /* v1.4.5 — 미리보기 전환(resumeAnsweringFromPreview)에서 이미 답변창에 시드가 들어가 있어도 중복되지 않게 */
+      const bt = String(this.baseText || '').trim();
+      if (!bt) this.baseText = seedText;
+      else if (bt.indexOf(seedText) < 0 && seedText.indexOf(bt) < 0) this.baseText = bt + ' ' + seedText;
+      const taSeed = $('#ansInput'); if (taSeed) taSeed.value = this.baseText;
+      try { updateCount(); } catch(e){}
+    }
     if (SpeechRec){
       try {
         this.sr = new SpeechRec();
@@ -3633,6 +3963,11 @@ const Rec = {
     this._clearRoomCmd();
     this.setUI(true);
     syncRobotListen();
+    /* v1.4.5 — 시드가 있으면 이미 말이 시작된 것으로 보고(침묵 1.2~1.8초 뒤 자동 마무리) 화면에 바로 표시 */
+    if (seedText){
+      this.speechStarted = true; this.lastVoiceAt = Date.now();
+      try { this.applyTranscript(); } catch(e){}
+    }
     this.timer = setInterval(() => this.poll(), 100);
   },
   _scheduleSrRestart(delay){
@@ -3958,6 +4293,15 @@ function onAnswerRecordingDone(res){
   }
   if (res.reason === 'pause'){ Flow.pause(); return; }
   if (res.reason === 'stop'){ Flow.stopInterview(); return; }
+  /* v1.4.5 — 한국어 면접 중 영어로 말하면 자동으로 영어 인터뷰 모드로 전환해 그 답변을 이어간다 */
+  if (ai.lang !== 'en' && ai.phase === 'answering' && !ai.preview && text && res.reason !== 'cancel' && isEnglishUtterance(text)){
+    switchRoomLang('en');
+    const taEn = $('#ansInput'); if (taEn) taEn.value = text;
+    try { updateCount(); } catch(e){}
+    Flow.retries = 0;
+    submitAnswer();
+    return;
+  }
   /* v1.4.1 — 모범답안·코칭 미리보기 상태에서 사용자의 다음 말/선택 처리 */
   if (ai.preview && ai.phase === 'coaching'){
     if (text){
@@ -4168,7 +4512,8 @@ function startRobotSR(){
         else syncRobotListen();
       }, robotSRFails ? 1200 : 350);
     };
-    robotSR.lang = interviewLang === 'en' ? 'en-US' : 'ko-KR';
+    /* v1.4.5 — AI 비서(백그라운드 듣기)는 항상 ko-KR: ‘영어 면접’ 탭이 선택돼 있어도 한국어 명령을 알아듣는다 */
+    robotSR.lang = 'ko-KR';
     robotSR.start();
     robotSRRunning = true;
     setRobotMood('listening');
@@ -4463,6 +4808,8 @@ function finishRobotOneShot(reason, code){
   }, 4500);
 }
 function robotHear(text){
+  /* v1.4.5 — 한국어 모드에서 영어 발화 → 영어 인터뷰 자동 전환·진입 */
+  try { const auto = autoEnglishFromKorean(text); if (auto){ executeRobotCommand(auto, 'voice'); return; } } catch(e){}
   const cmd = parseRobotCommand(text);
   /* 지금은 unknown 도 버리지 않고 방금 들린 말을 확인해 주며 안내한다 */
   executeRobotCommand(cmd, 'voice');
@@ -4751,7 +5098,12 @@ function initWeb(){
   const rv = $('#swRobotVoice');
   if (rv){ rv.checked = robotVoiceOn; rv.addEventListener('change', () => { robotVoiceOn = rv.checked; LS.set(WEB_KEYS.robotVoice, robotVoiceOn ? '1' : '0'); if (!robotVoiceOn) TTS.cancel(); }); }
   const btnMic = $('#btnMic');
-  if (btnMic) btnMic.addEventListener('click', () => { if (handsFree && !Flow.paused) Flow.retries = 0; Rec.start('answer'); });
+  if (btnMic) btnMic.addEventListener('click', () => {
+    if (handsFree && !Flow.paused) Flow.retries = 0;
+    /* v1.4.5 — AI가 말하는 중 마이크 버튼을 누르면 즉시 말 끊고 바로 답변 듣기 */
+    if (TTS.speaking){ try { bargeInTap(); return; } catch(e){} }
+    Rec.start('answer');
+  });
   const btnJobMic = $('#btnJobMic');
   if (btnJobMic) btnJobMic.addEventListener('click', () => Rec.start('job'));
   const btnHF = $('#btnHF');
@@ -4880,7 +5232,7 @@ function initWeb(){
   } catch(e){}
   /* 진단·테스트용 훅 */
   window.MO = {
-    version: '1.4.4',
+    version: '1.4.5',
     parseRobotCommand, silenceDecision, handleRobotChip, robotHear, toggleAnswerAudio, setAssistantChar,
     ttsMaxMs, shortVoiceLine, coachVoiceLine, REC_LIMITS, FLOW_DELAYS, ROOM_CMD_STABILIZE_MS,
     looseRoomCommand, coachOnboardingTurn, welcomeState,
@@ -4888,7 +5240,9 @@ function initWeb(){
     parseRoomVoiceCommand, interceptRoomVoiceCommand, executeRoomVoiceCommand, switchRoomLang,
     showModelAnswerNow, skipRoomQuestion, resumeAnsweringFromPreview, acceptAnswerFromPreview, openRoomGuide,
     SR_MAX_ALT, fuzzyMatchCommand, hangulToJamo, jamoSimilarity, srAltTexts, pickBestAltText,
-    simulateModelAnswer, stopModelSimulation, modelSim: ModelSim, bargeIn: BargeIn, bargeInTap, stopBargeInWatch,
+    simulateModelAnswer, stopModelSimulation, modelSim: ModelSim, bargeIn: BargeIn, bargeInTap, stopBargeInWatch, bargeInSpeak,
+    switchRoomJob, BARGE_HOLD_RE, ROOM_JOB_SWITCH_RE, BARGE_START_DELAY_MS, BARGE_RESTART_MS,
+    BARGE_VAD_GUARD_MS, BARGE_CAPTURE_MS, isEnglishUtterance, autoEnglishFromKorean, resumeModelSim,
     simulateRobotHeard(text, isFinal){ return applyRobotOneShotResult(isFinal ? String(text || '') : '', isFinal ? '' : String(text || '')); },
     simulateTranscript(text, isFinal){
       if (!Rec.active) return false;
@@ -4918,7 +5272,9 @@ function initWeb(){
         simActive: !!ModelSim.active, simIdx: ModelSim.idx, simChunks: (ModelSim.chunks || []).length,
         simBarShown: !!document.getElementById('simBar') && !document.getElementById('simBar').hidden,
         bargeBarShown: !!document.getElementById('bargeBar') && !document.getElementById('bargeBar').hidden,
-        bargeWatch: !!BargeIn.running
+        bargeWatch: !!BargeIn.running,
+        bargeAttempts: BargeIn.attempts, bargeRecent: (BargeIn.recent || []).length,
+        bargeCapturing: !!BargeIn.capturing
       };
     },
     flow: Flow, rec: Rec, tts: TTS, setHandsFree, setInterviewLang, setVoiceGender, doRobotStart,
@@ -5800,6 +6156,28 @@ function extractJobFromText(text){
   return null;
 }
 
+/* v1.4.5 — 한·영 양방향 자동 인지: 한글이 없고 영단어 2개 이상(또는 영어 의도 단어)이면 영어 발화로 본다 */
+function isEnglishUtterance(text){
+  const raw = String(text || '').trim();
+  if (!raw) return false;
+  if (/[가-힣]/.test(raw)) return false;
+  const words = raw.toLowerCase().match(/[a-z]{2,}/g) || [];
+  if (words.length >= 2) return true;
+  if (words.length === 1 && /^(?:english|interview|interviews|executive|practice|start|hello|hi)$/.test(words[0])) return true;
+  return false;
+}
+/* v1.4.5 — 한국어 모드에서 영어 발화 감지 → 영어 인터뷰 모드로 자동 전환·진입할 명령을 만든다 */
+function autoEnglishFromKorean(text){
+  if (interviewLang === 'en') return null;
+  if (!isEnglishUtterance(text)) return null;
+  const full = parseRobotCommand(text);
+  if (full.intent === 'special'){ full.lang = 'en'; return full; }
+  if (full.intent === 'start'){ full.lang = 'en'; return full; }
+  let job = null, jobEn = null;
+  for (const [re, ko, en] of ROBOT_JOB_MAP){ const mm = String(text).toLowerCase().match(re); if (mm){ job = ko; jobEn = en; break; } }
+  if (/(executive|experienced|senior\s*leader|leadership|director|head\s*of)/i.test(text)) return { intent: 'special', lang: 'en', execSet: 'core' };
+  return { intent: 'start', lang: 'en', job, jobEn, count: null, company: null, persona: null, _autoEn: true };
+}
 /* 반환값: {kind:'handled', reply} — 코치가 되물음(자동 마이크 다시 ON)
            {kind:'start', cmd}   — 슬롯이 다 차서 면접 시작
            {kind:'cancel'}       — 그만 → 대화/마이크/TTS 중단
@@ -5812,6 +6190,23 @@ function coachOnboardingTurn(raw, source){
   const full = parseRobotCommand(text);
   const hasInterviewWord = /(면접|인터뷰|interview)/.test(text);
   const hasStartVerb = /(면접|인터뷰|interview|시작|start|begin|연습|practice|해\s*줘|해줘|준비)/.test(text);
+
+  /* v1.4.5 — 한국어 모드에서 영어로 말하면 자동으로 영어 인터뷰 모드로 전환·진입 */
+  if (interviewLang !== 'en' && isEnglishUtterance(text)){
+    const j0 = extractJobFromText(text);
+    if (full.intent === 'start'){ resetWelcomeState(); full.lang = 'en'; return { kind: 'continue', cmd: full }; }
+    if (full.intent === 'special' || /(executive|experienced|leadership|leader|director)/i.test(text)){
+      resetWelcomeState();
+      return { kind: 'continue', cmd: { intent: 'special', lang: 'en', execSet: 'core' } };
+    }
+    if (j0){
+      resetWelcomeState();
+      return { kind: 'start', cmd: { intent: 'start', job: j0.job, jobEn: j0.jobEn, lang: 'en', count: null, company: null, persona: null } };
+    }
+    resetWelcomeState();
+    const autoEn = autoEnglishFromKorean(text) || { intent: 'start', lang: 'en', job: null, jobEn: null, count: null, company: null, persona: null };
+    return { kind: 'continue', cmd: autoEn };
+  }
 
   /* ① 그만 — 환영 대화·마이크·TTS 즉시 중단 */
   if (compact.length <= 24 && !ROOM_ANSWER_SIGNAL_RE.test(text) && ONB_CANCEL_RE.test(text)){
@@ -6023,7 +6418,8 @@ const Welcome = {
         this.sr.interimResults = true;
         this.sr.maxAlternatives = SR_MAX_ALT;
       }
-      this.sr.lang = interviewLang === 'en' ? 'en-US' : 'ko-KR';
+      /* v1.4.5 — 환영 온보딩 인식기도 항상 ko-KR (한국어 명령 우선) */
+      this.sr.lang = 'ko-KR';
       this.sr.onresult = ev => {
         if (!this.open || this.phase !== 'listening') return;
         let interim = '', finalText = '';
