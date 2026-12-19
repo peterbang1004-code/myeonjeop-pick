@@ -48,6 +48,8 @@ function closeOverlay(id){
   const o = $('#' + id);
   if (o) o.hidden = true;
   if (!$$('.overlay').some(x => !x.hidden)) document.body.classList.remove('sheet-open');
+  /* v1.4.1 — 면접방에서 “가이드” 음성 명령으로 연 경우, 닫으면 질문 흐름을 이어서 재개 */
+  if (id === 'ovExec'){ try { if (typeof resumeRoomAfterGuide === 'function') resumeRoomAfterGuide(); } catch(e){} }
 }
 document.addEventListener('click', e => {
   const closer = e.target.closest('[data-close]');
@@ -595,6 +597,7 @@ function submitAnswer(){
 function goNext(){
   TTS.cancel(); Flow._clear();
   stopModelAudio();
+  ai.preview = false;
   const cards = $$('#chatLog .coach');
   const cur = cards[cards.length - 1];
   if (cur){
@@ -728,6 +731,10 @@ $('#chatLog').addEventListener('click', e => {
   }
   const nx = e.target.closest('[data-next]');
   if (nx) { goNext(); return; }
+  const pnx = e.target.closest('[data-preview-next]');
+  if (pnx) { goNext(); return; }
+  const pna = e.target.closest('[data-preview-answer]');
+  if (pna) { resumeAnsweringFromPreview(); return; }
   const ed = e.target.closest('[data-edit-answer]');
   if (ed) { editLastAnswer(ed.closest('.coach')); return; }
   const ma = e.target.closest('[data-model-audio]');
@@ -875,6 +882,7 @@ $('#roomBack').addEventListener('click', () => {
   stopModelAudio();
   Flow.reset();
   ai.busy = false; ai.inTail = false; ai.stage = 0; ai.answers = []; ai.pendingNext = null; ai.phase = 'answering';
+  ai.preview = false; ai.pendingTail = null;
   ai.mode = 'standard'; ai.execQueue = null; ai.execSet = '';
   micArmed = false;
   const ms = $('#micStatus'); if (ms) ms.hidden = true;
@@ -2311,7 +2319,7 @@ function parseRobotCommand(raw){
   const isShort = compact.length <= 30;
 
   /* 그만 / 종료 → stop  (먼저 검사: "그만"은 멈춤보다 강하다) */
-  if (isShort && (has(/(^|\s)(그만|그만해|그만해줘|그만둘래|종료|종료해|끝|끝내|끝내줘|중지|중단|중단해|스톱|stop|quit|exit)(\s|$)/)
+  if (isShort && (has(/(^|\s)(그만|그만해|그만해줘|그만둘래|그만할래|그만할게|그만하고\s*싶어\w*|이제\s*그만|종료|종료해|끝|끝내|끝내줘|끝낼래|중지|중단|중단해|스톱|stop|quit|exit)(\s|$)/)
       || has(/(면접|interview)\s*(그만|종료|끝|중지|중단|stop|quit)/))) { out.intent = 'stop'; return out; }
   /* 잠깐 멈춰 → pause */
   if (has(/(잠깐|잠시|잠깐만)?\s*(멈춰|멈춰줘|멈춤|멈춰요|일시정지|일시\s*멈춤|스탑|pause|hold on)/)
@@ -2361,7 +2369,7 @@ function parseRobotCommand(raw){
   if (has(/(다시\s*녹음|다시\s*말할게|다시\s*말해볼게|지우고\s*다시|retry|record again)/)) { out.intent = 'retry'; return out; }
   if (has(/(답변\s*수정|수정|고칠|고쳐|바꿀게|edit)/)) { out.intent = 'edit'; return out; }
   if (isShort && has(/(제출|보내기|submit|send answer)/)) { out.intent = 'submit'; return out; }
-  if (has(/(건너뛰|스킵|skip|pass)/)) { out.intent = 'skip'; return out; }
+  if (has(/(건너뛰|스킵|skip|pass|패스)/)) { out.intent = 'skip'; return out; }
   /* 문항 수만 바꾸기: "질문 5개만" */
   const cnt = extractCount(text);
   if (cnt && has(/(질문|문항|문제|개|question)/)){ out.intent = 'count'; out.count = cnt; return out; }
@@ -2371,9 +2379,18 @@ function parseRobotCommand(raw){
     out.company = extractCompany(text, null);
     return out;
   }
+  /* v1.4.1 — 면접방 즉시 모범답안·코칭 보기 */
+  if (has(/(모범\s*답안|모범\s*답변|모법\s*답안|모법\s*답변|못\s*본\s*답안|못본\s*답안|모든\s*답안|예시\s*답변|답변\s*예시|예시\s*답|샘플\s*답변|sample\s*answer|model\s*answer|example\s*answer)/)
+      || (isShort && has(/(^|\s)코칭\s*(보여|보기|카드|열어|들려|으로|로|해)?(\s|$)/))) { out.intent = 'sample'; return out; }
+  /* v1.4.1 — 가이드·체크리스트 열기 (#ovExec) */
+  if (isShort && has(/(^|\s)(가이드|체크\s*리스트|체크리스트|guide|checklist|check\s*list)(\s|$)/)) {
+    out.intent = 'execguide';
+    out.lang = has(/(영어|english)/) ? 'en' : (has(/(한국어|한글|korean)/) ? 'ko' : null);
+    return out;
+  }
   /* 언어만 바꾸기 */
   if (has(/(영어|english)/)) { out.intent = 'lang'; out.lang = 'en'; return out; }
-  if (has(/(한국어|한글|korean)/)) { out.intent = 'lang'; out.lang = 'ko'; return out; }
+  if (has(/(한국어|한글|국문|우리말|korean)/)) { out.intent = 'lang'; out.lang = 'ko'; return out; }
   /* 탭 이동 */
   if (has(/(면접\s*후기|후기|톡|talk)/)) { out.intent = 'tab'; out.tab = 'talk'; return out; }
   if (has(/(실전\s*면접관|현직자|라이브|live)/)) { out.intent = 'tab'; out.tab = 'live'; return out; }
@@ -2384,6 +2401,385 @@ function parseRobotCommand(raw){
   /* 인사 · 마이크 테스트 · 일반 대화 — "지금 잘 들리나요", "잘 들려", "들리니", "안녕", "여보세요", "테스트", "피터" 등 */
   if (has(ROBOT_CHAT_RE)) { out.intent = 'chat'; return out; }
   return out;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   v1.4.1 — 면접방 실시간 음성 명령 인터셉트
+   · 답변으로 제출하기 전에 final·interim 발화를 먼저 명령어 파서로 검사한다
+     ① 언어 전환 (영어 버전으로 바꿔줘 · 영어로 바꿔줘 · 영어 면접 · English · 한국어로 바꿔줘 · 국문으로)
+        → 질문 인덱스·스페셜 트랙 상태를 유지한 채 즉시 KO↔EN 전환 후 해당 언어 질문 안내·시작
+     ② 모범답안·코칭 즉시 보기 (모범답안 알려줘 · 못 본 답안 알려줘 · 예시 답변 · 코칭 보여줘 · sample answer)
+        → 답변하지 않아도 즉시 코칭 카드로 전환, 짧게 읽어준 뒤 사용자의 다음 말/선택을 기다림(자동 강제 넘김 없음)
+     ③ 즉시 중단·종료 (그만 · 그만하고 싶어 · 이제 그만 · 멈춰 · 끝내줘 · 중단 · stop · quit)
+        → TTS·Rec·Flow 타이머 즉시 전부 중단, 답변이 있으면 리포트 / 없으면 홈
+     ④ 다음 질문·건너뛰기 (다음 질문 · 패스 · 건너뛰기 · skip · next)
+     ⑤ 가이드·체크리스트 열기 (가이드 · 체크리스트 → #ovExec)
+   ═══════════════════════════════════════════════════════════════════════ */
+const ROOM_CMD_MAX = 44;
+const ROOM_STOP_RE = /^(?:(?:아|아이|아니|음|이제|그냥|잠깐|지금|일단|면접|좀|수고\s*하셨습니다|수고\s*했어요|수고\s*했어|고생\s*했어요|고생\s*했어|여기까지|이만)\s+)*(?:그\s*만(?:\s*(?:해|해요|해줘|해주세요|하고\s*싶어|하고\s*싶어요|하고\s*싶습니다|하고\s*싶다|할래|할래요|할게|할게요|둘래|둘게|하자))*|멈춰(?:\s*(?:줘|줘요|주세요))?|중단(?:\s*(?:해|해요|해줘|해주세요|할래|할게))?|중지(?:\s*(?:해|해요|해줘|해주세요))?|끝내(?:\s*(?:줘|줘요|주세요|줄래|줄게))?|끝낼래|종료(?:\s*(?:해|해요|해줘|해주세요|할래))?|스톱|스탑|stop(?:\s*(?:it|now|please))?|quit|exit)(?:\s*(?:please|now|부탁해|부탁해요|제발))?$/;
+const ROOM_NEXT_RE = /^(?:(?:네|응|어|좋아|좋아요|그래|그래요|자|그럼|바로|지금|잠깐)\s+)*(?:다음(?:\s*(?:질문|문제|문항|걸음|단계|것|거|으로|로|넘어가|넘어가줘|넘어가요|넘어가주세요|가|가자|가요|해|해줘|해요|해주세요|틀어|틀어줘|보여줘|보여|시작|할래|할게))*|넘어가(?:\s*(?:줘|요|주세요|볼게|볼래))?|패스(?:\s*(?:할래|할게|해|해줘|해요))?|건너\s*뛰(?:\s*(?:기|어|어줘|어요|어주세요|자|어\s*볼래))?|스킵(?:\s*(?:해|해줘|해요|할래))?|skip(?:\s*(?:it|this|please|now))?|next(?:\s*(?:question|one|please|now))?)$/;
+const ROOM_SAMPLE_KW_RE = /(모범\s*답안|모범\s*답변|모법\s*답안|모법\s*답변|못\s*본\s*답안|못본\s*답안|모든\s*답안|예시\s*답변|답변\s*예시|예시\s*답|샘플\s*답변|가이드\s*답안|sample\s*answer|model\s*answer|example\s*answer)/;
+const ROOM_SAMPLE_FILLER_RE = /(알려줘|알려|보여줘|보여주세요|보여|보기|들려줘|들려|열어줘|열어|켜줘|해줘|주세요|줘|좀|지금|바로|다시|한번|한\s*번|please|show|me|the|a|let|see|what|is|부탁해|부탁해요)/g;
+const ROOM_GUIDE_RE = /^(?:(?:네|자|잠깐|지금)\s+)*(?:가이드|체크\s*리스트|체크리스트|guide|checklist|check\s*list)(?:\s*(?:좀|보여줘|보여주세요|보여|열어줘|열어|열어주세요|켜줘|틀어줘|보기|시트|화면|볼래|열어\s*볼래|보자|해줘|줘|해))*$/;
+const ROBOT_ROOM_LISTEN_HINT = '“영어로 바꿔줘”, “모범답안 알려줘”, “다음 질문”, “그만”처럼 편하게 말 걸어 주세요.';
+
+/* 언어 전환: 언어 키워드와 명령 어미만 남기고 전부 지워지면 명령으로 판정 (답변 문장 속 ‘영어’ 오인 방지) */
+function roomLangCommandIntent(text){
+  const isEn = /(영어|영문|english)/.test(text);
+  const isKo = /(한국어|한글|국문|우리말|korean)/.test(text);
+  if (isEn === isKo) return null; /* 둘 다 없거나 둘 다 있으면 명령이 아니다 */
+  const rest = text
+    .replace(/(영어|영문|english|한국어|한글|국문|우리말|korean)/g, ' ')
+    .replace(/(버전|면접|인터뷰|질문|모드|version|interview|mode|switch|change|turn|let|lets|speak|start|now|please|in|to|it|do)/g, ' ')
+    .replace(/(으로|로|을|를|은|는|이|가|좀|지금|바로|잠깐|다시|면접을|질문을|답변을|부탁해요|부탁해|주세요|줘|해줘|해주세요|해요|해|바꿔|바꾸어|변경|전환|돌려|시작|할래|할게|볼래|해볼래)/g, ' ')
+    .replace(/\s+/g, '');
+  if (rest) return null;
+  return isEn ? 'en' : 'ko';
+}
+
+function parseRoomVoiceCommand(raw){
+  const text = normalizeCmd(raw);
+  const out = { raw: String(raw || ''), text, intent: null, lang: null };
+  if (!text) return out;
+  const compact = text.replace(/\s+/g, '');
+  if (compact.length > ROOM_CMD_MAX) return out; /* 긴 문장은 답변으로 본다 */
+  /* ① 언어 전환 */
+  const lang = roomLangCommandIntent(text);
+  if (lang){ out.intent = 'roomlang'; out.lang = lang; return out; }
+  /* ② 모범답안·코칭 즉시 보기 (‘못 본 답안’ 같은 음성인식 오인식도 포함) */
+  if (ROOM_SAMPLE_KW_RE.test(text)){
+    const rest = text.replace(new RegExp(ROOM_SAMPLE_KW_RE.source, 'g'), ' ')
+      .replace(ROOM_SAMPLE_FILLER_RE, ' ')
+      .replace(/[을를은는이가도만의]/g, ' ').replace(/\s+/g, '');
+    if (!rest){ out.intent = 'sample'; return out; }
+  }
+  if (compact.length <= 16 && /^(?:(?:네|좀|지금|바로)\s+)?코칭(?:\s*(?:카드|보여줘|보여주세요|보여|보기|열어줘|열어|들려줘|들려|으로|로|해줘))?$/.test(text)){
+    out.intent = 'sample'; return out;
+  }
+  /* ③ 즉시 중단·종료 */
+  if (ROOM_STOP_RE.test(text)){ out.intent = 'roomstop'; return out; }
+  /* ④ 다음 질문·건너뛰기 */
+  if (ROOM_NEXT_RE.test(text)){ out.intent = 'roomnext'; return out; }
+  /* ⑤ 가이드·체크리스트 */
+  if (ROOM_GUIDE_RE.test(text)){ out.intent = 'roomguide'; return out; }
+  return out;
+}
+
+let roomGuideResume = false;
+
+function robotInRoom(){
+  const r = $('#aiRoom');
+  return !!(r && !r.hidden);
+}
+
+/* 답변 듣기·질문 TTS 중에 들어온 말을 명령으로 최우선 처리. 명령으로 처리되면 true. */
+function interceptRoomVoiceCommand(raw, source){
+  if (!robotInRoom()) return false;
+  const rc = parseRoomVoiceCommand(raw);
+  if (!rc.intent) return false;
+  if (!executeRoomVoiceCommand(rc, source || 'room-voice')) return false;
+  return true;
+}
+
+function executeRoomVoiceCommand(cmd, source){
+  if (!cmd || !cmd.intent) return false;
+  if (!robotInRoom()) return false;
+  switch (cmd.intent){
+    case 'roomlang': return switchRoomLang(cmd.lang);
+    case 'sample': return showModelAnswerNow();
+    case 'roomstop': Flow.stopInterview(); return true;
+    case 'roomnext': return skipRoomQuestion();
+    case 'roomguide': return openRoomGuide(cmd.lang || ai.lang || interviewLang);
+  }
+  return false;
+}
+
+/* ① 언어 전환 — 현재 질문 인덱스·스페셜 트랙 상태를 그대로 유지한 채 KO↔EN */
+function switchRoomLang(lang){
+  lang = execLk(lang);
+  if (!robotInRoom()){ setInterviewLang(lang); return true; }
+  TTS.cancel(); Flow._clear(); stopModelAudio();
+  try { $('#qAudio').pause(); } catch(e){}
+  if (Rec.active) Rec.cancel();
+  const en = lang === 'en';
+  ai.lang = lang; interviewLang = lang; setInterviewLang(lang, true); renderLang();
+  if (ai.mode === 'exec' && ai.execQueue) ai.execQueue = buildExecQueue(lang, ai.execSet); /* 같은 단계(인덱스) 유지 */
+  /* 코칭 카드가 이미 떠 있으면 같은 문항의 코칭은 그대로 두고, 다음 문항부터 새 언어로 */
+  if (ai.phase === 'coaching' && ai.pendingNext && !ai.preview){
+    if (ai.pendingNext.kind === 'tail'){
+      const lastA = (ai.answers[ai.answers.length - 1] || {}).a || '';
+      ai.pendingTail = makeTailEn(lastA, ai.persona);
+    }
+    goNext();
+    Robot.say(en ? 'Switched to English. Continuing with the next question.' : '한국어 면접으로 바꿨어요. 이어서 진행할게요.', { speak: false, ms: 3200 });
+    return true;
+  }
+  /* 답변 중이면 같은 문항을 새 언어로 다시 안내하고 이어서 시작 */
+  ai.phase = 'answering'; ai.busy = false; ai.pendingNext = null; ai.preview = false;
+  $('#composer').hidden = false;
+  const errEl = $('#ansErr'); if (errEl) errEl.hidden = true;
+  const ta = $('#ansInput'); if (ta) ta.value = '';
+  try { updateCount(); } catch(e){}
+  if (ai.mode === 'exec'){
+    const it = (ai.execQueue || [])[ai.stage];
+    if (it) ai.currentMain = it.q;
+  } else if (ai.inTail && ai.pendingTail){
+    const lastA = (ai.answers[ai.answers.length - 1] || {}).a || '';
+    ai.pendingTail = en ? makeTailEn(lastA, ai.persona) : makeTail(ai.stage, lastA, ai.job, ai.persona);
+    ai.currentMain = ai.pendingTail.text;
+  } else {
+    ai.currentMain = mainQ(ai.persona, ai.stage, ai.job);
+  }
+  setQuestionAudio(ai.mode === 'exec' ? '' : questionAudioSrc(ai.inTail ? 'tail' : 'main', ai.inTail && ai.pendingTail ? ai.pendingTail.key : undefined));
+  roomHeader();
+  addMessage('ai', ai.currentMain, ai.inTail);
+  if (ai.mode !== 'exec') playQuestionAudio();
+  backToAnswering();
+  Flow.retries = 0;
+  Flow.onQuestionShown();
+  Robot.say(en ? 'Switched to the English version. Here is the same question in English.' : '한국어 버전으로 바꿨어요. 같은 질문을 한국어로 다시 들려드릴게요.', { speak: false, ms: 3600 });
+  return true;
+}
+
+function nextAfterCurrentQuestion(){
+  if (ai.mode === 'exec'){
+    const ex = ai.execQueue || [];
+    return (ai.stage + 1 < ex.length) ? { kind: 'main' } : { kind: 'report' };
+  }
+  const maxQ = Math.max(1, ai.maxQuestions || 6);
+  if (ai.answers.length + 1 >= maxQ) return { kind: 'report' };
+  return { kind: 'main' };
+}
+
+/* ② 모범답안·코칭 즉시 보기 — 답변하지 않아도 코칭 카드로 전환, 다음 질문으로 강제로 넘기지 않는다 */
+function showModelAnswerNow(){
+  const room = $('#aiRoom'); if (!room || room.hidden) return false;
+  if (ai.phase === 'coaching'){
+    /* 이미 코칭/미리보기 카드가 떠 있으면 그 카드를 펼쳐서 보여준다 */
+    const cards = $$('#chatLog .coach');
+    const cur = cards[cards.length - 1];
+    if (!cur) return false;
+    cur.dataset.open = 'true';
+    const tg = cur.querySelector('[data-coach-toggle]'); if (tg) tg.setAttribute('aria-expanded', 'true');
+    const acts = cur.querySelector('.coach-actions'); if (acts) acts.hidden = false;
+    try { cur.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch(e){}
+    return true;
+  }
+  if (ai.phase !== 'answering') return false;
+  TTS.cancel(); Flow._clear(); stopModelAudio();
+  try { $('#qAudio').pause(); } catch(e){}
+  if (Rec.active) Rec.cancel();
+  const en = ai.lang === 'en';
+  const it = (ai.mode === 'exec' && ai.execQueue) ? (ai.execQueue[ai.stage] || null) : null;
+  const qText = (ai.inTail && ai.pendingTail) ? ai.pendingTail.text : ai.currentMain;
+  let intent = '', strategy = '', pitfalls = '', model = '', modelLabel = '', grade = '';
+  if (it){
+    intent = it.intent || ''; strategy = it.strategy || ''; pitfalls = it.pitfalls || '';
+    model = it.sample || it.strategy || '';
+    modelLabel = it.sample ? (en ? 'Peter Bang guide · sample answer' : '대표님 가이드 · 답변 예시 (모범답안)')
+                           : (en ? 'Peter Bang guide · coaching point' : '대표님 가이드 · 코칭 포인트');
+  } else {
+    const kind = ai.inTail ? 'tail' : 'main';
+    const rec = { stage: ai.stage, kind, q: qText, a: '', tailKey: ai.inTail && ai.pendingTail ? ai.pendingTail.key : null };
+    model = modelFor(rec, analyzeText('', ai.job, ai.lang));
+    modelLabel = en ? '100-point model answer' : '100점 모범답변 예시 (모범답안)';
+    strategy = en ? 'Lead with the conclusion, then Situation → Task → Action → Result (STAR). Put numbers and a timeframe on the result and keep it to 60–90 seconds.'
+                  : '결론(핵심 성과)부터 말하고, 상황 → 과제 → 행동 → 결과(STAR) 순서로. 성과에는 기간·전후 수치를 붙여 60~90초 분량으로 말해 보세요.';
+    pitfalls = en ? 'Avoid a chronological resume recital, unsupported self-praise, or presenting team results as your own.'
+                  : '이력서 나열, 근거 없는 자기평가, 팀 성과를 개인 성과처럼 말하기는 피하세요.';
+    grade = en ? 'You have not answered yet — here is the model answer for this question.'
+               : '아직 답변하지 않았어요 — 이 질문의 모범답안이에요.';
+  }
+  const next = nextAfterCurrentQuestion();
+  ai.pendingNext = next;
+  ai.preview = true;
+  ai.phase = 'coaching';
+  const nextLabel = next.kind === 'report'
+    ? (ai.mode === 'exec' ? (en ? 'View executive interview report' : '임원 면접 리포트 보기') : (en ? 'View interview report' : '면접 결과 리포트 보기'))
+    : (en ? 'Next question' : '다음 질문으로');
+  const L = en;
+  const rows = [];
+  if (intent) rows.push([L ? 'Interviewer intent' : '면접관의 의도', intent]);
+  if (strategy) rows.push([L ? 'Response strategy' : '답변 전략', strategy]);
+  if (pitfalls) rows.push([L ? 'Pitfalls' : '주의할 점', pitfalls]);
+  const sec = document.createElement('section');
+  sec.className = 'coach coach-preview';
+  sec.id = 'coachPreview';
+  sec.dataset.open = 'true';
+  sec.dataset.coach = 'preview';
+  sec.innerHTML = `
+    <button type="button" class="coach-head" data-coach-toggle aria-expanded="true">
+      <span class="c-title">${L ? '📖 Model answer · coaching preview' : '📖 모범답안 · 코칭 미리보기'}</span>
+      <span class="c-score preview-tag"><b>${L ? 'MODEL' : '모범답안'}</b></span>
+      <svg class="coach-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+    <div class="coach-body">
+      ${grade ? `<p class="coach-grade">${esc(grade)}</p>` : ''}
+      ${rows.length ? `<div class="cp-rows">${rows.map(r => `<div class="cp-row"><b>${esc(r[0])}</b><span>${esc(r[1])}</span></div>`).join('')}</div>` : ''}
+      <div class="coach-model">
+        <div class="coach-model-head"><b>${esc(modelLabel)}</b><span class="cm-hint">길게 눌러 복사</span></div>
+        <p>${esc(model)}</p>
+      </div>
+      <div class="coach-actions">
+        <button type="button" class="btn btn-primary btn-block btn-lg coach-next" data-preview-next>${esc(nextLabel)}
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h13M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <button type="button" class="btn btn-ghost btn-block" data-preview-answer>✏️ ${L ? 'Answer it myself' : '직접 답해 보기'}</button>
+      </div>
+    </div>`;
+  $('#chatLog').appendChild(sec);
+  $('#composer').hidden = true;
+  Flow.state = 'preview';
+  setFlowStrip('preview', L ? '📖 Model answer — say “next question” or answer yourself' : '📖 모범답안을 보고 있어요 — “다음 질문”이라고 말하거나 직접 답해 보세요');
+  setRobotMood('feedback');
+  try { setTimeout(() => { sec.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 30); } catch(e){}
+  const ask = L ? 'Should I go to the next question, or would you like to answer it yourself?' : '다음 질문 갈까요, 아니면 직접 다시 답해 보실래요?';
+  const lead = L ? 'Here is a model answer.' : '모범답안을 보여드릴게요.';
+  const snippet = shortVoiceLine(model, L ? 110 : 70);
+  const speakText = [lead, snippet, ask].filter(Boolean).join(' ');
+  TTS.speak(speakText, { lang: ai.lang }).then(() => {
+    if (Flow.state !== 'preview' || ai.phase !== 'coaching' || !ai.preview) return;
+    if (!handsFree || Flow.paused) return;
+    Flow.state = 'listening';
+    setFlowStrip('listening', L ? '🎙️ Listening — say “next question” or answer yourself' : '🎙️ 다음 질문인지, 직접 답할지 말씀해 주세요 — “다음 질문” 또는 답변');
+    Rec.start('answer');
+  });
+  return true;
+}
+
+function resumeAnsweringFromPreview(){
+  if (!ai.preview) return false;
+  ai.preview = false;
+  ai.phase = 'answering'; ai.busy = false; ai.pendingNext = null;
+  const card = $('#coachPreview');
+  if (card){
+    card.dataset.open = 'false';
+    const tg = card.querySelector('[data-coach-toggle]'); if (tg) tg.setAttribute('aria-expanded', 'false');
+    const acts = card.querySelector('.coach-actions'); if (acts) acts.hidden = true;
+  }
+  const comp = $('#composer'); if (comp) comp.hidden = false;
+  const ta = $('#ansInput'); if (ta) ta.value = '';
+  try { updateCount(); } catch(e){}
+  roomHeader();
+  Flow.retries = 0;
+  const en = ai.lang === 'en';
+  if (handsFree && !Flow.paused){
+    Flow.state = 'listening';
+    setFlowStrip('listening', en ? '🎙️ Listening for your answer — pause to finish' : '🎙️ 직접 답변을 듣고 있어요 — 말을 멈추면 자동으로 마쳐요');
+    setRobotMood('answering');
+    Rec.start('answer');
+  } else {
+    Flow.state = 'idle';
+    setFlowStrip('idle', en ? '✏️ Now try answering yourself' : '✏️ 이제 직접 답해 보세요');
+    setRobotMood('idle');
+  }
+  return true;
+}
+
+function acceptAnswerFromPreview(text){
+  const card = $('#coachPreview');
+  if (card && card.parentNode) card.parentNode.removeChild(card);
+  ai.preview = false;
+  ai.phase = 'answering'; ai.busy = false; ai.pendingNext = null;
+  const comp = $('#composer'); if (comp) comp.hidden = false;
+  const ta = $('#ansInput'); if (ta) ta.value = String(text || '');
+  try { updateCount(); } catch(e){}
+  submitAnswer();
+  return true;
+}
+
+/* ④ 다음 질문·건너뛰기 — 답변하지 않고 현재 문항을 건너뛰어 다음 문항으로 */
+function skipRoomQuestion(){
+  const room = $('#aiRoom'); if (!room || room.hidden) return false;
+  if (ai.phase === 'coaching'){
+    if (ai.pendingNext){ goNext(); return true; }
+    return false;
+  }
+  if (ai.phase !== 'answering') return false;
+  TTS.cancel(); Flow._clear(); stopModelAudio();
+  try { $('#qAudio').pause(); } catch(e){}
+  if (Rec.active) Rec.cancel();
+  const en = ai.lang === 'en';
+  if (ai.mode === 'exec' && ai.execQueue){
+    if (ai.stage + 1 < ai.execQueue.length){
+      ai.stage += 1; ai.inTail = false;
+      ai.currentMain = ai.execQueue[ai.stage].q;
+      ai.pendingNext = null; ai.preview = false; ai.busy = false; ai.phase = 'answering';
+      setQuestionAudio('');
+      roomHeader(); addMessage('ai', ai.currentMain, false);
+      backToAnswering(); Flow.retries = 0; Flow.onQuestionShown();
+      Robot.say(en ? 'Next question.' : '다음 질문으로 넘어갈게요.', { speak: false, ms: 2500 });
+      return true;
+    }
+    ai.pendingNext = { kind: 'report' };
+    finishInterview();
+    return true;
+  }
+  const maxQ = Math.max(1, ai.maxQuestions || 6);
+  if (ai.stage + 1 >= maxQ || ai.answers.length >= maxQ){
+    ai.pendingNext = { kind: 'report' };
+    finishInterview();
+    return true;
+  }
+  ai.stage += 1; ai.inTail = false; ai.pendingTail = null; ai.pendingNext = null;
+  ai.preview = false; ai.busy = false; ai.phase = 'answering';
+  ai.currentMain = mainQ(ai.persona, ai.stage, ai.job);
+  setQuestionAudio(questionAudioSrc('main'));
+  roomHeader(); addMessage('ai', ai.currentMain, false);
+  playQuestionAudio();
+  backToAnswering(); Flow.retries = 0; Flow.onQuestionShown();
+  Robot.say(en ? 'Next question.' : '다음 질문으로 넘어갈게요.', { speak: false, ms: 2500 });
+  return true;
+}
+
+/* ⑤ 가이드·체크리스트 열기 (#ovExec) — 닫으면 면접방 흐름을 이어서 재개 */
+function openRoomGuide(langKey){
+  if (!robotInRoom()) return openExecGuide(langKey);
+  TTS.cancel(); Flow._clear();
+  try { $('#qAudio').pause(); } catch(e){}
+  if (Rec.active) Rec.cancel();
+  roomGuideResume = true;
+  Flow.state = 'idle';
+  setFlowStrip('idle', ai.lang === 'en' ? '📋 Guide opened — close it to continue' : '📋 가이드를 열었어요 — 닫으면 이어서 진행할게요');
+  setRobotMood('idle');
+  openExecGuide(langKey || ai.lang || interviewLang);
+  return true;
+}
+function resumeRoomAfterGuide(){
+  if (!roomGuideResume) return;
+  roomGuideResume = false;
+  const room = $('#aiRoom'); if (!room || room.hidden) return;
+  if (ai.phase !== 'answering' || ai.preview) return;
+  if (Flow.paused || Flow.state !== 'idle') return;
+  if (!handsFree) return;
+  if (ai.mode !== 'exec' && curAudioSrc) playQuestionAudio();
+  Flow.onQuestionShown();
+}
+
+/* 화면 우측 하단 #robotBtn — 면접방에서도 진행 중인 TTS·질문 루프·답변 듣기를 즉시 멈추고 명령을 받는다 */
+function interruptRoomForRobot(){
+  try { TTS.cancel(); } catch(e){}
+  try { stopModelAudio(); } catch(e){}
+  try { $('#qAudio').pause(); } catch(e){}
+  try { Flow._clear(); } catch(e){}
+  if (Rec.active){ try { Rec.cancel(); } catch(e){} }
+  Flow.paused = false;
+  if (ai.phase === 'answering'){
+    Flow.state = 'idle';
+    setFlowStrip('idle', '🤖 AI 비서에게 말 걸고 있어요 — “영어로 바꿔줘” · “모범답안” · “다음 질문” · “그만”');
+  } else if (ai.phase === 'coaching' && Flow.state === 'coaching'){
+    Flow.state = 'idle';
+  }
+  setRobotMood('idle');
+}
+function resumeRoomAfterRobotCommand(){
+  if (!robotInRoom()) return;
+  if (ai.phase !== 'answering' || ai.preview) return;
+  if (Flow.state !== 'idle' || Flow.paused || !handsFree) return;
+  const ex = $('#ovExec'); if (ex && !ex.hidden) return;
+  if ($('#coachPreview')) return;
+  if (ai.mode !== 'exec' && curAudioSrc) playQuestionAudio();
+  Flow.onQuestionShown();
 }
 
 /* ── ① 침묵 감지 판단 (순수 함수 · 100ms 폴링에서 호출) ── */
@@ -2403,7 +2799,7 @@ const Rec = {
   sr: null, srFinal: '', srInterim: '', srNextIdx: 0, baseText: '', srErrors: 0, srAborts: 0, srRetryTimer: null, sttBroken: false,
   audioCtx: null, analyser: null, srcNode: null, buf: null,
   timer: null, startedAt: 0, lastVoiceAt: 0, speechStarted: false, level: 0,
-  lastUrl: null, lastSec: 0, fresh: false, stopReason: '', cancelNext: false,
+  lastUrl: null, lastSec: 0, fresh: false, stopReason: '', cancelNext: false, _roomCmd: null,
 
   readLevel(){
     if (!this.analyser) return 0;
@@ -2506,13 +2902,11 @@ const Rec = {
     const lt = $('#liveText'); if (lt) lt.textContent = text || '듣고 있어요…';
     if (this.mode === 'answer'){
       if (typeof updateCount === 'function') updateCount();
-      /* 짧은 발화가 "잠깐 멈춰" / "그만" 명령이면 답변으로 저장하지 않고 즉시 실행 */
-      if (!this.srInterim){
-        const compact = text.replace(/\s+/g, '');
-        if (compact.length <= 14){
-          const cmd = parseRobotCommand(text);
-          if (cmd.intent === 'pause' || cmd.intent === 'stop'){ this.stop(cmd.intent); return; }
-        }
+      /* v1.4.1 — 답변으로 저장하기 전에 실시간 음성 명령을 최우선 인터셉트.
+         final 뿐 아니라 interim 에서도 완성된 명령(영어로 바꿔줘 · 모범답안 · 그만 · 다음 질문 · 가이드)이 들어오면 즉시 실행한다. */
+      if (text){
+        const roomCmd = parseRoomVoiceCommand(text);
+        if (roomCmd.intent){ this._roomCmd = roomCmd; this.stop('roomcmd'); return; }
       }
     } else if (this.mode === 'job'){
       const st = $('#jobMicStatus'); if (st && !st.hidden) st.textContent = '✍️ 말한 직무가 글로 들어오고 있어요: ' + (text || '…');
@@ -2847,6 +3241,7 @@ const Flow = {
 
   reset(){
     this._clear(); this.paused = false; this.retries = 0; this.state = 'idle';
+    ai.preview = false; roomGuideResume = false;
     if (Rec.active) Rec.cancel();
     TTS.cancel();
     try { $('#qAudio').pause(); } catch(e){}
@@ -2861,6 +3256,7 @@ const Flow = {
   onQuestionShown(){
     this._clear();
     if (ai.phase !== 'answering') return;
+    this.retries = 0;
     this.state = 'question';
     if (!handsFree || this.paused){ setFlowStrip('idle', '✋ 수동 모드 — 🎤 버튼을 눌러 답해 보세요'); setRobotMood('idle'); return; }
     setFlowStrip('question');
@@ -2941,10 +3337,11 @@ const Flow = {
     }
   },
   stopInterview(){
-    this._clear(); TTS.cancel();
+    this._clear(); TTS.cancel(); clearCoachTimer();
     if (Rec.active) Rec.cancel();
     try { $('#qAudio').pause(); } catch(e){}
     stopModelAudio();
+    ai.preview = false;
     const had = ai.answers && ai.answers.length > 0;
     this.paused = false;
     if (had){
@@ -2962,9 +3359,38 @@ const Flow = {
 function onAnswerRecordingDone(res){
   const ta = $('#ansInput');
   const text = ta ? ta.value.trim() : '';
+  if (res.reason === 'cancel'){ if (Rec._roomCmd) Rec._roomCmd = null; return; }
+  /* v1.4.1 — 답변으로 제출하기 전에 실시간 음성 명령을 최우선 인터셉트 (final·승격 텍스트 포함) */
+  if (res.reason === 'roomcmd'){
+    const rc = Rec._roomCmd || parseRoomVoiceCommand(text);
+    Rec._roomCmd = null;
+    if (ta) ta.value = '';
+    try { updateCount(); } catch(e){}
+    if (rc && rc.intent && executeRoomVoiceCommand(rc, 'room-voice')) return;
+    if (ta) ta.value = text; /* 명령이 아니었다면 원래 텍스트를 되돌려 일반 흐름으로 */
+  } else if (text && interceptRoomVoiceCommand(text, 'room-voice')){
+    if (ta) ta.value = '';
+    try { updateCount(); } catch(e){}
+    return;
+  }
   if (res.reason === 'pause'){ Flow.pause(); return; }
   if (res.reason === 'stop'){ Flow.stopInterview(); return; }
-  if (res.reason === 'cancel'){ return; }
+  /* v1.4.1 — 모범답안·코칭 미리보기 상태에서 사용자의 다음 말/선택 처리 */
+  if (ai.preview && ai.phase === 'coaching'){
+    if (text){
+      if (text.length <= 24 && /(다시|직접|답|풀어|시도|해\s*볼게|네|응|try|myself|answer|yes)/i.test(text)) return resumeAnsweringFromPreview();
+      if (text.length >= 5) return acceptAnswerFromPreview(text);
+      return resumeAnsweringFromPreview();
+    }
+    if (handsFree && !Flow.paused){
+      Flow.state = 'idle';
+      const en = ai.lang === 'en';
+      const waitMsg = en ? 'Say “next question” or tap 🎤 to answer yourself.' : '“다음 질문”이라고 말하거나 🎤를 눌러 직접 답해 보세요.';
+      setFlowStrip('idle', '📖 ' + waitMsg);
+      setRobotMood('idle');
+    }
+    return;
+  }
   if (res.reason === 'tap'){
     if (handsFree && !Flow.paused && ai.phase === 'answering'){
       if (text.length >= 5){ submitAnswer(); }
@@ -2977,18 +3403,25 @@ function onAnswerRecordingDone(res){
     if (handsFree && !Flow.paused && ai.phase === 'answering') submitAnswer();
     else { setFlowStrip('idle'); setRobotMood('idle'); }
   } else if (handsFree && !Flow.paused && ai.phase === 'answering'){
+    /* v1.4.1 — 무음·빈 답변(onend 반복) 시 무한 질문 루프 방지:
+       안내 후 1회만 재청취, 그래도 비면 대기(다음 질문으로 강제 진행하지 않는다) */
     Flow.retries = (Flow.retries || 0) + 1;
+    const emptyMsg = ai.lang === 'en'
+      ? "I couldn't hear you. Please speak, or say 'model answer' or 'stop'."
+      : "들리지 않았어요. 말씀하시거나 '모범답안', '그만'이라고 해주세요.";
     if (Flow.retries <= 1){
-      setFlowStripText('🔁 잘 안 들렸어요 — 다시 말해 주세요');
-      TTS.speak(ai.lang === 'en' ? "I couldn't hear you clearly. Please try again." : '잘 안 들렸어요. 다시 한 번 말씀해 주세요.', { lang: ai.lang }).then(() => {
+      setFlowStripText('🔁 ' + emptyMsg);
+      try { Robot.say(emptyMsg, { speak: false, ms: 5000 }); } catch(e){}
+      TTS.speak(emptyMsg, { lang: ai.lang }).then(() => {
         if (handsFree && !Flow.paused && ai.phase === 'answering' && Flow.state === 'listening') Flow.startListening();
         else if (handsFree && !Flow.paused && ai.phase === 'answering' && Flow.state === 'question') Flow.startListening();
       });
     } else {
       Flow.state = 'idle';
-      setFlowStrip('idle', '🎤 버튼을 눌러 다시 말하거나 직접 입력해 주세요');
+      setFlowStrip('idle', '🎤 ' + emptyMsg + (ai.lang === 'en' ? '' : ' (🤖 버튼으로도 말할 수 있어요)'));
       setRobotMood('idle');
-      toast('🎤 버튼을 눌러 다시 말하거나, 직접 입력해 주세요.');
+      try { Robot.say(emptyMsg, { speak: false, ms: 5000 }); } catch(e){}
+      toast('🎤 ' + emptyMsg);
     }
   } else { setFlowStrip('idle'); setRobotMood('idle'); }
 }
@@ -3264,7 +3697,11 @@ function startRobotOneShot(){
     return;
   }
   if (robotOneShotActive){ stopRobotOneShot(); return; }
-  if (Rec.active || Rec.starting){
+  const inRoom = robotInRoom();
+  if (inRoom){
+    /* v1.4.1 — 면접방에서 질문 TTS·답변 듣기 중에 로봇 버튼을 누르면 진행 중인 소리·루프를 즉시 멈추고 명령을 받는다 */
+    interruptRoomForRobot();
+  } else if (Rec.active || Rec.starting){
     Robot.say('지금은 답변을 듣고 있어요. “잠깐 멈춰”, “그만”은 말로 그대로 실행돼요.', { ms: 3200 });
     return;
   }
@@ -3275,7 +3712,7 @@ function startRobotOneShot(){
   robotOneShotInterim = '';
   const oldBubble = $('#robotBubble'); if (oldBubble) oldBubble.hidden = true;
   setRobotMood('listening');
-  robotListenBubble(true, '', ROBOT_LISTEN_HINT, '🎙️ 듣고 있어요…');
+  robotListenBubble(true, '', inRoom ? ROBOT_ROOM_LISTEN_HINT : ROBOT_LISTEN_HINT, '🎙️ 듣고 있어요…');
   const hadBg = robotSRRunning;
   if (hadBg) stopRobotSR(); /* 안드로이드 Chrome 인식기 1개 제한 — 백그라운드 듣기를 먼저 내린다 */
   let hadRec = false;
@@ -3358,11 +3795,19 @@ function applyRobotOneShotResult(finalText, interim){
   return false;
 }
 function handleRobotOneShotText(text){
-  const cmd = parseRobotCommand(text);
   /* 알 수 없는 말도 "못 알아들었다"고 하지 않고 방금 들린 말을 확인해 주며 안내한다 (executeRobotCommand 의 unknown) */
   stopRobotOneShot(true);
   robotVoiceTurn = true;
-  try { executeRobotCommand(cmd, 'voice'); } finally { robotVoiceTurn = false; }
+  try {
+    /* v1.4.1 — 면접방에서는 실시간 인터셉트와 같은 명령 파서를 먼저 쓴다 (모범답안 · 멈춰 · 그만하고 싶어 · 국문으로 등) */
+    if (robotInRoom()){
+      const rc = parseRoomVoiceCommand(text);
+      if (rc.intent && executeRoomVoiceCommand(rc, 'robot')) return true;
+    }
+    const cmd = parseRobotCommand(text);
+    executeRobotCommand(cmd, 'voice');
+  } finally { robotVoiceTurn = false; }
+  try { resumeRoomAfterRobotCommand(); } catch(e){}
   return true;
 }
 function finishRobotOneShot(reason, code){
@@ -3398,11 +3843,13 @@ function executeRobotCommand(cmd, source){
   switch (cmd.intent){
     case 'start': return doRobotStart(cmd);
     case 'special': return doRobotExecStart(cmd);
-    case 'execguide': return openExecGuide(cmd.lang || interviewLang);
+    case 'execguide': return robotInRoom() ? openRoomGuide(cmd.lang || ai.lang || interviewLang) : openExecGuide(cmd.lang || interviewLang);
+    case 'sample': return robotInRoom() ? showModelAnswerNow() : Robot.say('면접 화면에서 “모범답안”이라고 말하면 바로 보여드릴게요.');
     case 'pause': return Flow.pause();
     case 'resume': return Flow.resume();
     case 'stop': return Flow.stopInterview();
     case 'next':
+      if (robotInRoom() && skipRoomQuestion()) return;
       if (ai.phase === 'coaching' && ai.pendingNext){ goNext(); }
       else if (ai.phase === 'answering'){ Robot.say('답변을 마치면 다음 질문으로 넘어가요. “제출”이라고 말하거나 말을 멈춰 주세요.'); }
       else { Robot.say('지금은 넘어갈 질문이 없어요.'); }
@@ -3416,6 +3863,7 @@ function executeRobotCommand(cmd, source){
       else Robot.say('아직 제출할 답변이 없어요. 🎤로 답변을 말해 보세요.');
       return;
     case 'skip':
+      if (robotInRoom() && skipRoomQuestion()) return;
       if (ai.phase === 'coaching') goNext();
       else Robot.say('답변을 말하고 “제출”이라고 하거나, 핸즈프리로 말을 멈춰 주세요.');
       return;
@@ -3436,7 +3884,9 @@ function executeRobotCommand(cmd, source){
     case 'company':
       Robot.say(`${cmd.company || ai.company || '기업'} 기업 정보와 평판 브리핑을 열어 드릴게요.`, { speak: source === 'voice' || robotVoiceTurn, ms: 4500 });
       return openCompanyBrief(cmd.company || ai.company || '');
-    case 'lang': setInterviewLang(cmd.lang); Robot.say(cmd.lang === 'en' ? '영어 면접으로 바꿨어요.' : '한국어 면접으로 바꿨어요.', { speak: source === 'voice' }); return;
+    case 'lang':
+      if (robotInRoom()) return switchRoomLang(cmd.lang);
+      setInterviewLang(cmd.lang); Robot.say(cmd.lang === 'en' ? '영어 면접으로 바꿨어요.' : '한국어 면접으로 바꿨어요.', { speak: source === 'voice' }); return;
     case 'tab': switchTab(cmd.tab); Robot.say(({ talk:'면접 후기 화면으로 이동할게요.', live:'실전 면접관 화면으로 이동할게요.', biz:'기업·행사 화면으로 이동할게요.', ai:'AI 모의면접 홈으로 이동할게요.' })[cmd.tab] || '', { speak: source === 'voice' || robotVoiceTurn, ms: 3500 }); return;
     case 'help': Robot.say('“삼성전자 면접인데 질문 10개 집중 해줘”, “토스 마케팅 면접 10개 해줘”, “영어 면접 시작”, “다음 질문”, “다시 들려줘”, “내 답변 들려줘”, “답변 수정”, “잠깐 멈춰”, “계속”, “그만”이라고 말해 보세요.', { speak: source === 'voice' }); return;
     /* 인사·마이크 테스트(“지금 잘 들리나요?”, “안녕”, “여보세요”) → 다정하게 대화형 응답 + 이어 듣기 */
@@ -3772,10 +4222,12 @@ function initWeb(){
   } catch(e){}
   /* 진단·테스트용 훅 */
   window.MO = {
-    version: '1.4.0',
+    version: '1.4.1',
     parseRobotCommand, silenceDecision, handleRobotChip, robotHear, toggleAnswerAudio, setAssistantChar,
     ttsMaxMs, shortVoiceLine, coachVoiceLine, REC_LIMITS, FLOW_DELAYS,
     startRobotOneShot, stopRobotOneShot,
+    parseRoomVoiceCommand, interceptRoomVoiceCommand, executeRoomVoiceCommand, switchRoomLang,
+    showModelAnswerNow, skipRoomQuestion, resumeAnsweringFromPreview, acceptAnswerFromPreview, openRoomGuide,
     simulateRobotHeard(text, isFinal){ return applyRobotOneShotResult(isFinal ? String(text || '') : '', isFinal ? '' : String(text || '')); },
     simulateTranscript(text, isFinal){
       if (!Rec.active) return false;
@@ -3799,7 +4251,8 @@ function initWeb(){
         srSilenceMs: REC_LIMITS.srSilenceMs,
         speechRec: !!SpeechRec, ttsSupported: TTS_SUPPORTED, view: $('#aiRoom').hidden === false ? 'room' : ($('#aiReport').hidden === false ? 'report' : ($('#aiAnalyzing').hidden === false ? 'analyzing' : 'home')),
         mode: ai.mode || 'standard', execSet: ai.execSet || '', execCount: (ai.execQueue || []).length, execLang: ai.lang,
-        welcomeOpen: Welcome.isOpen(), welcomePhase: Welcome.phase, welcomeTapped: !!Welcome.tapped
+        welcomeOpen: Welcome.isOpen(), welcomePhase: Welcome.phase, welcomeTapped: !!Welcome.tapped,
+        preview: !!ai.preview, coachPreview: !!document.getElementById('coachPreview'), ttsSpeaking: !!TTS.speaking
       };
     },
     flow: Flow, rec: Rec, tts: TTS, setHandsFree, setInterviewLang, setVoiceGender, doRobotStart,
