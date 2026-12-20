@@ -28,7 +28,7 @@
   <div class="topbar-in">
     <div class="brand">
       <div class="wordmark"><span class="wm-mascot" aria-hidden="true"><img src="assets/pickmon.png" alt="" draggable="false"></span>면접픽<span class="on">PICK</span></div>
-      <div class="tagline">당신의 면접을 켜다 <span class="ver-badge" id="verBadge" title="앱 버전" aria-label="앱 버전 v1.4.17">v1.4.17</span></div>
+      <div class="tagline">당신의 면접을 켜다 <span class="ver-badge" id="verBadge" title="앱 버전" aria-label="앱 버전 v1.4.18">v1.4.18</span></div>
     </div>
     <div class="dial" id="dial" aria-hidden="true">
       <span class="dial-lamp"></span>
@@ -331,6 +331,28 @@
       </div>
       <button type="button" class="btn btn-ghost" id="btnRegOpen">면접관으로 등록하기</button>
     </div>
+    <!-- v1.4.18 — 03 면접관·코칭 탭 코칭 안내 + 🔊 코칭 안내 듣기(전달력·두괄식 팁) -->
+    <section class="coach-guide" id="coachGuideSec" aria-labelledby="coachGuideTitle">
+      <div class="cg-top">
+        <h3 class="cg-title" id="coachGuideTitle">🎯 면접 코칭 프로그램 · 전달력 가이드</h3>
+        <button type="button" class="btn btn-primary btn-sm" id="btnCoachVoice" aria-label="코칭 안내 듣기">🔊 코칭 안내 듣기</button>
+      </div>
+      <p class="cg-sub">현직자 1:1 코칭과 함께, 피키가 알려주는 <b>전달력·두괄식</b> 핵심만 먼저 들어보세요.</p>
+      <ul class="cg-list">
+        <li><b>10분 현직자 퀵 코칭</b><span>10,000원 · 현직자에게 바로 듣는 실전 피드백</span></li>
+        <li><b>20분 실무 코칭</b><span>직무 깊이·포트폴리오·이직 스토리 점검</span></li>
+        <li><b>30분 HR·팀장 코칭</b><span>채용 관점·조직 적합성·연봉 협상</span></li>
+        <li><b>멘탈·동기부여·이미지메이킹 강의</b><span>회복탄력성부터 보이스·첫인상까지</span></li>
+      </ul>
+      <div class="cg-tips">
+        <b>🗣️ 전달력 · 두괄식 팁</b>
+        <ul>
+          <li><b>두괄식</b> — 결론(핵심 성과)부터! 결론 → 근거 → 사례 → 마무리 순서로.</li>
+          <li><b>숫자로 말하기</b> — 기간·전후 수치를 붙여 60~90초 분량으로.</li>
+          <li><b>전달력</b> — 또박또박, 문장 끝을 흐리지 않기, 시선·표정은 차분하게.</li>
+        </ul>
+      </div>
+    </section>
     <div class="chip-scroll" id="liveChips" role="group" aria-label="면접관 등급" style="margin-top:14px">
       <button type="button" class="chip" data-tier="all" aria-pressed="true">전체</button>
       <button type="button" class="chip" data-tier="quick" aria-pressed="false">10분 퀵 · 10,000원</button>
@@ -514,7 +536,8 @@
 </div>
 
 <!-- ══ v1.4 접속 즉시 AI 코치 환영인사 — 터치 한 번으로 인사 음성 + 마이크 ON → 대화 → 면접 화면
-     v1.4.17: 짧고 밝은 인사 · 인사 중 탭하면 즉시 TTS 끊고 듣기 · 하단에 실시간 SR 진단 1줄(#welcomeDiag) ══ -->
+     v1.4.17: 짧고 밝은 인사 · 인사 중 탭하면 즉시 TTS 끊고 듣기 · 하단에 실시간 SR 진단 1줄(#welcomeDiag)
+     v1.4.18: 면접 가이드/주의할 점 음성 읽기 · “면접 코칭 해줘”→03 면접관·코칭 탭 음성 안내 ══ -->
 <div class="welcome-overlay" id="welcomeOverlay" hidden>
   <div class="welcome-card" role="dialog" aria-modal="true" aria-labelledby="welcomeTitle">
     <div class="welcome-glow" aria-hidden="true"></div>
@@ -610,6 +633,8 @@
         <button type="button" class="cmd-chip" data-cmd="다시 들려줘">“다시 들려줘”</button>
         <button type="button" class="cmd-chip" data-cmd="내 답변 들려줘">“내 답변 들려줘”</button>
         <button type="button" class="cmd-chip" data-cmd="답변 수정">“답변 수정”</button>
+        <button type="button" class="cmd-chip" data-cmd="면접 코칭 해줘">“면접 코칭 해줘”</button>
+        <button type="button" class="cmd-chip" data-cmd="면접 가이드 알려줘">“면접 가이드 알려줘”</button>
         <button type="button" class="cmd-chip" data-cmd="그만">“그만”</button>
       </div>
       <p class="fine">음성 명령은 브라우저 음성인식(Web Speech API)으로 처리돼요. 회사명·직무·문항 수·다음·수정·다시 듣기·멈춤까지 전부 말로 조작할 수 있어요(키보드 타자 0%). 인식이 안 되면 위 버튼을 탭해 같은 기능을 쓸 수 있어요.</p>
