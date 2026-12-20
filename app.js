@@ -6045,7 +6045,7 @@ function initWeb(){
   } catch(e){}
   /* 진단·테스트용 훅 */
   window.MO = {
-    version: '1.4.16',
+    version: '1.4.17',
     parseRobotCommand, silenceDecision, handleRobotChip, robotHear, toggleAnswerAudio, setAssistantChar,
     ttsMaxMs, shortVoiceLine, coachVoiceLine, REC_LIMITS, FLOW_DELAYS, ROOM_CMD_STABILIZE_MS, REC_SR_RESTART_MS, REC_SR_RESUME_MS,
     SR_FRESH_RESTART, SR_MIC_COOLDOWN_MS, IS_SAMSUNG_BROWSER, WELCOME_MAX_EMPTY_ENDS, WELCOME_SR_RETRY_MS, WELCOME_LISTEN_DEADLINE_MS,
@@ -6087,6 +6087,7 @@ function initWeb(){
         welcomeOpen: Welcome.isOpen(), welcomePhase: Welcome.phase, welcomeTapped: !!Welcome.tapped,
         welcomeAttempts: Welcome.attempts, welcomeEmptyEnds: Welcome.emptyEnds, welcomeBlockReason: Welcome.lastBlockReason || '',
         welcomeDiag: Welcome.lastDiag ? Object.assign({}, Welcome.lastDiag) : null,
+        welcomeDiagText: (function(){ const el = document.getElementById('welcomeDiag'); return (el && !el.hidden) ? (el.textContent || '') : ''; })(),
         welcomeHandoffMs: Welcome.lastHandoffMs == null ? null : Welcome.lastHandoffMs,
         srFreshRestart: SR_FRESH_RESTART, srMicCooldownMs: SR_MIC_COOLDOWN_MS, isSamsungBrowser: IS_SAMSUNG_BROWSER,
         smartBargeReleasedAt: SmartBarge.releasedAt || 0, smartBargeMicFreeDelay: (typeof SmartBarge.micFreeDelay === 'function' ? SmartBarge.micFreeDelay() : 0),
@@ -7242,7 +7243,8 @@ function bindExecHero(){
    · 모바일 Chrome/Safari 정책으로 자동 재생·마이크가 막히면:
      화면 아무 곳이나 한 번 터치 → 인사 음성 + 마이크 ON → 들은 말로 면접 화면 이동
    ═══════════════════════════════════════════════════════════════════════ */
-const WELCOME_GREET = '안녕하세요! 면접픽 AI 코치 피키입니다. 오늘 어떤 면접을 연습해 볼까요? 경력직·임원 면접이나 원하시는 직무를 편하게 말씀해 주세요.';
+/* v1.4.17 — 환영 인사는 핵심만 짧고 밝게(46자 · TTS 1청크): 기다리다 지치지 않도록 줄이고 바로 듣기로 이어진다 */
+const WELCOME_GREET = '안녕하세요, 면접픽 AI 코치 피키예요! 어떤 직무로 시작할까요? 예: 마케팅 면접';
 const WELCOME_HINT_TAP = '👆 화면을 한 번만 누르면 AI 코치가 바로 인사하고 말로 대화가 이어져요';
 
 let autoListenArmed = true; /* initWeb 에서 저장값으로 초기화 · 첫 탭에 ‘항상 듣기’ 자동 ON */
@@ -7425,11 +7427,14 @@ function coachOnboardingTurn(raw, source){
 
 /* v1.4.16 — 웰컴 듣기 재시도 · 진단 상수
    · 기존에는 startSR 의 attempts+1 과 onend 의 attempts+1 이 겹쳐 첫 onend 한 번에 attempts=2 → 즉시 “잘 안 들렸어요”로 죽었다.
-   · 이제 무음/조기 종료는 emptyEnds 로 따로 세고, 최대 WELCOME_MAX_EMPTY_ENDS(3)회까지 재시도한 뒤에만 blocked 안내.
-   · 한 번의 듣기 턴 전체는 WELCOME_LISTEN_DEADLINE_MS 로 제한해 무한 루프·배터리 폭주를 막는다. */
-const WELCOME_MAX_EMPTY_ENDS = 3;
+   · 이제 무음/조기 종료는 emptyEnds 로 따로 세고, 최대 WELCOME_MAX_EMPTY_ENDS 회까지 재시도한 뒤에만 blocked 안내.
+   · 한 번의 듣기 턴 전체는 WELCOME_LISTEN_DEADLINE_MS 로 제한해 무한 루프·배터리 폭주를 막는다.
+   v1.4.17 — 삼성 인터넷(SR_FRESH_RESTART)은 무음/초기화 지연으로 no-speech · 조기 onend 가 1~2초 만에 자주 돌아온다.
+     · WELCOME_MAX_EMPTY_ENDS 3 → 12, WELCOME_LISTEN_DEADLINE_MS 20000 → 30000.
+     · 30초 한도 안에서는 조기 종료로 죽지 않고 220ms 간격으로 부드럽게 계속 재시도한다. */
+const WELCOME_MAX_EMPTY_ENDS = 12;
 const WELCOME_SR_RETRY_MS = 220;
-const WELCOME_LISTEN_DEADLINE_MS = 20000;
+const WELCOME_LISTEN_DEADLINE_MS = 30000;
 
 const Welcome = {
   open: false, phase: 'idle', tapped: false, autoTried: false, dismissed: false,
@@ -7443,6 +7448,29 @@ const Welcome = {
     if (box) box.hidden = !t;
     if (lt) lt.textContent = t || '';
   },
+  /* v1.4.17 — 실기기 진단용 작은 회색 1줄(#welcomeDiag).
+     SpeechRecognition 이벤트(started/audio/sound/speech/result)가 어디까지 왔는지와
+     오류 · emptyEnds 를 실시간으로 보여줘 삼성 인터넷 실기기에서 멈춘 단계를 바로 알 수 있다. */
+  setDiag(t){ const el = $('#welcomeDiag'); if (!el) return; el.textContent = t || ''; el.hidden = !t; },
+  diagLine(diag, blocked){
+    const d = diag || {};
+    const m = v => v ? '✓' : '✗';
+    let line = '진단 · started ' + m(d.started) + ' · audio ' + m(d.audio) + ' · sound ' + m(d.sound) + ' · speech ' + m(d.speech)
+      + ' · result ' + m(d.result) + ' · error ' + (d.error || '-') + ' · emptyEnds ' + (this.emptyEnds || 0) + ' · 시도 ' + (this.attempts || 0);
+    if (blocked){
+      let stage = 'engine';
+      if (d.result) stage = 'result';
+      else if (d.speech) stage = 'speech';
+      else if (d.sound) stage = 'sound';
+      else if (d.audio) stage = 'audio';
+      else if (d.started) stage = 'started';
+      line += ' · 멈춘 단계 ' + stage;
+    }
+    return line;
+  },
+  refreshDiag(diag, blocked){ this.setDiag(this.diagLine(diag || this.lastDiag || {}, !!blocked)); },
+  /* v1.4.17 — 듣는 중 실시간 피드백: SR 이벤트가 오면 상태 줄 문구를 짧게 바꿔 마이크 입력이 살아 있음을 바로 보여준다 */
+  listeningStatus(t){ if (this.open && this.phase === 'listening') this.setStatus(t); },
 
   start(){
     if (typeof MINI_APP !== 'undefined' && MINI_APP) return; /* 피클 미니앱: 실시간 마이크·자동 대화 없음 */
@@ -7453,14 +7481,15 @@ const Welcome = {
     try { if (typeof TTS !== 'undefined' && TTS.speaking) TTS.cancel(); } catch(e){}
     try { if (typeof SmartBarge !== 'undefined' && (SmartBarge.active || SmartBarge.starting)) SmartBarge.disarm(); } catch(e){}
     this.open = true; this.dismissed = false; this.phase = 'idle'; this.tapped = false; this.autoTried = false;
-    this.attempts = 0; this.emptyEnds = 0; this.interim = ''; this.finalText = ''; this.lastBlockReason = ''; this.lastHandoffMs = null;
+    this.attempts = 0; this.emptyEnds = 0; this.interim = ''; this.finalText = ''; this.lastBlockReason = ''; this.lastHandoffMs = null; this.lastDiag = null;
     resetWelcomeState();
-    const wm = $('#welcomeMsg'); if (wm) wm.textContent = WELCOME_GREET.replace(/^안녕하세요! 면접픽 AI 코치 피키입니다\.\s*/, '');
+    const wm = $('#welcomeMsg'); if (wm) wm.textContent = WELCOME_GREET.replace(/^안녕하세요, 면접픽 AI 코치 피키예요!\s*/, '');
     ov.hidden = false;
     document.body.classList.add('welcome-open');
     const wc = $('#welcomeChar'); if (wc) wc.dataset.char = assistantChar;
     this.setStatus(WELCOME_HINT_TAP);
     this.setLive('');
+    this.setDiag('');
     setTimeout(() => { if (this.open && !this.dismissed) this.autoTry(); }, 60);
   },
 
@@ -7487,14 +7516,24 @@ const Welcome = {
   },
 
   /* 화면 아무 곳이나 첫 터치 → 인사 음성 + 마이크 ON
-     (v1.4.16: '잘 안 들렸어요' blocked 상태의 탭은 인사를 다시 듣지 않고 그 제스처 안에서 바로 다시 듣는다) */
+     (v1.4.16: '잘 안 들렸어요' blocked 상태의 탭은 인사를 다시 듣지 않고 그 제스처 안에서 바로 다시 듣는다)
+     (v1.4.17: 인사(TTS)가 재생 중일 때 화면을 탭해도 끝까지 기다리지 않고 즉시 TTS 를 끊고 바로 듣기로 전환) */
   onTap(){
     if (!this.open || this.dismissed) return;
-    if (this.phase === 'greeting' || this.phase === 'listening') return;
     this.tapped = true;
     autoListenArmed = false;
+    if (this.phase === 'listening') return;
+    if (this.phase === 'greeting'){ this.tapDuringGreeting(); return; }
     if (this.phase === 'blocked'){ this.retryFromTap(); return; }
     this.greetThenListen();
+  },
+
+  /* v1.4.17 — 인사(TTS) 재생 중 화면 탭: 인사를 기다리지 않고 즉시 TTS 를 끊고 그 제스처 안에서 바로 듣기로 전환 */
+  tapDuringGreeting(){
+    if (!this.open || this.dismissed) return;
+    try { TTS.cancel(); } catch(e){}
+    try { if (typeof SmartBarge !== 'undefined' && (SmartBarge.active || SmartBarge.starting)) SmartBarge.disarm(); } catch(e){}
+    this.listen();
   },
 
   /* v1.4.16 — blocked(잘 안 들렸어요·권한·엔진 무응답 등) 상태에서 화면을 탭하면
@@ -7571,7 +7610,8 @@ const Welcome = {
     const epoch = ++this.epoch;
     this.phase = 'listening';
     this.attempts = 0; this.emptyEnds = 0; this.interim = ''; this.finalText = '';
-    this.lastBlockReason = ''; this.lastHandoffMs = null;
+    this.lastBlockReason = ''; this.lastHandoffMs = null; this.lastDiag = null;
+    this.setDiag('');
     this.setStatus('🎙️ 듣고 있어요… “경력직 면접 시작”처럼 편하게 말씀해 주세요');
     try { setRobotMood('listening'); } catch(e){}
     /* 백그라운드 ‘항상 듣기’가 켜져 있으면 잠시 내려 인식기 1개 제한 충돌을 막는다 */
@@ -7630,13 +7670,15 @@ const Welcome = {
     this.sr.lang = 'ko-KR';
     const diag = { startAt: Date.now(), started: false, audio: false, sound: false, speech: false, result: false, error: '', ended: false };
     this.lastDiag = diag;
-    sr.onstart = () => { if (epoch === this.epoch) diag.started = true; };
-    sr.onaudiostart = () => { if (epoch === this.epoch) diag.audio = true; };
-    sr.onsoundstart = () => { if (epoch === this.epoch) diag.sound = true; };
-    sr.onspeechstart = () => { if (epoch === this.epoch) diag.speech = true; };
+    /* v1.4.17 — SR 이벤트 진행 상황을 실시간 상태 줄 + 진단 뱃지(#welcomeDiag)에 바로 반영 */
+    sr.onstart = () => { if (epoch === this.epoch){ diag.started = true; this.refreshDiag(diag); } };
+    sr.onaudiostart = () => { if (epoch === this.epoch){ diag.audio = true; this.refreshDiag(diag); this.listeningStatus('🎙️ 듣고 있어요… 마이크에 소리가 들어오고 있어요. 편하게 말씀해 주세요'); } };
+    sr.onsoundstart = () => { if (epoch === this.epoch){ diag.sound = true; this.refreshDiag(diag); this.listeningStatus('🎙️ 듣고 있어요… 소리가 들려요! 말씀해 주세요'); } };
+    sr.onspeechstart = () => { if (epoch === this.epoch){ diag.speech = true; this.refreshDiag(diag); this.listeningStatus('🎙️ 듣고 있어요… 말소리를 듣고 있어요!'); } };
     sr.onresult = ev => {
       if (epoch !== this.epoch || !this.open || this.phase !== 'listening') return;
       diag.result = true;
+      this.refreshDiag(diag);
       let interim = '', finalText = '';
       const allFinal = [], allInterim = [];
       try {
@@ -7660,6 +7702,7 @@ const Welcome = {
       if (epoch !== this.epoch || !this.open || this.phase !== 'listening') return;
       const e = (ev && ev.error) || '';
       diag.error = e;
+      this.refreshDiag(diag);
       /* v1.4.16 — 원인을 구분해 안내한다: 권한 막힘 / 마이크 잡힘 / 네트워크 / 언어 미지원.
          no-speech · aborted 는 onend 가 재시도를 이어받는다. */
       if (e === 'not-allowed' || e === 'service-not-allowed'){ this.onBlocked('permission'); return; }
@@ -7671,6 +7714,7 @@ const Welcome = {
       if (epoch !== this.epoch || !this.open || this.phase !== 'listening') return;
       diag.ended = true;
       this.srRunning = false;
+      this.refreshDiag(diag);
       const last = String(this.interim || '').trim();
       if (last){ this.interim = ''; this.handle(last); return; }
       /* v1.4.16 — attempts 이중 증가 버그 수정:
@@ -7679,6 +7723,9 @@ const Welcome = {
          이제 무음/조기 종료는 emptyEnds 로 세어 최대 WELCOME_MAX_EMPTY_ENDS 회까지 재시도한다. */
       this.emptyEnds = (this.emptyEnds || 0) + 1;
       if (this.emptyEnds >= WELCOME_MAX_EMPTY_ENDS){ this.onBlocked(this.classifyEmptyEnd(diag)); return; }
+      /* v1.4.17 — 조기 무음/onend 로도 바로 죽지 않고, 다시 듣는 중임을 상태 줄에 부드럽게 알린다 */
+      this.refreshDiag(diag);
+      this.listeningStatus('🎙️ 듣고 있어요… 아직 잘 안 들렸어요. 다시 듣는 중 (' + this.emptyEnds + '/' + WELCOME_MAX_EMPTY_ENDS + ') — 편하게 말씀해 주세요');
       this.restartTimer = setTimeout(() => {
         this.restartTimer = null;
         if (epoch === this.epoch && this.open && this.phase === 'listening') this.startSR(epoch, opts);
@@ -7686,6 +7733,7 @@ const Welcome = {
     };
     this.attempts += 1;
     this.srRunning = true;
+    this.refreshDiag(diag);
     try {
       sr.start();
       if (opts && opts.barge && typeof SmartBarge !== 'undefined' && SmartBarge.fireAt){
@@ -7747,6 +7795,8 @@ const Welcome = {
     else msg = '잘 안 들렸어요. 화면을 한 번 탭하고 다시 말씀해 주세요.';
     this.setStatus('👆 ' + msg + tail);
     this.setLive('');
+    /* v1.4.17 — blocked 시 실기기 원인 파악용 진단 1줄: 어느 단계(started/audio/sound/speech/result)에서 멈췄는지 */
+    this.refreshDiag(this.lastDiag, true);
     try { setRobotMood('idle'); } catch(e){}
   },
 

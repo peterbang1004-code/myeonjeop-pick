@@ -28,7 +28,7 @@
   <div class="topbar-in">
     <div class="brand">
       <div class="wordmark"><span class="wm-mascot" aria-hidden="true"><img src="assets/pickmon.png" alt="" draggable="false"></span>면접픽<span class="on">PICK</span></div>
-      <div class="tagline">당신의 면접을 켜다 <span class="ver-badge" id="verBadge" title="앱 버전" aria-label="앱 버전 v1.4.16">v1.4.16</span></div>
+      <div class="tagline">당신의 면접을 켜다 <span class="ver-badge" id="verBadge" title="앱 버전" aria-label="앱 버전 v1.4.17">v1.4.17</span></div>
     </div>
     <div class="dial" id="dial" aria-hidden="true">
       <span class="dial-lamp"></span>
@@ -513,23 +513,25 @@
   </div>
 </div>
 
-<!-- ══ v1.4 접속 즉시 AI 코치 환영인사 — 터치 한 번으로 인사 음성 + 마이크 ON → 대화 → 면접 화면 ══ -->
+<!-- ══ v1.4 접속 즉시 AI 코치 환영인사 — 터치 한 번으로 인사 음성 + 마이크 ON → 대화 → 면접 화면
+     v1.4.17: 짧고 밝은 인사 · 인사 중 탭하면 즉시 TTS 끊고 듣기 · 하단에 실시간 SR 진단 1줄(#welcomeDiag) ══ -->
 <div class="welcome-overlay" id="welcomeOverlay" hidden>
   <div class="welcome-card" role="dialog" aria-modal="true" aria-labelledby="welcomeTitle">
     <div class="welcome-glow" aria-hidden="true"></div>
     <div class="welcome-avatar char-wrap" id="welcomeChar" data-char="male" aria-hidden="true"></div>
     <span class="welcome-kicker"><span class="wk-lamp" aria-hidden="true"></span>면접픽 AI 코치 · 피키</span>
-    <h2 class="welcome-title" id="welcomeTitle">안녕하세요! 면접픽 AI 코치 피키입니다.</h2>
-    <p class="welcome-msg" id="welcomeMsg">오늘 어떤 면접을 연습해 볼까요? 경력직·임원 면접이나 원하시는 직무를 편하게 말씀해 주세요.</p>
+    <h2 class="welcome-title" id="welcomeTitle">안녕하세요, 면접픽 AI 코치 피키예요!</h2>
+    <p class="welcome-msg" id="welcomeMsg">어떤 직무로 시작할까요? 예: 마케팅 면접</p>
     <div class="welcome-live" id="welcomeLive" hidden aria-live="polite">
       <span class="wl-dot" aria-hidden="true"></span><span id="welcomeLiveText"></span>
     </div>
     <p class="welcome-status" id="welcomeStatus">👆 화면을 한 번만 누르면 AI 코치가 바로 인사하고 말로 대화가 이어져요</p>
+    <p class="welcome-diag" id="welcomeDiag" hidden aria-live="off"></p>
     <div class="welcome-actions">
       <button type="button" class="btn welcome-btn-primary" id="welcomeExecBtn">👔 경력직·임원 면접 바로 시작</button>
       <button type="button" class="btn welcome-btn-skip" id="welcomeSkipBtn">직접 고르기</button>
     </div>
-    <p class="welcome-note">“경력직 면접 시작”, “삼성전자 마케팅 면접 시작”처럼 한 번에 말해도 되고, “신입입니다”·“경력직”·“영어 인터뷰”처럼 단계별로 말해도 AI 코치가 되물어보며 이어가요.</p>
+    <p class="welcome-note">“마케팅 면접”, “경력직 면접 시작”처럼 한 번에 말해도 되고, “신입입니다”·“경력직”·“영어 면접”처럼 단계별로 말해도 AI 코치가 되물어보며 이어가요.</p>
   </div>
 </div>
 
