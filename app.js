@@ -2403,6 +2403,16 @@ function pickBestAltText(alts, primary, room){
   for (const a of list){ if (robotTextHasIntent(a, room)) return a; }
   return primary || (list[0] || '');
 }
+/* v1.4.18 — 누적형 결과 배열에서 앞말이 자란 조각(“대한”, “대한 피터”)이 최신 문장(“대한 피터 방”)보다
+   먼저 명령 의도로 잡혀 선택되지 않도록, 최신 문장의 접두 조각인 대안은 걸러낸다. */
+function filterCumulativeAlts(alts, primary){
+  const cp = s => String(s || '').replace(/\s+/g, '');
+  const p = cp(primary);
+  const list = (alts || []).filter(Boolean);
+  if (!p) return list;
+  const out = list.filter(a => { const c = cp(a); return c && !(c !== p && p.startsWith(c)); });
+  return out.length ? out : list;
+}
 
 /* ── 모범답안 실제 음성 시뮬레이션 ── */
 const SIM_BAR_TEXT_KO = "🔊 모범답안 시뮬레이션 중 · '그만' 말하거나 탭하면 멈춤";
@@ -2670,6 +2680,7 @@ function speakCoachGuide(kind){
   const en = ai.lang === 'en';
   const script = (kind === 'intent') ? coachIntentScript(it, en)
                : (kind === 'strategy') ? coachStrategyScript(it, en)
+               : (kind === 'caution') ? coachCautionScript(it, en)
                : coachIntentStrategyScript(it, en);
   if (!script){
     Robot.say(en ? 'There is no coaching note for this question.' : '이 질문에는 아직 코칭 내용이 없어요.', { speak: false, ms: 3500 });
@@ -2677,12 +2688,61 @@ function speakCoachGuide(kind){
   }
   const intro = (kind === 'intent') ? (en ? 'Let me explain what the interviewer is really asking.' : '면접관의 의도와 핵심 전략을 알려드릴게요.')
               : (kind === 'strategy') ? (en ? 'Here is the answer strategy and what to watch out for.' : '답변 전략과 주의할 점을 알려드릴게요.')
+              : (kind === 'caution') ? (en ? 'Here are the pitfalls to watch out for.' : '이 질문에서 꼭 주의할 점을 알려드릴게요.')
               : (en ? 'Let me walk through the intent, strategy and pitfalls.' : '면접관의 의도와 답변 전략, 주의할 점을 함께 알려드릴게요.');
-  if (!(ai.phase === 'coaching' && ai.preview) && ai.mode === 'exec'){
+  /* v1.4.18 — 루브릭 패널이 접혀 있으면 펼쳐 보여준다(미리보기 중에는 스크롤까지는 하지 않는다) */
+  if (ai.mode === 'exec'){
     const rb = rubricElByIdx(ai.stage);
-    if (rb){ rb.open = true; try { rb.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch(e){} }
+    if (rb){
+      rb.open = true;
+      if (!(ai.phase === 'coaching' && ai.preview)){ try { rb.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch(e){} }
+    }
   }
   speakCoachScript(script, { kind: 'coach', intro });
+  return true;
+}
+/* ═══════════════════════════════════════════════════════════════
+   v1.4.18 — 03 면접관·코칭 탭 음성 지원
+   “면접 코칭 해줘”·“코칭 탭 열어줘” → 즉시 03 면접관·코칭 탭으로 전환(스크롤 포함)하고
+   핵심 코칭 프로그램·전달력/두괄식 팁을 피키 음성이 읽어준다. 탭 안의 🔊 코칭 안내 듣기 버튼도 같은 안내.
+   ═══════════════════════════════════════════════════════════════ */
+const CoachTab = { openCount: 0, speakCount: 0, lastScript: '', lastLang: '' };
+const COACHING_GUIDE_SCRIPT = {
+  ko: '면접픽 03 면접관·코칭 탭이에요. 10분 현직자 퀵 코칭은 1만 원이고, 20분 실무 코칭과 30분 HR·팀장 코칭으로 실전 피드백을 받을 수 있어요. 아래 멘탈·동기부여·이미지메이킹 강의도 신청할 수 있습니다. 답변은 결론부터 말하는 두괄식으로 — 결론, 근거, 사례, 마무리 순서로 말하고, 숫자와 기간을 붙여 60에서 90초로 또박또박 말하면 전달력이 좋아져요.',
+  en: 'This is the Interviewer and Coaching tab. Book a ten-minute quick coaching session with a practitioner for ten thousand won, a twenty-minute practical coaching, or a thirty-minute HR and team-lead coaching. Below, you can also apply for mindset, motivation and image-making lectures. Lead your answer with the conclusion — conclusion, evidence, example, wrap-up — and support it with numbers and timeframes in sixty to ninety seconds.'
+};
+function coachingGuideLang(){
+  const l = (typeof interviewLang !== 'undefined' && interviewLang) || (ai && ai.lang) || 'ko';
+  return l === 'en' ? 'en' : 'ko';
+}
+function speakCoachingTabGuide(opt){
+  const lang = (opt && opt.lang) || coachingGuideLang();
+  const text = COACHING_GUIDE_SCRIPT[lang] || COACHING_GUIDE_SCRIPT.ko;
+  try { TTS.cancel(); } catch(e){}
+  try { if (typeof stopModelAudio === 'function') stopModelAudio(); } catch(e){}
+  try { $('#qAudio').pause(); } catch(e){}
+  CoachTab.speakCount += 1; CoachTab.lastScript = text; CoachTab.lastLang = lang;
+  try { Robot.say(lang === 'en' ? 'Here is the coaching guide.' : '코칭 안내를 들려드릴게요.', { speak: false, ms: 4500, lang }); } catch(e){}
+  try { setRobotMood('speaking'); } catch(e){}
+  return TTS.speak(text, { lang, gender: voiceGender, force: !audioMuted });
+}
+function openCoachingTab(source){
+  try { TTS.cancel(); } catch(e){}
+  try { if (typeof SmartBarge !== 'undefined') SmartBarge.disarm(); } catch(e){}
+  try { if (typeof Flow !== 'undefined' && Flow._clear) Flow._clear(); } catch(e){}
+  try { if (typeof stopModelAudio === 'function') stopModelAudio(); } catch(e){}
+  try { $('#qAudio').pause(); } catch(e){}
+  try { if (Rec.active) Rec.cancel(); } catch(e){}
+  try { if (typeof robotListenBubble === 'function') robotListenBubble(false); } catch(e){}
+  switchTab('live');
+  CoachTab.openCount += 1;
+  const sec = $('#coachGuideSec');
+  try { if (sec && sec.scrollIntoView) sec.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch(e){}
+  try {
+    const en = coachingGuideLang() === 'en';
+    Robot.say(en ? 'Opening the Interviewer & Coaching tab — 01 returns you to the interview.' : '03 면접관·코칭 탭으로 이동했어요 — 01 탭으로 돌아가면 면접이 그대로 이어져요.', { speak: false, ms: 5000 });
+  } catch(e){}
+  try { speakCoachingTabGuide({ lang: coachingGuideLang(), source: source || 'command' }); } catch(e){}
   return true;
 }
 /* v1.4.9 — “이런 질문은 어떤 식으로 해?”: 같은 의도의 질문 유형(기본·압박·꼬리·실전)을 화면에 펼치고 음성으로 들려준다 */
@@ -3538,6 +3598,33 @@ function normalizeCmd(s){
     .replace(/[.,!?~…"'“”‘’()\[\]]/g, ' ')
     .replace(/\s+/g, ' ').trim();
 }
+/* v1.4.18 — 실시간 인식(interim) 조각 합치기 · 중복 제거.
+   안드로이드 Chrome·일부 인식기가 결과 배열을 “누적형”으로 보내면
+   [“대한”, “대한 피터”, “대한 피터 방”] 처럼 앞말이 자란 조각들이 모두 들어와
+   자막·말풍선에 “대한 대한 피터 대한 피터 방 대한…” 처럼 같은 말이 반복됐습니다.
+   → 이미 들어 있는 말/앞말이 자란 확장형은 최신 문장으로 교체하고, 끝·앞이 겹치는 조각은 한 번만 붙인다. */
+function mergeStreamText(parts){
+  const norm = s => String(s || '').replace(/\s+/g, ' ').trim();
+  const compact = s => norm(s).replace(/\s+/g, '');
+  let out = '';
+  for (const raw of (parts || [])){
+    const t = norm(raw);
+    if (!t) continue;
+    if (!out){ out = t; continue; }
+    const a = compact(out), b = compact(t);
+    if (!b) continue;
+    if (b === a || a.endsWith(b) || a.includes(b)) continue;      /* 이미 들어 있는 같은 말(중복 조각)은 건너뛴다 */
+    if (b.startsWith(a) || b.includes(a)){ out = t; continue; }   /* 앞말이 자란 확장형 → 최신 문장으로 교체 */
+    /* 끝과 시작이 겹치면 겹친 부분은 한 번만 (“토스 마케팅” + “마케팅 면접” → “토스 마케팅 면접”) */
+    const aw = out.split(' '), bw = t.split(' ');
+    let overlap = 0;
+    for (let k = Math.min(aw.length, bw.length); k >= 1; k--){
+      if (aw.slice(-k).join(' ') === bw.slice(0, k).join(' ')){ overlap = k; break; }
+    }
+    out = out + ' ' + bw.slice(overlap).join(' ');
+  }
+  return norm(out);
+}
 /* [정규식, 한국어 직무명, 영어 직무명] — 위에서부터 먼저 맞는 한 가지를 고른다 */
 const ROBOT_JOB_MAP = [
   [/전략|strategy/, '전략기획', 'Strategy & Planning'],
@@ -3738,6 +3825,10 @@ function parseRobotCommand(raw){
     out.execSet = has(/(심화|deep|30)/) ? 'deep' : has(/(bspe|임원\s*핵심|90일|90\s*day)/) ? 'bspe' : 'core';
     return out;
   }
+  /* v1.4.18 — 03 면접관·코칭 탭 전환 + 코칭 안내 · 면접 가이드 / 주의할 점 음성 읽기 (일반 ‘면접 시작’보다 먼저) */
+  if (compact.length <= 40 && ROOM_COACHING_RE.test(text)){ out.intent = 'coaching'; return out; }
+  if (compact.length <= 40 && ROOM_GUIDEHELP_RE.test(text)){ out.intent = 'guidehelp'; return out; }
+  if (compact.length <= 40 && ROOM_CAUTION_RE.test(text)){ out.intent = 'cautionhelp'; return out; }
   /* 면접 시작 (회사명 · 문항 수 · 직무 · 언어 · 면접관 유형 추출) */
   const interviewWord = has(/(면접|interview|인터뷰)/);
   const startWord = has(/(시작|시작해|시작해줘|스타트|start|begin|켜줘|틀어|해줘|해\s*줘|준비해\s*줘|준비\s*해\s*줘|해봐|해\s*봐|go\b)/)
@@ -3859,6 +3950,10 @@ const ROOM_STRATEGY_RES = [
   /^(?:(?:네|응|어|좀|지금|바로|그럼|잠깐|일단)\s+)*(?:전략|답변\s*전략|답변\s*코칭)(?:\s*(?:은|는|이|가|도|을|를))?\s*(?:알려|알려줘|알려주세요|알려줄래|보여|보여줘|보여주세요|말해|말해줘|설명|설명해|설명해줘|들려|들려줘|들려주세요|해|해줘|해주세요|주세요|줘|좀|뭐야|뭐지|뭐예요)?\s*\??$/,
   /^(?:(?:what\s*(?:is|are)|what's)\s*(?:the\s*)?(?:answer\s*)?(?:strategy|coaching(?:\s*points?)?|approach)|how\s*(?:should|do|would)\s*i\s*answer(?:\s*this)?|how\s*to\s*answer(?:\s*this(?:\s*question)?)?|coaching(?:\s*please)?)(?:\s*(?:please|for\s*this\s*question))?\s*\??$/i
 ];
+/* v1.4.18 — 자연어 음성 명령: 03 면접관·코칭 탭 전환 + 코칭 안내 · 면접 가이드/주의할 점 음성 읽기 */
+const ROOM_COACHING_RE = /^(?:(?:네|응|어|좀|지금|바로|그럼|잠깐|일단|그리고|또|자)\s+)*(?:(?:면접픽\s*)?면접관?\s*코칭(?:\s*(?:탭|화면|페이지|프로그램|안내|가이드|목록|종류))?(?:\s*(?:을|를|으로|로|에|에서|은|는|이|가|도))?(?:\s*(?:좀\s*)?(?:열어|열어줘|열어주세요|켜줘|틀어줘|보여줘|보여|보여주세요|알려줘|알려|알려주세요|들려줘|들려|들려주세요|말해줘|해줘|해|해주세요|해요|주세요|줘|가자|가요|갈래|볼래|보자|받고\s*싶(?:어|어요|어서|어서요|다|은데|은데요|네요)|받아\s*볼래|받아볼래|받을래|받을게|듣고\s*싶(?:어|어요|어서|다|은데|은데요|네요)|시작|시작해줘|시작해\s*줘|시작해주세요|해\s*볼래|해볼래|해볼까|볼까|하고\s*싶(?:어|어요|어서|다|은데|은데요|네요)|열어\s*볼래|열어볼래|가\s*볼래|가볼래|들어가|들어가줘|들어가볼래))?|(?:면접\s*)?코칭\s*(?:탭|화면|페이지|프로그램|안내|가이드)(?:\s*(?:을|를|으로|로|에|에서|은|는|이|가|도))?(?:\s*(?:좀\s*)?(?:열어|열어줘|열어주세요|켜줘|틀어줘|보여줘|보여|보여주세요|알려줘|알려|알려주세요|들려줘|들려|들려주세요|말해줘|해줘|해|해주세요|해요|주세요|줘|가자|가요|갈래|볼래|보자|받고\s*싶(?:어|어요|어서|어서요|다|은데|은데요|네요)|받아\s*볼래|받아볼래|받을래|받을게|듣고\s*싶(?:어|어요|어서|다|은데|은데요|네요)|시작|시작해줘|시작해\s*줘|시작해주세요|해\s*볼래|해볼래|해볼까|볼까|하고\s*싶(?:어|어요|어서|다|은데|은데요|네요)|열어\s*볼래|열어볼래|가\s*볼래|가볼래|들어가|들어가줘|들어가볼래))?|(?:면접\s*)?코칭\s*(?:(?:좀\s*)?(?:받고\s*싶(?:어|어요|어서|다|은데|은데요|네요)|받아\s*볼래|받아볼래|받을래|받을게|듣고\s*싶(?:어|어요|어서|다|은데|은데요|네요)|하고\s*싶(?:어|어요|어서|다|은데|은데요|네요)|해\s*볼래|해볼래|볼래)|안내(?:\s*(?:해줘|해|해주세요|들려줘|들려|보여줘|알려줘|알려주세요|듣기))?|프로그램(?:\s*(?:알려줘|보여줘|들려줘|해줘|해|주세요|좀))?))(?:\s*(?:please|now|부탁해|부탁해요))?\s*\??$/;
+const ROOM_GUIDEHELP_RE = /^(?:(?:네|응|어|좀|지금|바로|그럼|잠깐|일단|그리고|또|자)\s+)*(?:(?:이|그|이번|현재|지금)?\s*(?:질문|답변)?\s*면접\s*가이드(?:\s*(?:내용|요약|설명))?\s*(?:를|을|은|는|이|가|도)?\s*(?:좀\s*)?(?:알려줘|알려|알려줄래|알려줄래요|알려주세요|읽어줘|읽어|읽어줄래|읽어주세요|들려줘|들려|들려줄래|들려주세요|설명해줘|설명해|설명해줄래|설명해주세요|말해줘|말해|말해줄래|말해주세요|보여줘|보여|보여주세요|해줘|해줄래|해주세요|듣고\s*싶(?:어|어요|어서|다|은데|은데요|네요)|궁금해|궁금해요)?|(?:이|그|이번|현재|지금)?\s*(?:질문|답변)?\s*(?:답변\s*|질문\s*)?가이드(?:\s*(?:내용|요약|설명))?\s*(?:를|을|은|는|이|가|도)?\s*(?:좀\s*)?(?:알려줘|알려|알려줄래|알려줄래요|알려주세요|읽어줘|읽어|읽어줄래|읽어주세요|들려줘|들려|들려줄래|들려주세요|설명해줘|설명해|설명해줄래|설명해주세요|말해줘|말해|말해줄래|말해주세요|보여줘|보여|보여주세요|해줘|해줄래|해주세요|듣고\s*싶(?:어|어요|어서|다|은데|은데요|네요)|궁금해|궁금해요)|(?:면접\s*|이\s*질문\s*|질문\s*|답변\s*)?가이드(?:\s*(?:는|은|가|이|도))?\s*(?:뭐야|뭐지|뭐예요|뭐냐|무엇|어떤\s*거야|어떤\s*거예요|어떻게|있어|있나요|알려줘|보여줘|읽어줘|들려줘)|어떻게\s*답해야\s*(?:돼|되|해|하나|하나요|할까|할까요|하지|하는\s*거야|하는\s*건지|하는지)|어떻게\s*답하는\s*(?:거야|건데|거예요|건가요)|어떤\s*(?:식|방식|전략)으로\s*답해야\s*(?:돼|되|해|하나요|할까요)|뭐라고\s*답해야\s*(?:돼|되|해|하나요|할까요))(?:\s*(?:please|now|부탁해|부탁해요))?\s*\??$/;
+const ROOM_CAUTION_RE = /^(?:(?:네|응|어|좀|지금|바로|그럼|잠깐|일단|그리고|또|자)\s+)*(?:이|그|이번|현재|지금)?\s*(?:질문|답변)?\s*(?:면접\s*)?(?:주의\s*할\s*점|주의\s*사항|조심\s*할\s*점|실수\s*하기\s*쉬운\s*점)(?:\s*(?:이|가|은|는|을|를|도|에\s*대한))?\s*(?:좀\s*)?(?:알려줘|알려|알려줄래|알려줄래요|알려주세요|읽어줘|읽어|읽어줄래|들려줘|들려|들려줄래|설명해줘|설명해|설명해줄래|말해줘|말해|말해줄래|보여줘|보여|보여줄래|해줘|해줄래|해주세요|듣고\s*싶(?:어|어요|어서|다|은데|은데요|네요)|뭐야|뭐지|뭐예요|뭐냐|뭐가\s*있어|뭐가\s*있나요|있어|있나요|어떤\s*거야|어떤\s*거예요|뭐가\s*문제야|뭐가\s*중요해|어떻게\s*(?:돼|되|해야\s*돼|피해))?(?:\s*(?:please|now|부탁해|부탁해요))?\s*\??$/;
 function roomQvarTypeFromText(text){
   const t = String(text || '');
   if (/(압박|돌직구|직설|pressure)/i.test(t)) return 1;
@@ -3930,6 +4025,10 @@ function parseRoomVoiceCommand(raw){
   /* ① 언어 전환 (한국말·Korean·switch to Korean·hanguk 포함) */
   const lang = roomLangCommandIntent(text);
   if (lang){ out.intent = 'roomlang'; out.lang = lang; return out; }
+  /* ①-a v1.4.18 — 03 면접관·코칭 탭 전환 + 코칭 안내 / 면접 가이드·주의할 점 음성 읽기 */
+  if (ROOM_COACHING_RE.test(text)){ out.intent = 'coaching'; return out; }
+  if (ROOM_GUIDEHELP_RE.test(text)){ out.intent = 'guidehelp'; return out; }
+  if (ROOM_CAUTION_RE.test(text)){ out.intent = 'cautionhelp'; return out; }
   /* ①-b v1.4.9 — 같은 의도의 질문 유형 변형 요청 (“이런 질문은 어떤 식으로 해?” · “다른 질문 유형” · “압박 질문은 어떻게 해?” · “꼬리질문은?”) */
   if (ROOM_QVAR_RE.test(text)){
     const qv = roomQvarTypeFromText(text);
@@ -4032,6 +4131,9 @@ function executeRoomVoiceCommand(cmd, source){
     case 'samplemore': return nextModelAnswerNow();
     case 'intenthelp': return speakCoachGuide('intent');
     case 'strategyhelp': return speakCoachGuide('strategy');
+    case 'guidehelp': return speakCoachGuide('intentstrategy');
+    case 'cautionhelp': return speakCoachGuide('caution');
+    case 'coaching': return openCoachingTab(source || 'room-voice');
     case 'qvarhelp': return speakQvarHelp(cmd.qvar == null ? null : cmd.qvar);
     case 'roomstop': Flow.stopInterview(); return true;
     case 'roomnext': return skipRoomQuestion();
@@ -4355,6 +4457,7 @@ function interruptRoomForRobot(){
 }
 function resumeRoomAfterRobotCommand(){
   if (!robotInRoom()) return;
+  if (typeof currentTab !== 'undefined' && currentTab !== 'ai') return; /* v1.4.18 — 다른 탭(예: 03 코칭 탭)에 있으면 면접 흐름을 재개하지 않는다 */
   if (ai.phase !== 'answering' || ai.preview) return;
   if (Flow.state !== 'idle' || Flow.paused || !handsFree) return;
   const ex = $('#ovExec'); if (ex && !ex.hidden) return;
@@ -4431,7 +4534,7 @@ const Rec = {
     return join(join(base, this.srFinal), this.srInterim);
   },
   _onSRResult(ev){
-    let interim = '';
+    const interimParts = [];
     let gotText = false;
     let sawFinal = false;
     let altFinalMatch = '', altInterimMatch = '';
@@ -4456,7 +4559,8 @@ const Rec = {
           }
           for (const a of alts){ const ra = parseRoomVoiceCommand(a); if (ra && ra.intent){ altFinalMatch = a; break; } }
         } else if (String(t).trim()){
-          interim += ' ' + t;
+          /* v1.4.18 — 결과 배열이 누적형([“대한”, “대한 피터”, “대한 피터 방”])이어도 같은 말이 반복되지 않게 합친다 */
+          interimParts.push(t);
           for (const a of alts){ const ra = parseRoomVoiceCommand(a); if (ra && ra.intent){ altInterimMatch = a; break; } }
         }
       }
@@ -4465,7 +4569,7 @@ const Rec = {
     else if (altFinalMatch) this.srAltFinal = altFinalMatch;
     this.srAltInterim = altInterimMatch || '';
     this.srErrors = 0; this.srAborts = 0; this.srLastNoSpeech = false;
-    this.srInterim = interim.trim();
+    this.srInterim = mergeStreamText(interimParts);
     /* SR 단독 모드: analyser 없이도 침묵 감지가 확실히 돌도록
        srFinal / srInterim 이 들어오면 발화 시작·마지막 음성 시각을 갱신한다. */
     if (gotText || this.srInterim || String(this.srFinal || '').trim()) this.markSpeechFromSR();
@@ -4826,7 +4930,9 @@ const Rec = {
         ? (this.srOnly ? '말을 멈추면 자동으로 마무리돼요 · 실시간 글 변환 모드' : '말을 멈추면 자동으로 마무리돼요')
         : (this.srOnly ? '빨간 버튼 한 번 — 말하면 글이 돼요 (안드로이드: 실시간 글 변환 우선 모드)' : '빨간 버튼 한 번 — 말하면 글로 바뀌고 내 목소리도 녹음돼요');
       const cap = $('#liveCaption'); if (cap) cap.hidden = !recording;
-      const lt = $('#liveText'); if (lt && recording) lt.textContent = '듣고 있어요… 말씀해 주세요';
+      const lt = $('#liveText');
+      if (lt){ if (recording) lt.textContent = '듣고 있어요… 말씀해 주세요'; else lt.textContent = ''; }
+      /* v1.4.18 — 녹음이 끝나면 자막 글도 비워 잔여 텍스트가 남지 않게 한다 */
       /* v1.4.8 — #recStatus 상태 줄은 더 이상 따로 띄우지 않는다(자막 바 하나로 통일 — 중복 제거) */
       const rs = $('#recStatus'); if (rs) rs.hidden = true;
       const timer = $('#recTimer'); if (timer){ timer.hidden = !recording; if (recording) timer.textContent = '● 0:00'; }
@@ -5318,14 +5424,16 @@ function startRobotSR(){
       robotSR.continuous = true; robotSR.interimResults = false; robotSR.maxAlternatives = SR_MAX_ALT;
     }
     robotSR.onresult = ev => {
-      let text = '';
+      /* v1.4.18 — 누적형 결과 배열로 같은 말이 반복('대한 대한 피터…')되지 않도록 mergeStreamText 로 합친다 */
+      const finalParts = [];
       for (let i = ev.resultIndex; i < ev.results.length; i++){
         if (ev.results[i].isFinal){
           const alts = srAltTexts(ev.results[i], SR_MAX_ALT);
-          text += ' ' + pickBestAltText(alts, alts[0] || '', false);
+          const picked = pickBestAltText(alts, alts[0] || '', false);
+          if (picked) finalParts.push(picked);
         }
       }
-      text = text.trim();
+      const text = mergeStreamText(finalParts);
       robotSRFails = 0;
       if (text) robotHear(text);
     };
@@ -5413,7 +5521,11 @@ const ROBOT_LISTEN_HINT = '“토스 마케팅 면접 시작해줘”, “삼성
 function robotListenBubble(show, live, hint, head){
   const box = $('#robotListenBubble'); if (!box) return;
   box.hidden = !show;
-  if (!show) return;
+  if (!show){
+    /* v1.4.18 — 닫을 때 말풍선에 듣던 글을 비워 잔여 텍스트가 다시 보이지 않게 한다 */
+    const stale = $('#robotLiveText'); if (stale) stale.textContent = '';
+    return;
+  }
   const headEl = $('#robotListenHead'), textEl = $('#robotLiveText'), hintEl = $('#robotLiveHint');
   if (headEl && head !== undefined) headEl.textContent = head;
   if (textEl){ textEl.hidden = !live; if (live !== undefined) textEl.textContent = live || ''; }
@@ -5541,21 +5653,29 @@ function beginRobotOneShotSR(){
     robotOneShotSR.lang = 'ko-KR';
     robotOneShotSR.onresult = ev => {
       if (!robotOneShotActive) return;
-      let interim = '', finalText = '';
+      const finalParts = [], interimParts = [];
       const allFinal = [], allInterim = [];
       try {
-        for (let i = ev.resultIndex; i < ev.results.length; i++){
-          const r = ev.results[i];
+        const results = (ev && ev.results) || [];
+        const ri = (ev && typeof ev.resultIndex === 'number' && isFinite(ev.resultIndex)) ? ev.resultIndex : 0;
+        for (let i = 0; i < results.length; i++){
+          const r = results[i];
           const alts = srAltTexts(r, SR_MAX_ALT); /* v1.4.4 — 0~4번 대안 후보 전체 */
           const t = alts[0] || '';
-          if (r.isFinal){ finalText += ' ' + t; for (const a of alts) allFinal.push(a); }
-          else { interim += ' ' + t; for (const a of alts) allInterim.push(a); }
+          if (!String(t).trim()) continue;
+          if (r.isFinal){
+            if (i >= ri){ finalParts.push(t); for (const a of alts) allFinal.push(a); }
+          } else {
+            /* v1.4.18 — 누적형 interim([“대한”, “대한 피터”, “대한 피터 방”])도 반복 없이 최신 문장으로 합친다 */
+            interimParts.push(t); for (const a of alts) allInterim.push(a);
+          }
         }
       } catch(e){}
-      const ft = finalText.trim(), it = interim.trim();
+      const ft = mergeStreamText(finalParts), it = mergeStreamText(interimParts);
       const room = robotInRoom();
-      const fPick = ft ? pickBestAltText(allFinal, ft, room) : '';
-      const iPick = it ? pickBestAltText(allInterim, it, room) : '';
+      /* v1.4.18 — 누적형 조각(“대한 피터”)이 먼저 의도로 잡히지 않도록 접두 대안은 걸러낸다 */
+      const fPick = ft ? pickBestAltText(filterCumulativeAlts(allFinal, ft), ft, room) : '';
+      const iPick = it ? pickBestAltText(filterCumulativeAlts(allInterim, it), it, room) : '';
       applyRobotOneShotResult(fPick || ft, iPick || it);
     };
     robotOneShotSR.onerror = ev => {
@@ -5687,6 +5807,9 @@ function executeRobotCommand(cmd, source){
     case 'samplemore': return robotInRoom() ? nextModelAnswerNow() : Robot.say('면접 화면에서 “또 다른 모범답안”이라고 말하면 새로운 예시를 들려드릴게요.');
     case 'intenthelp': return robotInRoom() ? speakCoachGuide('intent') : Robot.say('면접 화면에서 “면접관의 의도가 뭐야?”라고 말하면 설명해 드릴게요.');
     case 'strategyhelp': return robotInRoom() ? speakCoachGuide('strategy') : Robot.say('면접 화면에서 “답변 전략 알려줘”라고 말하면 코칭해 드릴게요.');
+    case 'guidehelp': return robotInRoom() ? speakCoachGuide('intentstrategy') : Robot.say('면접 화면에서 “면접 가이드 알려줘”라고 말하면 지금 질문의 면접관 의도·답변 전략·주의할 점을 읽어드릴게요.');
+    case 'cautionhelp': return robotInRoom() ? speakCoachGuide('caution') : Robot.say('면접 화면에서 “주의할 점 알려줘”라고 말하면 꼭 주의할 점을 읽어드릴게요.');
+    case 'coaching': return openCoachingTab(source || 'voice');
     case 'qvarhelp': return robotInRoom() ? speakQvarHelp(cmd.qvar == null ? null : cmd.qvar) : Robot.say('면접 화면에서 “이런 질문은 어떤 식으로 해?”라고 말하면 같은 의도의 다른 질문 유형을 들려드릴게요.');
     case 'pause': return Flow.pause();
     case 'resume': return Flow.resume();
@@ -5918,6 +6041,9 @@ function initWeb(){
   if (simBar) simBar.addEventListener('click', () => { try { stopModelSimulation(); } catch(e){} });
   const bargeBar = $('#bargeBar');
   if (bargeBar) bargeBar.addEventListener('click', () => { try { bargeInTap(); } catch(e){} });
+  /* v1.4.18 — 03 면접관·코칭 탭의 🔊 코칭 안내 듣기 버튼 */
+  const btnCoachVoice = $('#btnCoachVoice');
+  if (btnCoachVoice) btnCoachVoice.addEventListener('click', () => { try { speakCoachingTabGuide({ lang: coachingGuideLang(), source: 'button' }); } catch(e){} });
   /* v1.4.9 — 루브릭 카드·모범답안 미리보기 카드의 음성/변주 버튼 (동적 DOM 이라 위임) */
   const coachChat = $('#chatLog');
   if (coachChat) coachChat.addEventListener('click', e => {
@@ -6045,7 +6171,7 @@ function initWeb(){
   } catch(e){}
   /* 진단·테스트용 훅 */
   window.MO = {
-    version: '1.4.17',
+    version: '1.4.18',
     parseRobotCommand, silenceDecision, handleRobotChip, robotHear, toggleAnswerAudio, setAssistantChar,
     ttsMaxMs, shortVoiceLine, coachVoiceLine, REC_LIMITS, FLOW_DELAYS, ROOM_CMD_STABILIZE_MS, REC_SR_RESTART_MS, REC_SR_RESUME_MS,
     SR_FRESH_RESTART, SR_MIC_COOLDOWN_MS, IS_SAMSUNG_BROWSER, WELCOME_MAX_EMPTY_ENDS, WELCOME_SR_RETRY_MS, WELCOME_LISTEN_DEADLINE_MS,
@@ -6059,7 +6185,9 @@ function initWeb(){
     BARGE_VAD_GUARD_MS, BARGE_CAPTURE_MS, isEnglishUtterance, autoEnglishFromKorean, resumeModelSim,
     BARGE_MIC_WATCH, BARGE_ECHO_RISK, ttsChunks, ttsChunkLimit, TTS_CHUNK_CHARS, TTS_CANCEL_GAP_MS,
     smartBarge: SmartBarge, SMART_BARGE, sbVad: { newState: sbVadNewState, reset: sbVadReset, step: sbVadStep, percentile: sbVadPercentile, threshold: sbVadThreshold }, SampleGen, EXEC_V149, nextModelAnswerNow, speakCoachGuide, speakQvarHelp, speakCoachScript,
-    handleCoachUIAction, roomSampleItem, coachIntentScript, coachStrategyScript, coachQvarScript,
+    handleCoachUIAction, roomSampleItem, coachIntentScript, coachStrategyScript, coachCautionScript, coachIntentStrategyScript, coachQvarScript,
+    ROOM_COACHING_RE, ROOM_GUIDEHELP_RE, ROOM_CAUTION_RE, openCoachingTab, speakCoachingTabGuide, coachingGuideLang, COACHING_GUIDE_SCRIPT,
+    CoachTab, mergeStreamText, filterCumulativeAlts, COACH_GUIDE_TEXT_KO: COACHING_GUIDE_SCRIPT.ko,
     simulateRobotHeard(text, isFinal){ return applyRobotOneShotResult(isFinal ? String(text || '') : '', isFinal ? '' : String(text || '')); },
     simulateTranscript(text, isFinal){
       if (!Rec.active) return false;
@@ -6096,6 +6224,10 @@ function initWeb(){
         introPlayAttempts: (typeof Intro !== 'undefined' ? Intro.playAttempts : 0), introPoster: (typeof Intro !== 'undefined' ? !!Intro.poster : false), introGestureBound: (typeof Intro !== 'undefined' ? !!Intro.gestureBound : false),
         introWatchdogMs: (typeof Intro !== 'undefined' ? Intro.watchdogMs : 0), introWatchdogAt: (typeof Intro !== 'undefined' ? Intro.watchdogAt : 0), introLastClose: (typeof Intro !== 'undefined' ? (Intro.lastCloseWhy || '') : ''),
         preview: !!ai.preview, coachPreview: !!document.getElementById('coachPreview'), ttsSpeaking: !!TTS.speaking,
+        coachGuideOpenCount: CoachTab.openCount, coachGuideSpeakCount: CoachTab.speakCount, coachGuideLastLang: CoachTab.lastLang,
+        coachGuideLastScript: CoachTab.lastScript,
+        coachGuideVisible: !!(document.getElementById('coachGuideSec') && !document.getElementById('coachGuideSec').closest('.tab').hidden),
+        coachGuideScrollY: (function(){ const s = document.getElementById('coachGuideSec'); if (!s) return null; try { return Math.round(s.getBoundingClientRect().top); } catch(e){ return null; } })(),
         onbStep: welcomeState.step, onbLevel: welcomeState.level, onbLangSlot: welcomeState.lang, onbJob: welcomeState.job,
         simActive: !!ModelSim.active, simIdx: ModelSim.idx, simChunks: (ModelSim.chunks || []).length,
         simBarShown: !!document.getElementById('simBar') && !document.getElementById('simBar').hidden,
@@ -6837,6 +6969,22 @@ function coachStrategyScript(it, en){
   let s = '';
   if (strategy) s += '답변 전략입니다. ' + strategy + ' ';
   if (pitfalls) s += '주의할 점입니다. ' + pitfalls;
+  return s.trim();
+}
+/* v1.4.18 — “주의할 점 알려줘”: 주의할 점 중심으로 읽어준다(없으면 답변 전략으로 대신) */
+function coachCautionScript(it, en){
+  const pitfalls = (it && it.pitfalls) || '';
+  const strategy = (it && it.strategy) || '';
+  if (!pitfalls && !strategy) return '';
+  if (en){
+    let s = '';
+    if (pitfalls) s += 'Watch out for this: ' + pitfalls;
+    else if (strategy) s += 'Answer strategy: ' + strategy;
+    return s.trim();
+  }
+  let s = '';
+  if (pitfalls) s += '주의할 점입니다. ' + pitfalls;
+  else if (strategy) s += '답변 전략입니다. ' + strategy;
   return s.trim();
 }
 function coachIntentStrategyScript(it, en){
@@ -7680,19 +7828,21 @@ const Welcome = {
       diag.result = true;
       this.refreshDiag(diag);
       let interim = '', finalText = '';
-      const allFinal = [], allInterim = [];
+      const allFinal = [], allInterim = [], interimPartsW = [];
       try {
         for (let i = ev.resultIndex; i < ev.results.length; i++){
           const r = ev.results[i];
           const alts = srAltTexts(r, SR_MAX_ALT); /* v1.4.4 — 0~4번 대안 후보 전체 */
           const t = alts[0] || '';
           if (r.isFinal){ finalText += ' ' + t; for (const a of alts) allFinal.push(a); }
-          else { interim += ' ' + t; for (const a of alts) allInterim.push(a); }
+          else { interimPartsW.push(t); for (const a of alts) allInterim.push(a); }
         }
       } catch(e){}
+      /* v1.4.18 — 누적형 interim 조각도 반복 없이 합친다 */
+      interim = mergeStreamText(interimPartsW);
       const ft = finalText.trim(), it = interim.trim();
-      const fPick = ft ? pickBestAltText(allFinal, ft, false) : '';
-      const iPick = it ? pickBestAltText(allInterim, it, false) : '';
+      const fPick = ft ? pickBestAltText(filterCumulativeAlts(allFinal, ft), ft, false) : '';
+      const iPick = it ? pickBestAltText(filterCumulativeAlts(allInterim, it), it, false) : '';
       const live = (fPick || iPick || ft || it).trim();
       if (live) this.setLive(live);
       if (fPick) this.handle(fPick);
