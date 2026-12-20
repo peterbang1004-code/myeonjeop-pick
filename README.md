@@ -1,4 +1,16 @@
-# 면접픽 (MYEONJEOP PICK) — 독립 웹앱 v1.4.16
+# 면접픽 (MYEONJEOP PICK) — 독립 웹앱 v1.4.17
+
+### v1.4.17 (2026-12-20) — 웰컴(초기 안내) 삼성 인터넷 음성 인식 개선 · 짧은 인사·탭 즉시 듣기·실시간 진단 뱃지
+- **웰컴 듣기 여유·재시도 강화 (삼성 인터넷 조기 no-speech/onend 대응)**:
+  - `WELCOME_MAX_EMPTY_ENDS` **3 → 12**, `WELCOME_LISTEN_DEADLINE_MS` **20000 → 30000ms**. 삼성 인터넷(`SR_FRESH_RESTART`)에서 `SpeechRecognition`이 무음·초기화 지연으로 `no-speech`/조기 `onend`를 1~2초 만에 돌려보내도, 30초 한도 안에서는 220ms 간격(`WELCOME_SR_RETRY_MS`)으로 계속 부드럽게 재시도하고, 재시도 중에는 상태 줄에 **“🎙️ 듣고 있어요… 아직 잘 안 들렸어요. 다시 듣는 중 (n/12)”**를 표시합니다. 11회 연속 무음까지는 blocked로 죽지 않고, 12회째에만 원인별 안내(`잘 안 들렸어요`·`noengine`·`noaudio` 등)로 전환하며, blocked 상태에서 화면을 탭하면 인사 재생 없이 즉시 다시 듣습니다.
+- **환영 인사 짧고 밝게**: `WELCOME_GREET`을 **“안녕하세요, 면접픽 AI 코치 피키예요! 어떤 직무로 시작할까요? 예: 마케팅 면접”**(46자 · TTS 1청크)으로 줄여 기다리다 지치지 않게 했습니다. 헤더 문구(`#welcomeTitle`)와 메시지(`#welcomeMsg`)도 같은 문장으로 맞췄습니다.
+- **인사(TTS) 재생 중 화면을 탭하면 즉시 듣기 (`tapDuringGreeting`)**: 기존에는 `phase === 'greeting'` 중 탭을 무시하고 인사가 끝나기를 기다렸지만, v1.4.17부터 인사가 나오는 도중 화면을 탭하면 **그 제스처 안에서 `TTS.cancel()` + `SmartBarge.disarm()` 후 곧바로 `listen()`**으로 전환합니다(인사 재호출 없음 · 중복 듣기 없음). “오프닝(첫 탭) → Welcome 인사 중 미리 말 시작” 상황에서도 바로 들립니다.
+- **실시간 마이크 입력 피드백 + 진단 뱃지 (`#welcomeDiag`)**:
+  - 환영 오버레이 상태 줄 아래 **작은 회색 1줄 진단 뱃지**를 추가했습니다. `SpeechRecognition` 이벤트(`onstart`/`onaudiostart`/`onsoundstart`/`onspeechstart`/`onresult`/`onerror`)가 올 때마다 `started · audio · sound · speech · result · error · emptyEnds · 시도`를 실시간으로 갱신합니다: `진단 · started ✓ · audio ✓ · sound ✗ · speech ✗ · result ✗ · error - · emptyEnds 0 · 시도 1`.
+  - 듣는 중 상태 줄도 이벤트에 따라 **“마이크에 소리가 들어오고 있어요” → “소리가 들려요! 말씀해 주세요” → “말소리를 듣고 있어요!”**로 바로 바뀌어, 사용자가 마이크에 소리가 들어가는지 눈으로 확인할 수 있습니다.
+  - `onBlocked` 시에는 같은 1줄에 **`멈춘 단계 engine/started/audio/sound/speech/result`**를 함께 표시해, 삼성 인터넷 실기기에서 어느 단계(`diag.started`, `diag.audio`, `diag.speech`, `diag.error`, `emptyEnds`)에서 멈췄는지 100% 파악할 수 있습니다. `getState().welcomeDiagText`로도 노출됩니다.
+- `sw.js` 캐시 `myeonjeop-pick-web-v1.4.17` · 헤더 배지 **v1.4.17** · `MO.version 1.4.17` · 피클 미니앱(`1670cf66-…`) v1.4.17 동기화 · `tests/verify_web.py` **TOTAL 807 · PASS 807 · FAIL 0**
+
 
 ### v1.4.16 (2026-12-20) — 삼성 인터넷 음성 인식 근본 수정 · 오프닝 포스터+첫 탭 소리 재생 · 상단 로고 겹침 정리
 - **웰컴 `attempts` 이중 증가 버그 수정 (첫 무음 1회에 “잘 안 들렸어요”로 죽던 문제)**:

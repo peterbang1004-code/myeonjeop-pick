@@ -1252,6 +1252,8 @@ body.welcome-open{overflow:hidden}
   background:rgba(0,0,0,.32); border:1.5px solid var(--exec-gold); color:#fff; font-size:14px; font-weight:800; line-height:1.4; word-break:break-word}
 .welcome-live .wl-dot{flex:none; width:9px; height:9px; border-radius:50%; background:var(--signal); animation:cwPulse .6s ease-in-out infinite alternate}
 .welcome-status{margin-top:12px; padding:9px 12px; border-radius:12px; background:rgba(255,255,255,.07); border:1px dashed rgba(232,201,135,.5); font-size:12.5px; font-weight:800; line-height:1.5; color:var(--exec-gold-2); word-break:keep-all}
+/* v1.4.17 — 실기기 진단용 작은 회색 1줄(SR 이벤트 진행 · 오류 · emptyEnds · 멈춘 단계) */
+.welcome-diag{margin-top:7px; padding:0 4px; font-size:10.5px; font-weight:600; line-height:1.5; color:rgba(245,240,228,.55); letter-spacing:.01em; word-break:break-word; overflow-wrap:anywhere}
 .welcome-actions{display:flex; gap:8px; margin-top:14px}
 .welcome-btn-primary{flex:1.4; min-height:52px; border-radius:14px; font-size:14px; font-weight:800; background:linear-gradient(180deg, var(--exec-gold-2), var(--exec-gold)); color:#16181C; border:1.5px solid #8A6B33; box-shadow:0 3px 0 #6F5526}
 .welcome-btn-skip{flex:1; min-height:52px; border-radius:14px; font-size:13.5px; font-weight:800; color:var(--exec-cream); border:1.5px solid rgba(232,201,135,.5); background:rgba(255,255,255,.06)}
