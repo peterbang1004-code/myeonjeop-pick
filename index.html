@@ -28,7 +28,7 @@
   <div class="topbar-in">
     <div class="brand">
       <div class="wordmark"><span class="wm-mascot" aria-hidden="true"><img src="assets/pickmon.png" alt="" draggable="false"></span>면접픽<span class="on">PICK</span></div>
-      <div class="tagline">당신의 면접을 켜다 <span class="ver-badge" id="verBadge" title="앱 버전" aria-label="앱 버전 v1.4.15">v1.4.15</span></div>
+      <div class="tagline">당신의 면접을 켜다 <span class="ver-badge" id="verBadge" title="앱 버전" aria-label="앱 버전 v1.4.16">v1.4.16</span></div>
     </div>
     <div class="dial" id="dial" aria-hidden="true">
       <span class="dial-lamp"></span>
@@ -42,18 +42,20 @@
   <!-- ══════════════ ① 면접픽 AI ══════════════ -->
   <section class="tab" id="tab-ai" data-tab="ai">
     <div id="aiHome">
-      <!-- ══ v1.4.15 인라인 브랜드 스테이지 — 피키(PICKY) 5초 클립 (페이지 진입마다 항상 자동 · 소리 켠 재생 시도→정책 시 muted 폴백+첫 터치에 소리 켜기 · 접기 · 바로 면접 시작하기 · 🎬 오프닝으로 다시 보기) ══ -->
+      <!-- ══ v1.4.16 인라인 브랜드 스테이지 — 피키(PICKY) 5초 클립 · 진입 시 포스터(첫 프레임)+“▶ 탭하여 피키 영상 보기” 대기 → 화면 아무 곳 첫 탭에 muted=false 소리 100% 켜진 영상 즉시 재생 · 우측 상단 접기 ✕ · 하단 바로 면접 시작하기 → · 🎬 오프닝으로 다시 보기 · 상단 HTML 브랜드 마크 제거(영상의 “PICK · 면접픽” 워터마크와 겹춤 방지) ══ -->
       <section class="brand-stage" id="brandStage" hidden aria-label="면접픽 브랜드 스테이지">
         <div class="brand-frame" id="brandFrame">
-          <video class="brand-video" id="brandVideo" muted playsinline preload="none" x-webkit-airplay="deny" disablepictureinpicture aria-hidden="true"></video>
+          <video class="brand-video" id="brandVideo" poster="assets/picky-poster.jpg" muted playsinline preload="none" x-webkit-airplay="deny" disablepictureinpicture aria-hidden="true"></video>
           <div class="brand-shade" aria-hidden="true"></div>
           <div class="brand-top">
-            <span class="brand-mark" aria-hidden="true"><i class="bm-dot"></i>MYEONJEOP <b>PICK</b></span>
             <button type="button" class="brand-collapse" id="brandCollapseBtn" aria-label="오프닝 접기">접기 ✕</button>
           </div>
-          <button type="button" class="brand-play" id="brandPlayBtn" hidden aria-label="오프닝 재생">▶</button>
+          <button type="button" class="brand-play" id="brandPlayBtn" hidden aria-label="탭하여 피키 오프닝 영상 보기">
+            <span class="bp-ico" aria-hidden="true">▶</span>
+            <span class="bp-txt">탭하여 피키 영상 보기</span>
+            <span class="bp-sub">화면을 한 번 탭하면 소리와 함께 재생돼요</span>
+          </button>
           <div class="brand-bottom">
-            <button type="button" class="brand-sound" id="brandSoundBtn" aria-pressed="false">🔇 소리 켜기</button>
             <button type="button" class="brand-start" id="brandStartBtn">바로 면접 시작하기 →</button>
           </div>
         </div>
