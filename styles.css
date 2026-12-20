@@ -1358,27 +1358,27 @@ body.welcome-open{overflow:hidden}
   background:
     linear-gradient(180deg, rgba(3,6,12,.6) 0%, rgba(3,6,12,0) 18%),
     linear-gradient(0deg, rgba(3,6,12,.9) 0%, rgba(3,6,12,.4) 20%, rgba(3,6,12,0) 42%)}
-.brand-top{position:absolute; z-index:4; top:0; left:0; right:0; display:flex; align-items:center; justify-content:space-between; gap:10px;
+.brand-top{position:absolute; z-index:4; top:0; left:0; right:0; display:flex; align-items:center; justify-content:flex-end; gap:10px;
   padding:12px 12px 0 16px}
-.brand-mark{display:inline-flex; align-items:center; gap:6px; font-family:var(--font-num); font-weight:800; font-size:12.5px; letter-spacing:.12em;
-  color:rgba(255,255,255,.9); text-shadow:0 1px 8px rgba(0,0,0,.6)}
-.brand-mark b{color:#FF8A3D}
-.brand-mark .bm-dot{width:8px; height:8px; border-radius:50%; background:#FF7A2F; box-shadow:0 0 10px 2px rgba(255,122,47,.9)}
+/* v1.4.16 — 영상 상단에 구워진 “PICK · 면접픽” 워터마크와 겹치던 HTML 브랜드 마크(.brand-mark)는 제거하고 ‘접기 ✕’만 남긴다 */
 .brand-collapse{flex:none; min-height:44px; padding:0 16px; border-radius:999px; cursor:pointer;
   border:1.5px solid rgba(255,255,255,.72); background:rgba(6,10,20,.66); color:#fff;
   font-size:14px; font-weight:800; letter-spacing:-.01em; -webkit-backdrop-filter:blur(8px); backdrop-filter:blur(8px);
   box-shadow:0 6px 18px rgba(0,0,0,.35)}
 .brand-collapse:active{transform:scale(.97)}
-.brand-play{position:absolute; z-index:5; left:50%; top:50%; transform:translate(-50%,-50%); width:74px; height:74px; border-radius:50%;
-  border:2px solid rgba(255,255,255,.8); background:rgba(6,10,20,.62); color:#fff; font-size:26px; line-height:1; cursor:pointer;
-  -webkit-backdrop-filter:blur(8px); backdrop-filter:blur(8px)}
+.brand-play{position:absolute; z-index:5; left:50%; top:50%; transform:translate(-50%,-50%);
+  display:flex; flex-direction:column; align-items:center; justify-content:center; gap:6px;
+  min-width:min(84%, 300px); padding:18px 22px 16px; border-radius:20px; cursor:pointer;
+  border:1.5px solid rgba(255,255,255,.78); background:rgba(6,10,20,.62); color:#fff;
+  -webkit-backdrop-filter:blur(8px); backdrop-filter:blur(8px); box-shadow:0 10px 30px rgba(0,0,0,.45)}
+.brand-play[hidden]{display:none}
+.brand-play:active{transform:translate(-50%,-50%) scale(.97)}
+.brand-play .bp-ico{width:54px; height:54px; border-radius:50%; display:flex; align-items:center; justify-content:center;
+  background:linear-gradient(180deg, #FF9A4D 0%, #FF5A1F 100%); color:#16181C; font-size:22px; font-weight:900; padding-left:3px}
+.brand-play .bp-txt{font-size:16px; font-weight:900; letter-spacing:-.01em}
+.brand-play .bp-sub{font-size:12px; font-weight:600; color:rgba(255,255,255,.82); letter-spacing:-.01em}
 .brand-bottom{position:absolute; z-index:4; left:0; right:0; bottom:0; display:flex; flex-direction:column; align-items:stretch; gap:10px;
   padding:14px 14px 16px}
-.brand-sound{align-self:flex-end; min-height:44px; padding:0 15px; border-radius:999px; cursor:pointer;
-  border:1.5px solid rgba(255,255,255,.55); background:rgba(255,255,255,.12); color:#fff;
-  font-size:13px; font-weight:800; letter-spacing:-.01em; -webkit-backdrop-filter:blur(8px); backdrop-filter:blur(8px)}
-.brand-sound.is-on{background:rgba(255,122,47,.28); border-color:#FF9A4D; color:#FFE3C8}
-.brand-sound:active{transform:scale(.97)}
 .brand-start{width:100%; min-height:56px; padding:12px 16px; border-radius:16px; cursor:pointer;
   border:2px solid #0B0E14; background:linear-gradient(180deg, #FF9A4D 0%, #FF5A1F 100%); color:#16181C;
   font-family:var(--font-ui); font-size:16.5px; font-weight:900; letter-spacing:-.01em;

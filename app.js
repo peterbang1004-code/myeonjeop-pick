@@ -2051,6 +2051,14 @@ const IS_ANDROID = /Android/i.test(navigator.userAgent || '');
    SpeechRecognition 이 무음(0자)만 받는 하드웨어 마이크 독점 충돌이 생긴다.
    → 안드로이드 + SpeechRec 지원 브라우저에서는 실시간 글 변환(SpeechRecognition) 단독 모드로 동작한다. */
 const SR_ONLY_ANDROID = IS_ANDROID && !!SpeechRec;
+/* v1.4.16 — 삼성 인터넷은 onend/onerror 가 한 번 난 SpeechRecognition 인스턴스를 다시 start() 하면
+   먹통이 되는 사례가 많다 → 재시작 때마다 새 인스턴스를 만든다 (다른 브라우저는 기존처럼 재사용) */
+const IS_SAMSUNG_BROWSER = /SamsungBrowser/i.test(navigator.userAgent || '');
+const SR_FRESH_RESTART = IS_SAMSUNG_BROWSER;
+/* v1.4.16 — 안드로이드·삼성 인터넷은 getUserMedia(SmartBarge 감시 스트림)를 놓은 직후 같은 틱에
+   SpeechRecognition 을 켜면 마이크 독점 충돌(no-speech · audio-capture · aborted)로 먹통이 된다.
+   → MediaStreamTrack.stop() · AudioContext.close() 뒤 이 쿨다운이 지난 다음에 시작한다. */
+const SR_MIC_COOLDOWN_MS = IS_ANDROID ? 200 : 0;
 
 let handsFree = true;
 try { if (LS.get(WEB_KEYS.hf) === '0') handsFree = false; } catch(e){}
@@ -3256,7 +3264,7 @@ const SmartBarge = {
   timer: null, starting: false, armed: false, active: false, session: 0,
   guardUntil: 0, echoFloor: 0, noiseFloor: 0, noiseEma: 0, threshold: 0, overSince: 0, samples: 0, ring: [],
   lastRms: 0, fires: 0, reason: 'idle', denied: false, backoffUntil: 0, calibrated: false, media: false, gumCalls: 0,
-  fireAt: 0, handoffMs: null, handoffBusy: false,
+  fireAt: 0, handoffMs: null, handoffBusy: false, releasedAt: 0, _gumPromise: null,
   enabled(){
     return BARGE_ECHO_RISK && !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)
       && !!(window.AudioContext || window.webkitAudioContext);
@@ -3306,13 +3314,17 @@ const SmartBarge = {
     if (this.active || this.starting) return true;
     this.starting = true;
     const session = ++this.session;
-    let gum;
     this.gumCalls += 1;
-    try { gum = navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } }); }
-    catch(e){ this.starting = false; this.reason = 'error:gum'; return false; }
-    Promise.resolve(gum).then(stream => {
+    const gum = (() => {
+      try { return navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } }); }
+      catch(e){ this.starting = false; this.reason = 'error:gum'; return null; }
+    })();
+    if (!gum) return false;
+    const gp = Promise.resolve(gum).then(stream => {
       if (!this.armed || session !== this.session || !this.alive()){
         try { stream.getTracks().forEach(t => { try { t.stop(); } catch(e){} }); } catch(e){}
+        /* v1.4.16 — 해제 직후 늦게 도착한 스트림도 실제로 멈춘 시각을 기록해야 쿨다운이 정확하다 */
+        this.releasedAt = Date.now();
         if (session === this.session) this.starting = false;
         return;
       }
@@ -3327,6 +3339,7 @@ const SmartBarge = {
       } catch(e){
         this.reason = 'error:analyser';
         try { stream.getTracks().forEach(t => { try { t.stop(); } catch(e){} }); } catch(_){}
+        this.releasedAt = Date.now();
         this.stream = null; this.starting = false;
         return;
       }
@@ -3342,6 +3355,8 @@ const SmartBarge = {
       if (n === 'NotAllowedError' || n === 'SecurityError') this.denied = true;
       else this.backoffUntil = Date.now() + 5000; /* 일시 오류만 잠시 쉬고 #bargeBar 탭으로 폴백 */
     });
+    this._gumPromise = gp;
+    gp.then(() => { if (this._gumPromise === gp) this._gumPromise = null; });
     return true;
   },
   readRms(){
@@ -3417,6 +3432,7 @@ const SmartBarge = {
   release(){
     clearInterval(this.timer); this.timer = null;
     this.session += 1;
+    const held = !!(this.stream || this.ctx || this.src || this.analyser || this.starting);
     if (this.stream){ try { this.stream.getTracks().forEach(t => { try { t.stop(); } catch(e){} }); } catch(e){} }
     try { if (this.src) this.src.disconnect(); } catch(e){}
     try { if (this.hp) this.hp.disconnect(); } catch(e){}
@@ -3425,8 +3441,28 @@ const SmartBarge = {
     try { if (this.ctx && this.ctx.close) this.ctx.close(); } catch(e){}
     this.stream = null; this.ctx = null; this.src = null; this.hp = null; this.lp = null; this.analyser = null; this.buf = null;
     this.active = false; this.starting = false; this.armed = false;
+    if (held) this.releasedAt = Date.now(); /* v1.4.16 — 마이크를 실제로 놓은 시각 */
     this.echoFloor = 0; this.noiseFloor = 0; this.noiseEma = 0; this.threshold = SMART_BARGE.MIN_RMS;
     this.overSince = 0; this.samples = 0; this.guardUntil = 0; this.calibrated = false; this.ring = []; this.lastRms = 0;
+  },
+  /* v1.4.16 — getUserMedia 해제 뒤 SpeechRecognition 을 켜기 전까지 남은 쿨다운(ms).
+     마이크를 놓은 직후 같은 틱에 SR 을 시작하면 안드로이드·삼성 인터넷에서 마이크 독점 충돌로 먹통이 된다. */
+  micFreeDelay(){
+    if (!SR_MIC_COOLDOWN_MS) return 0;
+    let d = 0;
+    if (this.releasedAt) d = Math.max(d, SR_MIC_COOLDOWN_MS - (Date.now() - this.releasedAt));
+    if (this.starting) d = Math.max(d, SR_MIC_COOLDOWN_MS);
+    return Math.max(0, d);
+  },
+  /* 해제(대기 중인 getUserMedia 포함)와 쿨다운이 모두 끝나면 resolve */
+  whenMicFree(){
+    const waitStep = () => {
+      if (this._gumPromise) return Promise.resolve(this._gumPromise).catch(() => {}).then(waitStep);
+      const d = this.micFreeDelay();
+      if (d > 0) return new Promise(r => setTimeout(r, d + 5)).then(waitStep);
+      return Promise.resolve();
+    };
+    return waitStep();
   },
   disarm(){ this.media = false; this.release(); }
 };
@@ -4342,7 +4378,7 @@ const Rec = {
   active: false, starting: false, stopping: false, mode: 'answer', finalizing: false, srOnly: SR_ONLY_ANDROID,
   stream: null, mr: null, chunks: [], mime: '',
   sr: null, srFinal: '', srInterim: '', srNextIdx: 0, baseText: '', srErrors: 0, srAborts: 0, srNoSpeech: 0, srLastNoSpeech: false, srRetryTimer: null, sttBroken: false,
-  srAltFinal: '', srAltInterim: '',
+  srAltFinal: '', srAltInterim: '', srLang: 'ko-KR',
   audioCtx: null, analyser: null, srcNode: null, buf: null,
   timer: null, startedAt: 0, lastVoiceAt: 0, speechStarted: false, level: 0,
   lastUrl: null, lastSec: 0, fresh: false, stopReason: '', cancelNext: false, _roomCmd: null,
@@ -4509,6 +4545,56 @@ const Rec = {
       const st = $('#jobMicStatus'); if (st && !st.hidden) st.textContent = '✍️ 말한 직무가 글로 들어오고 있어요: ' + (text || '…');
     }
   },
+  /* v1.4.16 — SpeechRecognition 인스턴스 생성 + 핸들러 연결.
+     삼성 인터넷(SR_FRESH_RESTART)은 onend/onerror 가 난 인스턴스를 다시 start 하면 먹통이 되므로
+     재시작(_scheduleSrRestart)마다 이 함수로 새 인스턴스를 만든다. */
+  _makeSR(langCode){
+    const sr = new SpeechRec();
+    sr.lang = langCode; sr.continuous = true; sr.interimResults = true; sr.maxAlternatives = SR_MAX_ALT;
+    sr.onresult = ev => this._onSRResult(ev);
+    sr.onerror = ev => {
+      const e = (ev && ev.error) || '';
+      /* v1.4.11 — 소음·침묵으로 인식 세션이 스스로 끝나도(no-speech) 공백 없이 곧바로 재개한다 */
+      if (e === 'no-speech'){ this.srLastNoSpeech = true; this.srNoSpeech = (this.srNoSpeech || 0) + 1; }
+      if (e === 'not-allowed' || e === 'service-not-allowed' || e === 'network') this.sttBroken = true;
+      const keepNote = this.srOnly ? '직접 입력해도 좋아요.' : '녹음과 내 목소리 다시 듣기는 그대로 동작해요 — 직접 입력해도 좋아요.';
+      if (e === 'not-allowed' || e === 'service-not-allowed'){
+        showRecNote('음성 인식 권한이 없어요. 주소창의 자물쇠·마이크 아이콘에서 “허용”으로 바꿔 주세요 — ' + keepNote);
+      } else if (e === 'network'){
+        showRecNote(this.srOnly ? '실시간 자막 서버에 연결하지 못했어요(오프라인?). 인터넷 연결을 확인하거나 직접 입력해도 좋아요.' : '실시간 자막 서버에 연결하지 못했어요(오프라인?). 녹음·다시 듣기는 그대로 동작해요 — 직접 입력해도 좋아요.');
+      } else if (e === 'aborted' || e === 'audio-capture'){
+        /* 다른 인식기와 겹치거나 마이크가 잠시 점유됐을 때 — 300ms 뒤 1~2회 다시 시작 */
+        if (this.active && !this.stopping && !this.sttBroken){
+          this.srAborts += 1;
+          if (this.srAborts <= 2) this._scheduleSrRestart(300);
+          else {
+            this.sttBroken = true;
+            showRecNote('실시간 글 변환이 잠시 멈췄어요. ' + keepNote, 'alert');
+          }
+        }
+      }
+    };
+    sr.onend = () => {
+      if (!this.active || this.stopping || this.sttBroken || !this.sr) return;
+      /* SR 단독 모드: 인식이 스스로 끝나면 말을 마친 것으로 보고 자동 완료
+         (안드로이드 Chrome은 침묵하면 onend 가 오고, 그때까지 받은 글로 마무리한다.
+          final 없이 interim 만 남은 채 onend 가 와도 버리지 않고 승격해 자동 제출한다) */
+      if (this.srOnly && (this.speechStarted || this.srFinal || this.srInterim)){
+        try { this.commitInterim(); } catch(e){}
+        this.stop('silence');
+        return;
+      }
+      /* v1.4.11 — no-speech 는 실패가 아니라 정상 침묵·소음 종료 → 횟수에 세지 않고 40ms 만에 바로 재개 */
+      const wasNoSpeech = !!this.srLastNoSpeech;
+      this.srLastNoSpeech = false;
+      if (wasNoSpeech) this.srErrors = 0;
+      else this.srErrors += 1;
+      if (this.srErrors > 80) return;
+      try { this.commitInterim(); } catch(e){}
+      this._scheduleSrRestart(wasNoSpeech ? REC_SR_RESUME_MS : REC_SR_RESTART_MS);
+    };
+    return sr;
+  },
   async start(mode, opt){
     if (this.active){ this.stop('tap'); return; }
     if (this.starting) return;
@@ -4552,6 +4638,15 @@ const Rec = {
       if (hadBarge) await new Promise(r => setTimeout(r, (opt && opt.fast) ? 40 : 200));
     } catch(e){}
     if (this.cancelNext){ this.cancelNext = false; this.starting = false; return; }
+    /* v1.4.16 — SmartBarge(getUserMedia) 해제 직후 같은 틱에 SpeechRecognition 을 켜면 안드로이드·삼성 인터넷에서
+       마이크 독점 충돌(무음 0자 · audio-capture · aborted)이 난다.
+       → 트랙 stop · AudioContext close 뒤 쿨다운이 끝난 다음에 SpeechRecognition 을 시작한다. */
+    try {
+      if (typeof SmartBarge !== 'undefined' && SmartBarge.micFreeDelay && SmartBarge.micFreeDelay() > 0){
+        await SmartBarge.whenMicFree();
+        if (this.cancelNext){ this.cancelNext = false; this.starting = false; return; }
+      }
+    } catch(e){}
     this.chunks = []; this.mr = null; this.stream = null; this.audioCtx = null; this.analyser = null; this.srcNode = null; this.buf = null;
     if (!srOnly){
       try {
@@ -4622,51 +4717,9 @@ const Rec = {
     }
     if (SpeechRec){
       try {
-        this.sr = new SpeechRec();
         const langCode = (this.mode === 'job' ? interviewLang : ai.lang) === 'en' ? 'en-US' : 'ko-KR';
-        this.sr.lang = langCode; this.sr.continuous = true; this.sr.interimResults = true; this.sr.maxAlternatives = SR_MAX_ALT;
-        this.sr.onresult = ev => this._onSRResult(ev);
-        this.sr.onerror = ev => {
-          const e = (ev && ev.error) || '';
-          /* v1.4.11 — 소음·침묵으로 인식 세션이 스스로 끝나도(no-speech) 공백 없이 곧바로 재개한다 */
-          if (e === 'no-speech'){ this.srLastNoSpeech = true; this.srNoSpeech = (this.srNoSpeech || 0) + 1; }
-          if (e === 'not-allowed' || e === 'service-not-allowed' || e === 'network') this.sttBroken = true;
-          const keepNote = this.srOnly ? '직접 입력해도 좋아요.' : '녹음과 내 목소리 다시 듣기는 그대로 동작해요 — 직접 입력해도 좋아요.';
-          if (e === 'not-allowed' || e === 'service-not-allowed'){
-            showRecNote('음성 인식 권한이 없어요. 주소창의 자물쇠·마이크 아이콘에서 “허용”으로 바꿔 주세요 — ' + keepNote);
-          } else if (e === 'network'){
-            showRecNote(this.srOnly ? '실시간 자막 서버에 연결하지 못했어요(오프라인?). 인터넷 연결을 확인하거나 직접 입력해도 좋아요.' : '실시간 자막 서버에 연결하지 못했어요(오프라인?). 녹음·다시 듣기는 그대로 동작해요 — 직접 입력해도 좋아요.');
-          } else if (e === 'aborted' || e === 'audio-capture'){
-            /* 다른 인식기와 겹치거나 마이크가 잠시 점유됐을 때 — 300ms 뒤 1~2회 다시 시작 */
-            if (this.active && !this.stopping && !this.sttBroken){
-              this.srAborts += 1;
-              if (this.srAborts <= 2) this._scheduleSrRestart(300);
-              else {
-                this.sttBroken = true;
-                showRecNote('실시간 글 변환이 잠시 멈췄어요. ' + keepNote, 'alert');
-              }
-            }
-          }
-        };
-        this.sr.onend = () => {
-          if (!this.active || this.stopping || this.sttBroken || !this.sr) return;
-          /* SR 단독 모드: 인식이 스스로 끝나면 말을 마친 것으로 보고 자동 완료
-             (안드로이드 Chrome은 침묵하면 onend 가 오고, 그때까지 받은 글로 마무리한다.
-              final 없이 interim 만 남은 채 onend 가 와도 버리지 않고 승격해 자동 제출한다) */
-          if (this.srOnly && (this.speechStarted || this.srFinal || this.srInterim)){
-            try { this.commitInterim(); } catch(e){}
-            this.stop('silence');
-            return;
-          }
-          /* v1.4.11 — no-speech 는 실패가 아니라 정상 침묵·소음 종료 → 횟수에 세지 않고 40ms 만에 바로 재개 */
-          const wasNoSpeech = !!this.srLastNoSpeech;
-          this.srLastNoSpeech = false;
-          if (wasNoSpeech) this.srErrors = 0;
-          else this.srErrors += 1;
-          if (this.srErrors > 80) return;
-          try { this.commitInterim(); } catch(e){}
-          this._scheduleSrRestart(wasNoSpeech ? REC_SR_RESUME_MS : REC_SR_RESTART_MS);
-        };
+        this.srLang = langCode;
+        this.sr = this._makeSR(langCode);
         this.sr.start();
         /* v1.4.13 — 바지인 컷 → SpeechRecognition 시작까지의 핸드오프 지연 계측(ms) */
         if (opt && opt.barge && typeof SmartBarge !== 'undefined' && SmartBarge.fireAt){
@@ -4696,10 +4749,18 @@ const Rec = {
     const srRef = this.sr;
     this.srRetryTimer = setTimeout(() => {
       this.srRetryTimer = null;
-      if (!this.active || this.stopping || this.sttBroken || this.sr !== srRef) return;
+      if (!this.active || this.stopping || this.sttBroken) return;
+      if (!SR_FRESH_RESTART && this.sr !== srRef) return;
       try { this.commitInterim(); } catch(e){}
       this.srNextIdx = 0; /* 새 인식 세션은 결과 인덱스가 0부터 다시 시작한다 */
-      try { srRef.start(); } catch(e){
+      try {
+        /* v1.4.16 — 삼성 인터넷: 끝난 인스턴스를 재사용하지 않고 새 인스턴스로 재시작 */
+        if (SR_FRESH_RESTART){
+          try { srRef.onresult = null; srRef.onend = null; srRef.onerror = null; srRef.stop(); } catch(e){}
+          this.sr = this._makeSR(this.srLang || 'ko-KR');
+        }
+        this.sr.start();
+      } catch(e){
         /* v1.4.11 — 인식기 종료 직후 start 가 잠시 거부돼도 끊기지 않고 곧바로 다시 붙인다 */
         try { this._scheduleSrRestart(50); } catch(_){}
       }
@@ -5233,7 +5294,25 @@ function startRobotSR(){
   if (!SpeechRec || robotSRRunning || robotOneShotActive) return;
   if (!robotCanListen()) return;
   clearTimeout(robotRestartTimer); robotRestartTimer = null;
+  /* v1.4.16 — AI 발화 감시(SmartBarge=getUserMedia)가 마이크를 잡고 있었으면 놓고,
+     안드로이드·삼성 인터넷에서는 해제 쿨다운이 끝난 뒤에 SpeechRecognition 을 켠다(마이크 독점 충돌 방지) */
+  try { if (typeof SmartBarge !== 'undefined' && (SmartBarge.active || SmartBarge.starting)) SmartBarge.disarm(); } catch(e){}
+  let holdMs = 0;
+  try { holdMs = (typeof SmartBarge !== 'undefined' && SmartBarge.micFreeDelay) ? SmartBarge.micFreeDelay() : 0; } catch(e){}
+  if (holdMs > 0){
+    robotRestartTimer = setTimeout(() => {
+      robotRestartTimer = null;
+      if (robotCanListen() && !robotSRRunning && !robotOneShotActive) startRobotSR();
+      else syncRobotListen();
+    }, holdMs);
+    return;
+  }
   try {
+    /* v1.4.16 — 삼성 인터넷: onend/onerror 뒤 끝난 인스턴스를 재사용하지 않고 새 인스턴스로 재시작 */
+    if (SR_FRESH_RESTART && robotSR){
+      try { robotSR.onresult = null; robotSR.onerror = null; robotSR.onend = null; robotSR.abort(); } catch(e){}
+      robotSR = null;
+    }
     if (!robotSR){
       robotSR = new SpeechRec();
       robotSR.continuous = true; robotSR.interimResults = false; robotSR.maxAlternatives = SR_MAX_ALT;
@@ -5415,6 +5494,8 @@ function startRobotOneShot(){
   robotListenBubble(true, '', inRoom ? ROBOT_ROOM_LISTEN_HINT : ROBOT_LISTEN_HINT, '🎙️ 듣고 있어요…');
   const hadBg = robotSRRunning;
   if (hadBg) stopRobotSR(); /* 안드로이드 Chrome 인식기 1개 제한 — 백그라운드 듣기를 먼저 내린다 */
+  /* v1.4.16 — SmartBarge(getUserMedia)가 마이크를 잡고 있으면 놓는다(해제 쿨다운은 beginRobotOneShotSR 에서 대기) */
+  try { if (typeof SmartBarge !== 'undefined' && (SmartBarge.active || SmartBarge.starting)) SmartBarge.disarm(); } catch(e){}
   let hadRec = false;
   try { hadRec = releaseRecForRobotOneShot(); } catch(e){}
   clearTimeout(robotOneShotStartTimer);
@@ -5435,7 +5516,20 @@ function beginRobotOneShotSR(){
       return;
     }
   }
+  /* v1.4.16 — SmartBarge 해제 쿨다운이 남았으면 끝난 뒤에 SpeechRecognition 시작 */
+  let holdMs = 0;
+  try { holdMs = (typeof SmartBarge !== 'undefined' && SmartBarge.micFreeDelay) ? SmartBarge.micFreeDelay() : 0; } catch(e){}
+  if (holdMs > 0){
+    clearTimeout(robotOneShotStartTimer);
+    robotOneShotStartTimer = setTimeout(beginRobotOneShotSR, holdMs);
+    return;
+  }
   try {
+    /* v1.4.16 — 삼성 인터넷: 재시작 때마다 새 SpeechRecognition 인스턴스 */
+    if (SR_FRESH_RESTART && robotOneShotSR){
+      try { robotOneShotSR.onresult = null; robotOneShotSR.onerror = null; robotOneShotSR.onend = null; robotOneShotSR.abort(); } catch(e){}
+      robotOneShotSR = null;
+    }
     if (!robotOneShotSR){
       robotOneShotSR = new SpeechRec();
       robotOneShotSR.continuous = false;
@@ -5951,9 +6045,10 @@ function initWeb(){
   } catch(e){}
   /* 진단·테스트용 훅 */
   window.MO = {
-    version: '1.4.15',
+    version: '1.4.16',
     parseRobotCommand, silenceDecision, handleRobotChip, robotHear, toggleAnswerAudio, setAssistantChar,
     ttsMaxMs, shortVoiceLine, coachVoiceLine, REC_LIMITS, FLOW_DELAYS, ROOM_CMD_STABILIZE_MS, REC_SR_RESTART_MS, REC_SR_RESUME_MS,
+    SR_FRESH_RESTART, SR_MIC_COOLDOWN_MS, IS_SAMSUNG_BROWSER, WELCOME_MAX_EMPTY_ENDS, WELCOME_SR_RETRY_MS, WELCOME_LISTEN_DEADLINE_MS,
     looseRoomCommand, coachOnboardingTurn, welcomeState,
     startRobotOneShot, stopRobotOneShot,
     parseRoomVoiceCommand, interceptRoomVoiceCommand, executeRoomVoiceCommand, switchRoomLang,
@@ -5990,7 +6085,15 @@ function initWeb(){
         speechRec: !!SpeechRec, ttsSupported: TTS_SUPPORTED, view: $('#aiRoom').hidden === false ? 'room' : ($('#aiReport').hidden === false ? 'report' : ($('#aiAnalyzing').hidden === false ? 'analyzing' : 'home')),
         mode: ai.mode || 'standard', execSet: ai.execSet || '', execCount: (ai.execQueue || []).length, execLang: ai.lang,
         welcomeOpen: Welcome.isOpen(), welcomePhase: Welcome.phase, welcomeTapped: !!Welcome.tapped,
+        welcomeAttempts: Welcome.attempts, welcomeEmptyEnds: Welcome.emptyEnds, welcomeBlockReason: Welcome.lastBlockReason || '',
+        welcomeDiag: Welcome.lastDiag ? Object.assign({}, Welcome.lastDiag) : null,
+        welcomeHandoffMs: Welcome.lastHandoffMs == null ? null : Welcome.lastHandoffMs,
+        srFreshRestart: SR_FRESH_RESTART, srMicCooldownMs: SR_MIC_COOLDOWN_MS, isSamsungBrowser: IS_SAMSUNG_BROWSER,
+        smartBargeReleasedAt: SmartBarge.releasedAt || 0, smartBargeMicFreeDelay: (typeof SmartBarge.micFreeDelay === 'function' ? SmartBarge.micFreeDelay() : 0),
+        robotSR: !!robotSR,
         introOpen: typeof Intro !== 'undefined' && Intro.isOpen(), introSeen: typeof Intro !== 'undefined' && Intro.seen(), introReason: (typeof Intro !== 'undefined' ? Intro.reason : ''), introPlayFails: (typeof Intro !== 'undefined' ? Intro.playFails : 0),
+        introPlayAttempts: (typeof Intro !== 'undefined' ? Intro.playAttempts : 0), introPoster: (typeof Intro !== 'undefined' ? !!Intro.poster : false), introGestureBound: (typeof Intro !== 'undefined' ? !!Intro.gestureBound : false),
+        introWatchdogMs: (typeof Intro !== 'undefined' ? Intro.watchdogMs : 0), introWatchdogAt: (typeof Intro !== 'undefined' ? Intro.watchdogAt : 0), introLastClose: (typeof Intro !== 'undefined' ? (Intro.lastCloseWhy || '') : ''),
         preview: !!ai.preview, coachPreview: !!document.getElementById('coachPreview'), ttsSpeaking: !!TTS.speaking,
         onbStep: welcomeState.step, onbLevel: welcomeState.level, onbLangSlot: welcomeState.lang, onbJob: welcomeState.job,
         simActive: !!ModelSim.active, simIdx: ModelSim.idx, simChunks: (ModelSim.chunks || []).length,
@@ -6013,7 +6116,7 @@ function initWeb(){
     },
     flow: Flow, rec: Rec, tts: TTS, setHandsFree, setInterviewLang, setVoiceGender, doRobotStart,
     executeRobotCommand, startExecTrack, openExecGuide, buildExecQueue, buildExecCoach, EXEC_GUIDE,
-    welcome: Welcome, WELCOME_GREET, intro: Intro, INTRO_CLIP
+    welcome: Welcome, WELCOME_GREET, intro: Intro, INTRO_CLIP, INTRO_WATCHDOG_MIN_MS, INTRO_WATCHDOG_MARGIN_MS
   };
 }
 
@@ -7320,10 +7423,18 @@ function coachOnboardingTurn(raw, source){
   return { kind: 'continue', cmd: full };
 }
 
+/* v1.4.16 — 웰컴 듣기 재시도 · 진단 상수
+   · 기존에는 startSR 의 attempts+1 과 onend 의 attempts+1 이 겹쳐 첫 onend 한 번에 attempts=2 → 즉시 “잘 안 들렸어요”로 죽었다.
+   · 이제 무음/조기 종료는 emptyEnds 로 따로 세고, 최대 WELCOME_MAX_EMPTY_ENDS(3)회까지 재시도한 뒤에만 blocked 안내.
+   · 한 번의 듣기 턴 전체는 WELCOME_LISTEN_DEADLINE_MS 로 제한해 무한 루프·배터리 폭주를 막는다. */
+const WELCOME_MAX_EMPTY_ENDS = 3;
+const WELCOME_SR_RETRY_MS = 220;
+const WELCOME_LISTEN_DEADLINE_MS = 20000;
+
 const Welcome = {
   open: false, phase: 'idle', tapped: false, autoTried: false, dismissed: false,
-  sr: null, srRunning: false, attempts: 0, interim: '', finalText: '',
-  timer: null, restartTimer: null,
+  sr: null, srRunning: false, attempts: 0, emptyEnds: 0, interim: '', finalText: '',
+  timer: null, restartTimer: null, epoch: 0, lastDiag: null, lastBlockReason: '', lastHandoffMs: null,
 
   isOpen(){ return !!this.open; },
   setStatus(t){ const el = $('#welcomeStatus'); if (el) el.textContent = t; },
@@ -7338,8 +7449,11 @@ const Welcome = {
     if (typeof Intro !== 'undefined' && Intro.isOpen()) return; /* v1.4.14 — 피키 오프닝(#brandStage)이 열려 있는 동안에는 환영 오버레이가 먼저 덮지 않는다 */
     if (currentTab !== 'ai') return;
     const ov = $('#welcomeOverlay'); if (!ov) return;
+    /* v1.4.16 — 다른 TTS 가 말하고 있으면 먼저 끊어 SmartBarge·SpeechRecognition 이 엉키지 않게 한다 */
+    try { if (typeof TTS !== 'undefined' && TTS.speaking) TTS.cancel(); } catch(e){}
+    try { if (typeof SmartBarge !== 'undefined' && (SmartBarge.active || SmartBarge.starting)) SmartBarge.disarm(); } catch(e){}
     this.open = true; this.dismissed = false; this.phase = 'idle'; this.tapped = false; this.autoTried = false;
-    this.attempts = 0; this.interim = ''; this.finalText = '';
+    this.attempts = 0; this.emptyEnds = 0; this.interim = ''; this.finalText = ''; this.lastBlockReason = ''; this.lastHandoffMs = null;
     resetWelcomeState();
     const wm = $('#welcomeMsg'); if (wm) wm.textContent = WELCOME_GREET.replace(/^안녕하세요! 면접픽 AI 코치 피키입니다\.\s*/, '');
     ov.hidden = false;
@@ -7353,6 +7467,7 @@ const Welcome = {
   /* 로드 직후 자동 재생 시도 — 되면 이어서 자동 1회 듣기, 막히면 탭 안내로 전환 */
   autoTry(){
     if (!this.open || this.autoTried || this.dismissed) return;
+    if (typeof Intro !== 'undefined' && Intro.isOpen()) return; /* v1.4.16 — 오프닝이 열려 있으면 인사·듣기 시작하지 않는다 */
     this.autoTried = true;
     this.phase = 'greeting';
     this.setStatus('🔊 환영 인사를 준비하고 있어요…');
@@ -7361,6 +7476,7 @@ const Welcome = {
     try { pr = TTS.speak(WELCOME_GREET, { force: true, lang: 'ko', gender: voiceGender, startTimeoutMs: 900 }); } catch(e){ pr = Promise.resolve(false); }
     Promise.resolve(pr).then(ok => {
       if (!this.open || this.dismissed || this.phase !== 'greeting') return;
+      if (typeof Intro !== 'undefined' && Intro.isOpen()) return;
       if (ok){ this.listen(); }
       else {
         this.phase = 'idle';
@@ -7370,13 +7486,32 @@ const Welcome = {
     });
   },
 
-  /* 화면 아무 곳이나 첫 터치 → 인사 음성 + 마이크 ON */
+  /* 화면 아무 곳이나 첫 터치 → 인사 음성 + 마이크 ON
+     (v1.4.16: '잘 안 들렸어요' blocked 상태의 탭은 인사를 다시 듣지 않고 그 제스처 안에서 바로 다시 듣는다) */
   onTap(){
     if (!this.open || this.dismissed) return;
     if (this.phase === 'greeting' || this.phase === 'listening') return;
     this.tapped = true;
     autoListenArmed = false;
+    if (this.phase === 'blocked'){ this.retryFromTap(); return; }
     this.greetThenListen();
+  },
+
+  /* v1.4.16 — blocked(잘 안 들렸어요·권한·엔진 무응답 등) 상태에서 화면을 탭하면
+     긴 환영 인사 TTS 를 다시 재생하지 않고, 탭한 사용자 제스처 안에서 곧바로 SpeechRecognition 을 다시 켠다. */
+  retryFromTap(){
+    if (!this.open || this.dismissed) return false;
+    if (!SpeechRec){
+      this.phase = 'manual';
+      this.setStatus('이 브라우저에서는 음성 인식을 쓸 수 없어요. 아래 버튼으로 바로 시작하거나 화면에서 골라 주세요.');
+      return false;
+    }
+    try { TTS.cancel(); } catch(e){}
+    try { if (typeof SmartBarge !== 'undefined' && (SmartBarge.active || SmartBarge.starting)) SmartBarge.disarm(); } catch(e){}
+    this.emptyEnds = 0;
+    this.lastBlockReason = '';
+    this.listen();
+    return true;
   },
 
   greetThenListen(){
@@ -7412,6 +7547,7 @@ const Welcome = {
     this.stopSR();
     clearTimeout(this.timer); this.timer = null;
     try { TTS.cancel(); } catch(e){}
+    try { if (typeof SmartBarge !== 'undefined') SmartBarge.disarm(); } catch(e){}
     this.open = false; this.dismissed = true; this.phase = 'done';
     const ov = $('#welcomeOverlay'); if (ov) ov.hidden = true;
     document.body.classList.remove('welcome-open');
@@ -7421,7 +7557,9 @@ const Welcome = {
     resetWelcomeState();
   },
 
-  listen(){
+  /* v1.4.16 — 듣기 시작: epoch 로 이전 세션의 늦은 콜백을 무효화하고,
+     SmartBarge(getUserMedia) 해제 쿨다운이 끝난 다음 틱에 SpeechRecognition 을 켠다. */
+  listen(opts){
     if (!this.open || this.dismissed) return;
     if (!SpeechRec){
       this.phase = 'manual';
@@ -7429,84 +7567,185 @@ const Welcome = {
       try { setRobotMood('idle'); } catch(e){}
       return;
     }
+    clearTimeout(this.restartTimer); this.restartTimer = null;
+    const epoch = ++this.epoch;
     this.phase = 'listening';
-    this.attempts = 0; this.interim = ''; this.finalText = '';
+    this.attempts = 0; this.emptyEnds = 0; this.interim = ''; this.finalText = '';
+    this.lastBlockReason = ''; this.lastHandoffMs = null;
     this.setStatus('🎙️ 듣고 있어요… “경력직 면접 시작”처럼 편하게 말씀해 주세요');
     try { setRobotMood('listening'); } catch(e){}
     /* 백그라운드 ‘항상 듣기’가 켜져 있으면 잠시 내려 인식기 1개 제한 충돌을 막는다 */
     try { if (robotSRRunning) stopRobotSR(); } catch(e){}
     try { if (typeof SmartBarge !== 'undefined') SmartBarge.disarm(); } catch(e){}
-    this.startSR();
+    /* 전체 듣기 한도 — 재시도가 이어져도 이 시간이 지나면 blocked 로 안내한다(무한 루프·배터리 폭주 방지) */
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      if (!this.open || this.dismissed || this.phase !== 'listening' || epoch !== this.epoch) return;
+      const last = String(this.interim || '').trim();
+      if (last){ this.interim = ''; this.handle(last); return; }
+      this.onBlocked(this.classifyEmptyEnd(this.lastDiag || {}));
+    }, WELCOME_LISTEN_DEADLINE_MS);
+    const begin = () => {
+      if (epoch !== this.epoch || !this.open || this.dismissed || this.phase !== 'listening') return;
+      this.startSR(epoch, opts || {});
+    };
+    let waitMs = 0;
+    try { if (typeof SmartBarge !== 'undefined' && SmartBarge.micFreeDelay) waitMs = SmartBarge.micFreeDelay(); } catch(e){}
+    if (waitMs > 0){
+      /* v1.4.16 — 안드로이드·삼성 인터넷: 해제 직후 같은 틱에 SR 을 켜면 마이크 독점 충돌 → 쿨다운 뒤 시작 */
+      this.restartTimer = setTimeout(() => { this.restartTimer = null; begin(); }, waitMs);
+    } else {
+      begin();
+    }
   },
 
-  startSR(){
-    if (!this.open || this.dismissed || this.phase !== 'listening') return;
+  /* v1.4.16 — SpeechRecognition 시작(또는 재시도).
+     · 삼성 인터넷(SR_FRESH_RESTART)은 onend/onerror 가 난 인스턴스를 재사용하지 않고 매번 새로 만든다.
+     · 무음/조기 종료(emptyEnds)는 최대 3회까지 재시도하고, onstart/onaudiostart/onresult 여부로 원인을 구분한다. */
+  startSR(epoch, opts){
+    if (epoch == null) epoch = this.epoch;
+    if (epoch !== this.epoch || !this.open || this.dismissed || this.phase !== 'listening') return;
     clearTimeout(this.restartTimer); this.restartTimer = null;
+    let sr = null;
     try {
-      if (!this.sr){
-        this.sr = new SpeechRec();
-        this.sr.continuous = false;
-        this.sr.interimResults = true;
-        this.sr.maxAlternatives = SR_MAX_ALT;
-      }
-      /* v1.4.5 — 환영 온보딩 인식기도 항상 ko-KR (한국어 명령 우선) */
-      this.sr.lang = 'ko-KR';
-      this.sr.onresult = ev => {
-        if (!this.open || this.phase !== 'listening') return;
-        let interim = '', finalText = '';
-        const allFinal = [], allInterim = [];
+      if (!SR_FRESH_RESTART && this.sr){
+        sr = this.sr;
+      } else {
         try {
-          for (let i = ev.resultIndex; i < ev.results.length; i++){
-            const r = ev.results[i];
-            const alts = srAltTexts(r, SR_MAX_ALT); /* v1.4.4 — 0~4번 대안 후보 전체 */
-            const t = alts[0] || '';
-            if (r.isFinal){ finalText += ' ' + t; for (const a of alts) allFinal.push(a); }
-            else { interim += ' ' + t; for (const a of alts) allInterim.push(a); }
+          if (this.sr){
+            this.sr.onstart = null; this.sr.onresult = null; this.sr.onerror = null; this.sr.onend = null;
+            this.sr.onaudiostart = null; this.sr.onsoundstart = null; this.sr.onspeechstart = null;
+            this.sr.abort();
           }
         } catch(e){}
-        const ft = finalText.trim(), it = interim.trim();
-        const fPick = ft ? pickBestAltText(allFinal, ft, false) : '';
-        const iPick = it ? pickBestAltText(allInterim, it, false) : '';
-        const live = (fPick || iPick || ft || it).trim();
-        if (live) this.setLive(live);
-        if (fPick) this.handle(fPick);
-        else this.interim = iPick || it;
-      };
-      this.sr.onerror = ev => {
-        if (!this.open || this.phase !== 'listening') return;
-        const e = (ev && ev.error) || '';
-        if (e === 'not-allowed' || e === 'service-not-allowed' || e === 'audio-capture' || e === 'network') this.onBlocked(e);
-      };
-      this.sr.onend = () => {
-        if (!this.open || this.phase !== 'listening') return;
-        const last = String(this.interim || '').trim();
-        if (last){ this.interim = ''; this.handle(last); return; }
-        this.attempts += 1;
-        if (this.attempts >= 2){ this.onBlocked('nospeech'); return; }
-        this.restartTimer = setTimeout(() => { if (this.open && this.phase === 'listening') this.startSR(); }, 240);
-      };
-      this.attempts += 1;
-      this.srRunning = true;
-      this.sr.start();
-      clearTimeout(this.timer);
-      this.timer = setTimeout(() => { if (this.open && this.phase === 'listening') this.onBlocked('timeout'); }, 12000);
-    } catch(e){ this.onBlocked('unavailable'); }
+        sr = new SpeechRec();
+        sr.continuous = false;
+        sr.interimResults = true;
+        sr.maxAlternatives = SR_MAX_ALT;
+      }
+    } catch(e){ this.onBlocked('unavailable'); return; }
+    this.sr = sr;
+    /* v1.4.5 — 환영 온보딩 인식기도 항상 ko-KR (한국어 명령 우선) */
+    this.sr.lang = 'ko-KR';
+    const diag = { startAt: Date.now(), started: false, audio: false, sound: false, speech: false, result: false, error: '', ended: false };
+    this.lastDiag = diag;
+    sr.onstart = () => { if (epoch === this.epoch) diag.started = true; };
+    sr.onaudiostart = () => { if (epoch === this.epoch) diag.audio = true; };
+    sr.onsoundstart = () => { if (epoch === this.epoch) diag.sound = true; };
+    sr.onspeechstart = () => { if (epoch === this.epoch) diag.speech = true; };
+    sr.onresult = ev => {
+      if (epoch !== this.epoch || !this.open || this.phase !== 'listening') return;
+      diag.result = true;
+      let interim = '', finalText = '';
+      const allFinal = [], allInterim = [];
+      try {
+        for (let i = ev.resultIndex; i < ev.results.length; i++){
+          const r = ev.results[i];
+          const alts = srAltTexts(r, SR_MAX_ALT); /* v1.4.4 — 0~4번 대안 후보 전체 */
+          const t = alts[0] || '';
+          if (r.isFinal){ finalText += ' ' + t; for (const a of alts) allFinal.push(a); }
+          else { interim += ' ' + t; for (const a of alts) allInterim.push(a); }
+        }
+      } catch(e){}
+      const ft = finalText.trim(), it = interim.trim();
+      const fPick = ft ? pickBestAltText(allFinal, ft, false) : '';
+      const iPick = it ? pickBestAltText(allInterim, it, false) : '';
+      const live = (fPick || iPick || ft || it).trim();
+      if (live) this.setLive(live);
+      if (fPick) this.handle(fPick);
+      else this.interim = iPick || it;
+    };
+    sr.onerror = ev => {
+      if (epoch !== this.epoch || !this.open || this.phase !== 'listening') return;
+      const e = (ev && ev.error) || '';
+      diag.error = e;
+      /* v1.4.16 — 원인을 구분해 안내한다: 권한 막힘 / 마이크 잡힘 / 네트워크 / 언어 미지원.
+         no-speech · aborted 는 onend 가 재시도를 이어받는다. */
+      if (e === 'not-allowed' || e === 'service-not-allowed'){ this.onBlocked('permission'); return; }
+      if (e === 'audio-capture'){ this.onBlocked('audiocapture'); return; }
+      if (e === 'network'){ this.onBlocked('network'); return; }
+      if (e === 'language-not-supported'){ this.onBlocked('lang'); return; }
+    };
+    sr.onend = () => {
+      if (epoch !== this.epoch || !this.open || this.phase !== 'listening') return;
+      diag.ended = true;
+      this.srRunning = false;
+      const last = String(this.interim || '').trim();
+      if (last){ this.interim = ''; this.handle(last); return; }
+      /* v1.4.16 — attempts 이중 증가 버그 수정:
+         기존에는 startSR 의 attempts+1 · onend 의 attempts+1 이 겹쳐 첫 onend 한 번에 attempts=2 가 되어
+         단 1회 무음/조기 종료만으로 “잘 안 들렸어요”로 죽었다.
+         이제 무음/조기 종료는 emptyEnds 로 세어 최대 WELCOME_MAX_EMPTY_ENDS 회까지 재시도한다. */
+      this.emptyEnds = (this.emptyEnds || 0) + 1;
+      if (this.emptyEnds >= WELCOME_MAX_EMPTY_ENDS){ this.onBlocked(this.classifyEmptyEnd(diag)); return; }
+      this.restartTimer = setTimeout(() => {
+        this.restartTimer = null;
+        if (epoch === this.epoch && this.open && this.phase === 'listening') this.startSR(epoch, opts);
+      }, WELCOME_SR_RETRY_MS);
+    };
+    this.attempts += 1;
+    this.srRunning = true;
+    try {
+      sr.start();
+      if (opts && opts.barge && typeof SmartBarge !== 'undefined' && SmartBarge.fireAt){
+        this.lastHandoffMs = Date.now() - SmartBarge.fireAt;
+      }
+    } catch(e){
+      this.srRunning = false;
+      diag.error = 'start-exception';
+      this.emptyEnds = (this.emptyEnds || 0) + 1;
+      if (this.emptyEnds >= WELCOME_MAX_EMPTY_ENDS){ this.onBlocked('unavailable'); return; }
+      this.restartTimer = setTimeout(() => {
+        this.restartTimer = null;
+        if (epoch === this.epoch && this.open && this.phase === 'listening') this.startSR(epoch, opts);
+      }, WELCOME_SR_RETRY_MS);
+    }
+  },
+
+  /* v1.4.16 — 무음 종료 원인 분류:
+     · onstart/onaudiostart/onresult 가 하나도 없었다 → 엔진 자체가 응답하지 않음(noengine)
+     · onstart 는 왔지만 onaudiostart 가 없다 → 마이크 입력이 잡히지 않음(noaudio)
+     · 그 외(no-speech 포함) → 소리만 못 들었음(nospeech) */
+  classifyEmptyEnd(diag){
+    const d = diag || {};
+    if (d.error === 'no-speech') return 'nospeech';
+    if (d.result || d.audio || d.sound || d.speech) return 'nospeech';
+    if (d.started) return 'noaudio';
+    if (d.error) return 'unavailable';
+    return 'noengine';
   },
 
   stopSR(){
+    this.epoch = (this.epoch || 0) + 1;
     clearTimeout(this.timer); this.timer = null;
     clearTimeout(this.restartTimer); this.restartTimer = null;
     this.srRunning = false;
-    try { if (this.sr){ this.sr.onresult = null; this.sr.onend = null; this.sr.onerror = null; this.sr.abort(); } } catch(e){}
+    try {
+      if (this.sr){
+        this.sr.onresult = null; this.sr.onend = null; this.sr.onerror = null; this.sr.onstart = null;
+        this.sr.onaudiostart = null; this.sr.onsoundstart = null; this.sr.onspeechstart = null;
+        this.sr.abort();
+      }
+    } catch(e){}
   },
 
   onBlocked(reason){
     this.stopSR();
     this.phase = 'blocked';
-    const msg = reason === 'nospeech'
-      ? '잘 안 들렸어요. 화면을 한 번 탭하고 다시 말씀해 주세요.'
-      : (reason === 'network' ? '음성 인식 연결이 안 돼요. 화면을 한 번 탭하면 다시 시도할게요.' : '마이크를 켜려면 화면을 한 번 탭해 주세요.');
-    this.setStatus('👆 ' + msg + ' 또는 아래 버튼으로 바로 시작할 수 있어요.');
+    this.lastBlockReason = reason || 'nospeech';
+    const tail = ' 또는 아래 버튼으로 바로 시작할 수 있어요.';
+    let msg;
+    if (reason === 'permission') msg = '마이크 권한이 막혀 있어요. 주소창의 자물쇠·마이크 아이콘에서 “허용”으로 바꾼 뒤 화면을 한 번 탭해 주세요.';
+    else if (reason === 'audiocapture') msg = '마이크가 다른 앱에서 쓰이고 있거나 잠시 잡히지 않았어요. 화면을 한 번 탭해 다시 말씀해 주세요.';
+    else if (reason === 'network') msg = '음성 인식 연결이 안 돼요. 화면을 한 번 탭하면 다시 시도할게요.';
+    else if (reason === 'lang') msg = '이 기기에서는 한국어 음성 인식을 지원하지 않아요.';
+    else if (reason === 'noengine') msg = '이 브라우저의 음성 인식 엔진이 응답하지 않아요. 화면을 한 번 탭해 다시 시도해 주세요.';
+    else if (reason === 'noaudio') msg = '마이크 입력이 잘 잡히지 않았어요. 화면을 한 번 탭하고 다시 말씀해 주세요.';
+    else if (reason === 'unavailable') msg = '마이크를 켜지 못했어요. 화면을 한 번 탭해 다시 시도해 주세요.';
+    else if (reason === 'timeout') msg = '아직 말씀이 안 들렸어요. 화면을 한 번 탭하고 다시 말씀해 주세요.';
+    else msg = '잘 안 들렸어요. 화면을 한 번 탭하고 다시 말씀해 주세요.';
+    this.setStatus('👆 ' + msg + tail);
     this.setLive('');
     try { setRobotMood('idle'); } catch(e){}
   },
@@ -7539,6 +7778,7 @@ const Welcome = {
     if (!this.open) return;
     this.stopSR();
     try { TTS.cancel(); } catch(e){}
+    try { if (typeof SmartBarge !== 'undefined') SmartBarge.disarm(); } catch(e){}
     this.open = false; this.dismissed = true; this.phase = 'done';
     const ov = $('#welcomeOverlay'); if (ov) ov.hidden = true;
     document.body.classList.remove('welcome-open');
@@ -7582,6 +7822,7 @@ const Welcome = {
   skip(arm){
     this.stopSR();
     try { TTS.cancel(); } catch(e){}
+    try { if (typeof SmartBarge !== 'undefined' && (SmartBarge.active || SmartBarge.starting)) SmartBarge.disarm(); } catch(e){}
     clearTimeout(this.timer); this.timer = null;
     this.open = false; this.dismissed = true; this.phase = 'done';
     const ov = $('#welcomeOverlay'); if (ov) ov.hidden = true;
@@ -7594,28 +7835,34 @@ const Welcome = {
   }
 };
 
-/* ══════════ v1.4.13 — 인라인 브랜드 스테이지 (피키(PICKY) 단독 5초 클립 1종 고정 · 자동 재생 + 다시 보기)
+/* ══════════ v1.4.13 — 인라인 브랜드 스테이지 (피키(PICKY) 단독 5초 클립 1종 고정 · 다시 보기)
    · v1.4.12 의 전면 고정(fixed) 오버레이·자동재생 영상·건너뛰기 버튼 조합이 모바일 광고 차단기에
      전면 동영상 광고로 오인되던 문제를 해결: 홈 본문 최상단의 인라인 카드(#brandStage)에서 재생한다.
-   · v1.4.14 — 페이지에 들어갈 때마다(첫 방문·재방문·새로고침 구분 없이 항상) 자동 재생 →
-     5초 후 또는 '접기' / '바로 면접 시작하기 →' 탭 시 부드럽게 접힘
-   · v1.4.15 — 소리 자동 켜기: 진입 시 먼저 muted 해제 상태로 play() 시도(브라우저가 허용하면 처음부터 소리 켜짐).
-     정책으로 거부(NotAllowedError 등)되면 즉시 muted=true 로 폴백해 영상이 멈추지 않게 이어 재생하고,
-     화면 어디든 첫 터치/포인터/클릭 순간 capture 1회 리스너로 즉시 muted=false
-     (접기·바로 면접 시작하기·소리 토글 버튼 제외). '🎬 오프닝' 다시 보기는 사용자 클릭으로 열리므로 항상 muted=false 즉시 소리 켜짐.
-     버튼 라벨(🔇 소리 켜기 / 🔊 소리 끄기)은 실제 video.muted 와 항상 동기화 */
-const INTRO_CLIP = { key: 'picky', src: 'assets/intro-picky.mp4', label: '피키(PICKY) 단독' };
+   · v1.4.14 — 페이지에 들어갈 때마다(첫 방문·재방문·새로고침 구분 없이 항상) 오프닝 카드를 먼저 펼침
+   · v1.4.16 — 첫 터치 전 소리 자동재생 차단 정책을 가장 자연스럽게 해결:
+     · 진입 시에는 영상이 (무음으로도) 자동 재생되지 않는다.
+       포스터(첫 프레임 assets/picky-poster.jpg) + 중앙 “▶ 탭하여 피키 영상 보기” 카드로 대기한다.
+     · 화면 아무 곳(#brandStage 영역 포함)을 한 번 탭/클릭하면 그 사용자 제스처 안에서 muted=false —
+       소리까지 100% 켜진 피키 오프닝 영상을 즉시 재생한다.
+     · 재생 중·완료 후에도 우측 상단 ‘접기 ✕’ 와 하단 ‘바로 면접 시작하기 →’ 유지.
+       소리 토글 버튼(🔇 소리 켜기)은 두지 않는다(심플).
+     · 영상 상단에 구워진 “PICK · 면접픽” 워터마크와 겹치던 HTML “MYEONJEOP PICK” 오버레이는 제거. */
+const INTRO_CLIP = { key: 'picky', src: 'assets/intro-picky.mp4', poster: 'assets/picky-poster.jpg', label: '피키(PICKY) 단독' };
 const INTRO_KEY_SEEN = 'mp_intro_seen';
+/* v1.4.16 — 오프닝은 반드시 실제 <video> ended(재생 완료)까지 끝까지 재생한다(중간 강제 컷 금지).
+   재생 실패·무한 멈춤 방지를 위한 안전 타임아웃만 영상 실제 길이(duration) + 여유(5초 클립 → 12초 이상)로 둔다. */
+const INTRO_WATCHDOG_MIN_MS = 12000;
+const INTRO_WATCHDOG_MARGIN_MS = 7000;
 
 const Intro = {
   open: false, reason: '', deferredWelcome: false, playAttempts: 0, playFails: 0, closeTimer: null,
-  playSeq: 0, soundBlocked: false, firstTouchBound: false, tryingUnmuted: false, _firstTouchHandler: null,
+  playSeq: 0, poster: false, gestureBound: false, _gestureHandler: null, _lastGestureAt: 0,
+  watchdogTimer: null, watchdogMs: 0, watchdogAt: 0, lastCloseWhy: '',
 
   isOpen(){ return !!this.open; },
   seen(){ return LS.get(INTRO_KEY_SEEN) === '1'; },
 
-  /* v1.4.14 — 페이지에 들어갈 때마다 항상 인라인 스테이지를 펼쳐 피키 오프닝 자동 재생
-     (mp_intro_seen 으로 재방문을 건너뛰던 조건 제거) — 열렸으면 true */
+  /* 페이지에 들어갈 때마다 항상 인라인 스테이지를 펼쳐 피키 오프닝 카드를 먼저 보여준다 */
   openOnLoad(){
     return this.show('load');
   },
@@ -7625,10 +7872,10 @@ const Intro = {
     const v = $('#brandVideo'); if (!v) return false;
     const clip = INTRO_CLIP;
     clearTimeout(this.closeTimer); this.closeTimer = null;
-    this.clearFirstTouch();
+    this.clearWatchdog();
+    this.clearGesture();
     this.playSeq++;
-    this.tryingUnmuted = false;
-    this.soundBlocked = false;
+    this.lastCloseWhy = '';
     this.reason = reason || 'replay';
     this.deferredWelcome = (this.reason === 'load');
     this.open = true;
@@ -7638,77 +7885,50 @@ const Intro = {
     /* 스테이지가 펼쳐진 동안 환영 음성 오버레이·웰컴 TTS 가 겹쳐 울리지 않게 정리 */
     try { if (typeof Welcome !== 'undefined' && Welcome.isOpen()) Welcome.skip(false); } catch(e){}
     try { if (typeof TTS !== 'undefined') TTS.cancel(); } catch(e){}
+    try { if (typeof SmartBarge !== 'undefined' && (SmartBarge.active || SmartBarge.starting)) SmartBarge.disarm(); } catch(e){}
     try { v.pause(); } catch(e){}
     if (v.getAttribute('src') !== clip.src) v.src = clip.src;
+    try { v.poster = clip.poster; } catch(e){}
     try { v.currentTime = 0; } catch(e){}
+    try { v.muted = true; } catch(e){}
     try { v.load(); } catch(e){}
-    /* v1.4.15 — 먼저 소리를 켠 상태(muted=false)로 재생을 시도한다.
-       페이지 진입(load)에서 브라우저 정책으로 거부되면 muted=true 로 즉시 폴백하고 첫 터치에서 소리를 켠다.
-       '🎬 오프닝' 다시 보기(replay)는 사용자 클릭으로 열리므로 항상 muted=false 로 즉시 소리 켜짐 */
-    v.muted = false;
-    this.syncSoundUI();
-    this.setPlayHint(false);
     /* 다시 보기일 때만 그 자리로 부드럽게 스크롤(상단 고정 헤더에 가리지 않게 scroll-margin-top).
-       v1.4.14 — 페이지 진입 로드는 새로고침 뒤 브라우저가 이전 스크롤을 복원해 스테이지가 화면 밖으로 밀리지 않도록
+       페이지 진입 로드는 새로고침 뒤 브라우저가 이전 스크롤을 복원해 스테이지가 화면 밖으로 밀리지 않도록
        스크롤 복원을 끄고 맨 위(스테이지 첫 화면)로 올린다 */
-    if (reason === 'replay'){ try { if (stage.scrollIntoView) stage.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch(e){} }
+    if (this.reason === 'replay'){ try { if (stage.scrollIntoView) stage.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch(e){} }
     else {
       try { if ('scrollRestoration' in history) history.scrollRestoration = 'manual'; } catch(e){}
       try { if (window.scrollY > 0) window.scrollTo(0, 0); } catch(e){}
       try { window.addEventListener('load', () => { if (this.open && this.reason === 'load') { try { window.scrollTo(0, 0); } catch(e){} } }, { once: true }); } catch(e){}
     }
-    this.tryPlay(this.reason === 'load');
+    if (this.reason === 'replay'){
+      /* ‘🎬 오프닝’ 버튼 클릭으로 열기 → 사용자 제스처 안이므로 즉시 소리 켜진 재생 */
+      this.poster = false;
+      this.setPlayHint(false);
+      this.playWithSound();
+    } else {
+      /* 페이지 진입: 무음 자동재생도 하지 않고 포스터 + “▶ 탭하여 피키 영상 보기” 로 대기 */
+      this.poster = true;
+      this.setPlayHint(true);
+      this.bindGesture();
+    }
     return true;
   },
 
-  /* v1.4.15 — 소리 켠 상태로 재생 시도(allowMutedFallback: 페이지 진입 load).
-     브라우저 자동 재생 정책으로 muted=false 재생이 거부(NotAllowedError 등)되면 즉시 muted=true 로 폴백해
-     영상이 멈추지 않게 이어 재생하고, 화면 어디든 첫 터치/포인터/클릭에서 소리를 켠다.
-     muted 재생까지 막히면 가운데 ▶ 버튼 폴백 */
-  tryPlay(allowMutedFallback){
-    const v = $('#brandVideo'); if (!v) return;
-    const seq = this.playSeq;
-    this.playAttempts++;
-    this.tryingUnmuted = !v.muted;
-    let pr = null;
-    try { pr = v.play(); } catch(e){ pr = null; }
-    if (pr && typeof pr.then === 'function'){
-      pr.then(() => {
-        if (seq !== this.playSeq) return;
-        this.tryingUnmuted = false;
-        this.setPlayHint(false);
-        this.syncSoundUI();
-      }).catch(() => {
-        if (seq !== this.playSeq) return;
-        const wasUnmutedAttempt = this.tryingUnmuted;
-        this.tryingUnmuted = false;
-        if (wasUnmutedAttempt && allowMutedFallback && this.open){
-          /* 자동 재생 정책: 소리를 켠 재생이 거부됨 → 음소거 폴백으로 재생을 이어가고 첫 터치에 소리를 켠다 */
-          this.soundBlocked = true;
-          try { v.muted = true; } catch(e){}
-          this.syncSoundUI();
-          this.bindFirstTouchToUnmute();
-          this.tryPlay(false);
-          return;
-        }
-        /* 자동 재생이 막힌 브라우저 — 가운데 ▶ 버튼으로 한 번에 재생 */
-        this.playFails++;
-        this.setPlayHint(true);
-      });
-    }
-  },
-
-  /* v1.4.15 — 화면 어디든 첫 터치/포인터/클릭(capture, 1회)에서 즉시 소리를 켠다.
-     접기·바로 면접 시작하기(닫는 버튼)와 소리 토글 버튼은 각자 동작에 맡긴다 */
-  bindFirstTouchToUnmute(){
-    if (this.firstTouchBound || !this.open) return;
+  /* v1.4.16 — 포스터 상태에서 첫 탭/클릭(화면 아무 곳 · #brandStage 포함) → 소리 100% 켜진 재생.
+     ‘접기 ✕’·‘바로 면접 시작하기 →’ 버튼은 각자 동작(닫기)에 맡긴다. */
+  bindGesture(){
+    if (this.gestureBound || !this.open) return;
     const handler = (e) => {
-      const t = e.target && e.target.closest ? e.target.closest('#brandCollapseBtn, #brandStartBtn, #brandSoundBtn') : null;
+      const t = e.target && e.target.closest ? e.target.closest('#brandCollapseBtn, #brandStartBtn') : null;
       if (t) return;
-      this.unmuteFromFirstTouch();
+      /* pointerdown → touchstart → click 가 같은 탭에서 연달아 오므로 한 번만 재생 시도 */
+      if (Date.now() - (this._lastGestureAt || 0) < 350) return;
+      this._lastGestureAt = Date.now();
+      this.playWithSound();
     };
-    this._firstTouchHandler = handler;
-    this.firstTouchBound = true;
+    this._gestureHandler = handler;
+    this.gestureBound = true;
     try {
       document.addEventListener('pointerdown', handler, true);
       document.addEventListener('touchstart', handler, true);
@@ -7716,8 +7936,8 @@ const Intro = {
     } catch(e){}
   },
 
-  clearFirstTouch(){
-    const handler = this._firstTouchHandler;
+  clearGesture(){
+    const handler = this._gestureHandler;
     if (handler){
       try {
         document.removeEventListener('pointerdown', handler, true);
@@ -7725,54 +7945,86 @@ const Intro = {
         document.removeEventListener('click', handler, true);
       } catch(e){}
     }
-    this._firstTouchHandler = null;
-    this.firstTouchBound = false;
+    this._gestureHandler = null;
+    this.gestureBound = false;
   },
 
-  unmuteFromFirstTouch(){
-    this.clearFirstTouch();
-    const v = $('#brandVideo'); if (!v || !this.open) return;
-    if (v.muted){
-      v.muted = false;
-      if (v.paused) this.tryPlay(false);
+  /* 사용자 제스처 안에서 소리 켜진 상태(muted=false)로 재생 시작 */
+  playWithSound(){
+    if (!this.open) return;
+    const v = $('#brandVideo'); if (!v) return;
+    this.clearGesture();
+    this.poster = false;
+    this.setPlayHint(false);
+    try { v.muted = false; } catch(e){}
+    try { v.currentTime = 0; } catch(e){}
+    this.tryPlay();
+  },
+
+  /* 재생 시도. 실패(정책·디코딩 등)하면 포스터+안내로 되돌리고 다음 탭을 기다린다 */
+  tryPlay(){
+    const v = $('#brandVideo'); if (!v) return;
+    const seq = this.playSeq;
+    this.playAttempts++;
+    let pr = null;
+    try { pr = v.play(); } catch(e){ pr = null; }
+    if (pr && typeof pr.then === 'function'){
+      pr.then(() => {
+        if (seq !== this.playSeq) return;
+        this.setPlayHint(false);
+        /* v1.4.16 — 재생이 실제로 시작됐으니 ‘영상 길이 + 여유(≥12초)’ 안전 타임아웃만 무장한다.
+           그 전에는 어떤 고정 타이머로도 접지 않고 실제 ended(또는 사용자의 접기/시작 버튼)까지만 기다린다. */
+        this.armWatchdog();
+      }).catch(() => {
+        if (seq !== this.playSeq) return;
+        this.playFails++;
+        this.clearWatchdog();
+        this.poster = true;
+        this.setPlayHint(true);
+        this.bindGesture();
+      });
     }
-    this.syncSoundUI();
+  },
+
+  /* v1.4.16 — 안전 타임아웃(영상 실제 길이 + 여유, 최소 12초). 정상 재생은 ended 로 먼저 닫히고,
+     이 타이머는 ended 가 끝내 오지 않는 무한 멈춤·정지 상황에서만 마지막 수단으로 동작한다. */
+  armWatchdog(msOverride){
+    this.clearWatchdog();
+    if (!this.open || this.poster) return;
+    const v = $('#brandVideo'); if (!v) return;
+    const dur = (isFinite(v.duration) && v.duration > 0) ? v.duration : 5;
+    const remain = Math.max(0, dur - (v.currentTime || 0));
+    const auto = Math.max(INTRO_WATCHDOG_MIN_MS, Math.ceil(remain * 1000) + INTRO_WATCHDOG_MARGIN_MS);
+    const ms = (typeof msOverride === 'number' && msOverride > 0) ? msOverride : auto;
+    this.watchdogMs = ms;
+    this.watchdogAt = Date.now() + ms;
+    this.watchdogTimer = setTimeout(() => {
+      this.watchdogTimer = null;
+      if (!this.open || this.poster) return;
+      const vv = $('#brandVideo');
+      this.close((vv && vv.ended) ? 'ended' : 'watchdog');
+    }, ms);
+  },
+
+  clearWatchdog(){
+    clearTimeout(this.watchdogTimer); this.watchdogTimer = null;
+    this.watchdogMs = 0; this.watchdogAt = 0;
   },
 
   setPlayHint(on){ const b = $('#brandPlayBtn'); if (b) b.hidden = !on; },
 
-  setSoundUI(on){
-    const b = $('#brandSoundBtn'); if (!b) return;
-    b.textContent = on ? '🔊 소리 끄기' : '🔇 소리 켜기';
-    b.setAttribute('aria-pressed', on ? 'true' : 'false');
-    b.classList.toggle('is-on', !!on);
-  },
-
-  /* v1.4.15 — 버튼 라벨(🔇 소리 켜기 / 🔊 소리 끄기)을 실제 video.muted 상태와 항상 정확히 일치시킨다 */
-  syncSoundUI(){
-    const v = $('#brandVideo');
-    this.setSoundUI(v ? !v.muted : false);
-  },
-
-  toggleSound(){
-    const v = $('#brandVideo'); if (!v || !this.open) return;
-    this.clearFirstTouch();
-    v.muted = !v.muted;
-    this.syncSoundUI();
-    if (!v.muted && v.paused) this.tryPlay(false);
-  },
-
   tapPlay(){
-    const v = $('#brandVideo'); if (!v) return;
-    this.setPlayHint(false);
-    if (v.paused) this.tryPlay(false);
+    if (!this.open || !this.poster) return;
+    this.playWithSound();
   },
 
   /* 스테이지 접기 — mp_intro_seen 기록 저장 후 부드럽게 접어 메인 히어로가 바로 보이게 */
   close(reason){
     if (!this.open) return;
     const why = reason || 'collapse';
-    this.clearFirstTouch();
+    this.clearWatchdog();
+    this.lastCloseWhy = why;
+    this.clearGesture();
     this.playSeq++;
     const v = $('#brandVideo'); if (v){ try { v.pause(); } catch(e){} }
     const stage = $('#brandStage');
@@ -7780,6 +8032,7 @@ const Intro = {
     const wasLoad = this.deferredWelcome;
     this.open = false;
     this.deferredWelcome = false;
+    this.poster = false;
     this.setPlayHint(false);
     const finish = () => {
       if (this.open) return; /* 그 사이 다시 펼쳐졌으면 접지 않는다 */
@@ -7819,22 +8072,23 @@ function bindIntro(){
     stage.addEventListener('click', e => {
       if (e.target.closest('#brandCollapseBtn')){ e.stopPropagation(); Intro.close('collapse'); return; }
       if (e.target.closest('#brandStartBtn')){ e.stopPropagation(); Intro.close('start'); return; }
-      if (e.target.closest('#brandSoundBtn')){ e.stopPropagation(); Intro.toggleSound(); return; }
       if (e.target.closest('#brandPlayBtn')){ e.stopPropagation(); Intro.tapPlay(); return; }
+      /* v1.4.16 — 포스터 상태에서 스테이지 영역 아무 곳 탭 → 소리 켜진 재생 (문서 capture 리스너가 먼저 처리) */
+      if (Intro.poster && Date.now() - (Intro._lastGestureAt || 0) >= 350) Intro.playWithSound();
     });
   }
   const v = $('#brandVideo');
   if (v){
-    v.addEventListener('ended', () => { if (Intro.isOpen()) Intro.close('ended'); });
-    v.addEventListener('playing', () => { Intro.setPlayHint(false); });
-    /* v1.4.15 — 실제 video.muted 가 바뀔 때마다 버튼 라벨을 즉시 동기화 */
-    v.addEventListener('volumechange', () => { Intro.syncSoundUI(); });
+    /* v1.4.16 — 영상은 실제 ended(재생 완료)까지만 닫는다. ended 전에 닫히는 고정 타이머는 없다(안전 타임아웃만). */
+    v.addEventListener('ended', () => { if (Intro.isOpen()){ Intro.clearWatchdog(); Intro.close('ended'); } });
+    v.addEventListener('playing', () => { Intro.setPlayHint(false); if (Intro.isOpen()) Intro.armWatchdog(); });
   }
   const rb = $('#btnIntroReplay');
   if (rb) rb.addEventListener('click', e => { e.preventDefault(); Intro.replay(); });
   document.addEventListener('keydown', e => {
     if (!Intro.isOpen()) return;
     if (e.key === 'Escape'){ e.preventDefault(); Intro.close('collapse'); }
+    if (e.key === 'Enter' || e.key === ' '){ e.preventDefault(); if (Intro.poster){ Intro.playWithSound(); } }
   });
 }
 

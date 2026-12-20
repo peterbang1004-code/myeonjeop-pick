@@ -1,9 +1,9 @@
-/* 면접픽 웹 v1.4.15 — 앱 셸 Network-First 캐시 (서비스 워커) */
-const CACHE = 'myeonjeop-pick-web-v1.4.15';
+/* 면접픽 웹 v1.4.16 — 앱 셸 Network-First 캐시 (서비스 워커) */
+const CACHE = 'myeonjeop-pick-web-v1.4.16';
 const CORE = [
   './', './index.html', './styles.css', './app.js',
   './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png',
-  './assets/picky-coach.png', './assets/pickmon.png', './assets/exec-male.png', './assets/exec-female.png'
+  './assets/picky-coach.png', './assets/pickmon.png', './assets/exec-male.png', './assets/exec-female.png', './assets/picky-poster.jpg'
 ];
 /* v1.4.14 — 앱 셸(index.html·app.js·styles.css·./)은 항상 Network-First:
    네트워크 성공 시 최신본 즉시 사용 + 캐시 갱신, 오프라인일 때만 캐시 폴백 */

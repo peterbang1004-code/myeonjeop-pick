@@ -1,4 +1,26 @@
-# 면접픽 (MYEONJEOP PICK) — 독립 웹앱 v1.4.15
+# 면접픽 (MYEONJEOP PICK) — 독립 웹앱 v1.4.16
+
+### v1.4.16 (2026-12-20) — 삼성 인터넷 음성 인식 근본 수정 · 오프닝 포스터+첫 탭 소리 재생 · 상단 로고 겹침 정리
+- **웰컴 `attempts` 이중 증가 버그 수정 (첫 무음 1회에 “잘 안 들렸어요”로 죽던 문제)**:
+  - 기존에는 `Welcome.startSR()`의 `attempts += 1`과 `onend`의 `attempts += 1; if (attempts >= 2) onBlocked('nospeech')`가 겹쳐, `sr.start()` 직후 첫 `onend` 한 번만 나도 `attempts === 2`가 되어 즉시 blocked로 죽었습니다.
+  - 이제 시작 횟수(`attempts`)와 무음/조기 종료 횟수(`emptyEnds`)를 분리했습니다. 무음 종료는 **최대 `WELCOME_MAX_EMPTY_ENDS`(3)회까지 220ms 간격으로 재시도**하고, 전체 듣기 턴은 `WELCOME_LISTEN_DEADLINE_MS`(20초) 한도로 묶어 무한 루프·배터리 폭주를 막습니다.
+- **blocked 상태의 탭은 인사 재생 없이 즉시 다시 듣기 (`retryFromTap`)**: “잘 안 들렸어요…” 상태에서 화면을 탭하면 긴 환영 인사 TTS를 다시 재생하지 않고, **탭한 사용자 제스처 안에서 곧바로 SpeechRecognition을 다시 켭니다**(`onTap → retryFromTap()`).
+- **원인별 안내 구분**: `onerror`/`onstart`/`onaudiostart`/`onresult` 기록(`Welcome.lastDiag`)으로 무음 종료를 **nospeech(소리만 못 들음) · noaudio(마이크 입력이 잡히지 않음) · noengine(브라우저 음성 인식 엔진 자체가 응답하지 않음)**으로 구분하고, `not-allowed`(권한 막힘) · `audio-capture`(마이크 점유) · `network` · `language-not-supported` 도 각각 다른 안내 문구로 처리합니다. `epoch` 토큰으로 이전 세션의 늦은 콜백을 무효화합니다.
+- **안드로이드·삼성 인터넷 마이크 독점 충돌 해결 (`getUserMedia` ↔ `SpeechRecognition` 핸드오프 쿨다운)**:
+  - 웰컴 인사·질문 TTS 중에는 `SmartBarge`(안드로이드 스마트 바지인)가 `getUserMedia`로 마이크를 잡고, TTS가 끝나면 즉시 `SpeechRecognition`을 켜는데, 안드로이드·삼성 인터넷에서는 **해제 직후 같은 틱에 SR을 켜면 마이크 독점 충돌(no-speech · audio-capture · aborted, 무음 0자)**이 났습니다.
+  - `SmartBarge.release()`가 마이크를 실제로 놓은 시각(`releasedAt`)을 기록하고, `micFreeDelay()` / `whenMicFree()` 게이트를 새로 두었습니다. 안드로이드에서는 **`SR_MIC_COOLDOWN_MS` = 200ms** 쿨다운이 끝난 다음에만 SpeechRecognition을 시작합니다.
+  - 적용 경로: `Welcome.listen()` · `Rec.start()`(면접방 답변·직무 입력) · `startRobotSR()`(홈 ‘항상 듣기’) · `beginRobotOneShotSR()`(로봇 1회 듣기). `TTS 종료 후 마이크 재개`도 같은 게이트를 거칩니다.
+- **삼성 인터넷 SpeechRecognition 인스턴스 재사용 먹통 해결 (`SR_FRESH_RESTART`)**:
+  - `IS_SAMSUNG_BROWSER = /SamsungBrowser/i` 감지 시, **onend/onerror 뒤 재시작마다 새 `SpeechRecognition` 인스턴스**를 만듭니다. 적용: 웰컴 `Welcome.startSR()` · 홈 백그라운드 `robotSR` · 로봇 1회 `robotOneShotSR` · 면접방 `Rec._makeSR()`/`_scheduleSrRestart()`. 다른 브라우저(Chrome 데스크톱 등)는 기존처럼 인스턴스를 재사용합니다.
+- **`Welcome.start()` 상태 전이 정리**: 오프닝(`Intro`)이 열려 있으면 양보하고, 다른 TTS가 재생 중이면 `TTS.cancel()` 후 `SmartBarge`를 해제한 뒤 시작합니다(`autoTry`도 Intro가 열려 있으면 시작하지 않음).
+- **오프닝 `#brandStage` — 첫 터치 전 자동재생 차단 정책 해결(포스터 대기 → 첫 탭에 소리 100% 켜진 재생)**:
+  - 페이지 진입 시에는 영상이 (무음으로도) 자동 재생되지 않습니다. 첫 프레임 포스터(`assets/picky-poster.jpg`) + 중앙 **“▶ 탭하여 피키 영상 보기 / 화면을 한 번 탭하면 소리와 함께 재생돼요”** 카드로 대기합니다.
+  - **화면 아무 곳(`#brandStage` 영역 포함)을 한 번 탭/클릭**하면 그 사용자 제스처 안에서 `muted = false` — 소리까지 100% 켜진 피키 오프닝 영상이 즉시 재생됩니다(`playWithSound()` · 문서 capture 1회 리스너, `접기 ✕` · `바로 면접 시작하기 →` 제외).
+  - **`🔇 소리 켜기` 토글 버튼은 제거**해 심플하게 유지했습니다. 우측 상단 **`접기 ✕`**, 하단 **`바로 면접 시작하기 →`**, 히어로 **`🎬 오프닝`** 다시 보기(클릭으로 열리므로 항상 `muted=false` 즉시 재생), Esc 접기 유지.
+  - **영상은 실제 `<video>`의 `ended`(재생 완료)까지만 재생**하고, 그 전에는 어떤 고정 타이머로도 자르지 않습니다. 재생 실패·무한 멈춤 방지용 안전 타임아웃만 **영상 실제 길이 + 여유(5초 클립 → 최소 12초, `INTRO_WATCHDOG_MIN_MS` 12000 · `INTRO_WATCHDOG_MARGIN_MS` 7000)**로 무장하며, `ended`가 오면 해제하고 닫습니다.
+  - **상단 로고 겹침 정리**: 영상에 구워진 “PICK · 면접픽” 워터마크와 겹치던 HTML 오버레이 `MYEONJEOP PICK`(`.brand-mark`)을 제거하고 `.brand-top`에는 `접기 ✕`만 우측 정렬했습니다.
+  - `assets/picky-poster.jpg`(62KB, 720×1280) 신설 · `sw.js` CORE 프리캐시에 포스터 포함(mp4 오프닝 클립은 기존처럼 런타임 캐시).
+- `sw.js` 캐시 `myeonjeop-pick-web-v1.4.16` · 헤더 배지 **v1.4.16** · `MO.version 1.4.16` · 피클 미니앱(`1670cf66-…`) v1.4.16 동기화 · `tests/verify_web.py` **TOTAL 786 · PASS 786 · FAIL 0** · 미니앱 스모크 112/112 PASS
 
 ### v1.4.15 (2026-12-20) — 오프닝 소리 자동 켜기 · 첫 터치 즉시 음소거 해제
 - **진입 시 먼저 소리 켠 재생 시도**: `Intro.show()`가 페이지에 들어올 때(`reason='load'`) `video.muted = false` 상태로 `play()`를 먼저 시도합니다. PWA·이전 상호작용으로 브라우저가 허용하면 처음부터 피키 오프닝에 소리가 켜진 채로 재생됩니다.
