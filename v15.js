@@ -14,7 +14,7 @@
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const RUBRIC_VERSION = 'exec-guide-v1.0-20261219';
-  const VERSION = '1.5.0';
+  const VERSION = '1.5.1';
 
   const S = {
     apiBase: '',
@@ -57,7 +57,7 @@
     if (!base) return Promise.resolve({ ok: false, status: 0, error: 'NO_API' });
     const ctrl = new AbortController();
     const to = setTimeout(() => { try { ctrl.abort(); } catch (e) {} }, opt.timeoutMs || 15000);
-    const headers = { 'Content-Type': 'application/json', 'X-Client': 'pick-web/1.5' };
+    const headers = { 'Content-Type': 'application/json', 'X-Client': 'pick-web/1.5.1' };
     if (!opt.noAuth && S.token) headers['Authorization'] = 'Bearer ' + S.token;
     return fetch(base + path, { method: opt.method || 'GET', headers, body: opt.body !== undefined ? JSON.stringify(opt.body) : undefined, signal: ctrl.signal, cache: 'no-store' })
       .then(res => res.json().catch(() => null).then(data => ({ ok: res.ok && !!(data && data.ok), status: res.status, data })))
@@ -843,6 +843,31 @@
   function canUseLLM() {
     return !!(S.apiBase && S.token && S.aiEnabled && S.aiReachable && S.serverMode !== 'off' && S.aiChoice === 'auto');
   }
+  /* v1.5.1 — 서버 STT(Whisper) 사용 가능 여부: Worker /v1/health 의 stt_enabled && 세션 토큰 && AI 서버 도달 가능.
+     켜지면 안드로이드·삼성 인터넷에서도 브라우저 SpeechRecognition 대신 녹음 → 서버 변환으로 동작한다. */
+  function canUseSTTServer() {
+    return !!(S.apiBase && S.token && S.sttEnabled && S.aiReachable && S.serverMode !== 'off' && S.aiChoice === 'auto');
+  }
+  /* v1.5.1 — 녹음(Blob) → Cloudflare Worker /v1/stt/transcribe (OpenAI Whisper 계열 모델) → { ok, data:{ text } } */
+  function transcribeAudio(blob, durSec, lang) {
+    const base = S.apiBase;
+    if (!base || !blob || !blob.size) return Promise.resolve({ ok: false, status: 0, error: 'NO_AUDIO', data: null });
+    if (!S.token) return Promise.resolve({ ok: false, status: 401, error: 'NO_SESSION', data: null });
+    const fd = new FormData();
+    const type = String(blob.type || '');
+    const ext = type.indexOf('mp4') >= 0 ? 'm4a' : (type.indexOf('ogg') >= 0 ? 'ogg' : 'webm');
+    fd.append('file', blob, 'answer.' + ext);
+    fd.append('duration', String(Math.max(1, Math.round(Number(durSec) || 1))));
+    fd.append('lang', lang === 'en' ? 'en' : 'ko');
+    const ctrl = new AbortController();
+    const to = setTimeout(() => { try { ctrl.abort(); } catch (e) {} }, 30000);
+    const headers = { 'X-Client': 'pick-web/1.5.1' };
+    if (S.token) headers['Authorization'] = 'Bearer ' + S.token;
+    return fetch(base + '/v1/stt/transcribe', { method: 'POST', headers, body: fd, signal: ctrl.signal, cache: 'no-store' })
+      .then(res => res.json().catch(() => null).then(data => ({ ok: res.ok && !!(data && data.ok), status: res.status, data, error: (data && data.error && data.error.code) || '' })))
+      .catch(err => ({ ok: false, status: 0, error: (err && err.name === 'AbortError') ? 'TIMEOUT' : 'NETWORK', data: null }))
+      .finally(() => clearTimeout(to));
+  }
   function setPill() {
     const pill = $('#v15AiPill'); if (!pill) return;
     const st = $('#v15InviteStatus');
@@ -1042,7 +1067,7 @@
     configure, maskPII, pseudonymizeCompanies, maskName,
     parseFile, parseDocxBuiltin, normalizeResumeText,
     analyzeResumeLocal, generatePaperLocal, pickFollowUp, estimateCareerYears, detectBand,
-    api, refreshHealth, connectInvite, canUseLLM, setMode, setAiChoice, setPill,
+    api, refreshHealth, connectInvite, canUseLLM, canUseSTTServer, transcribeAudio, setMode, setAiChoice, setPill,
     runAnalysisFromMasked, showMaskPreview, renderResumeCoach, renderPaper, startResumeInterview, regeneratePaper, openResumeSheet,
     deleteResume, openMarkSheet, applyMark, ignoreMark, removeQuestion, togglePaper,
     onCoachRendered, onAdvance, nlStart, wipeDevice, fireEvent,
@@ -1050,7 +1075,7 @@
       return {
         apiBase: S.apiBase, mode: S.mode, aiChoice: S.aiChoice, token: !!S.token, sessionId: S.sessionId, tier: S.tier,
         serverMode: S.serverMode, aiEnabled: S.aiEnabled, aiReachable: S.aiReachable, sttEnabled: S.sttEnabled,
-        canLLM: canUseLLM(), hasResume: !!S.resume, paperCount: S.paper && S.paper.questions ? S.paper.questions.length : 0,
+        canLLM: canUseLLM(), canSTTServer: canUseSTTServer(), hasResume: !!S.resume, paperCount: S.paper && S.paper.questions ? S.paper.questions.length : 0,
         paperSource: S.paper ? S.paper.source : '', marksShown: S.marksShown, paperOpen: S.paperOpen,
         lastFallback: S.lastFallback, turnSeq: S.turnSeq, pendingTurn: S.pendingTurn,
         maskHits: S.lastMaskHits.length, resumeLen: S.resume ? S.resume.masked.length : 0,

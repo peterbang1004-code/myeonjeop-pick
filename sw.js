@@ -1,6 +1,6 @@
-/* 면접픽 웹 v1.5.0 — 앱 셸 Network-First 캐시 (서비스 워커) · v1.4.18 캐시 자동 정리 */
-const CACHE = 'myeonjeop-pick-web-v1.5.0';
-const OLD_CACHES = ['myeonjeop-pick-web-v1.4.18'];
+/* 면접픽 웹 v1.5.1 — 앱 셸 Network-First 캐시 (서비스 워커) · v1.5.0 캐시 자동 정리 */
+const CACHE = 'myeonjeop-pick-web-v1.5.1';
+const OLD_CACHES = ['myeonjeop-pick-web-v1.5.0', 'myeonjeop-pick-web-v1.4.18'];
 const CORE = [
   './', './index.html', './styles.css', './app.js', './v15.js',
   './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png',
@@ -17,8 +17,10 @@ function isNetworkFirst(req, url){
 }
 
 function netFetch(req){
-  /* HTTP 캐시(GitHub Pages max-age=600)까지 건너뛰고 항상 새 본을 받는다 */
-  try { return fetch(req, { cache: 'no-store' }); }
+  /* v1.5.1 — 종전의 ‘저장 안 함’ 캐시 옵션은 HTTP 캐시·ETag 조건부 요청(304)까지 버려서
+     앱을 열 때마다 app.js(645KB)·v15.js·CSS 수백 KB 를 매번 새로 받았다(모바일 체감 버퍼링).
+     cache:'no-cache' 는 서버에 항상 재검증하되 변함없으면 304(본문 0)로 끝나고, 배포 즉시 새 본을 받는다. */
+  try { return fetch(req, { cache: 'no-cache' }); }
   catch(e){ return fetch(req); }
 }
 
