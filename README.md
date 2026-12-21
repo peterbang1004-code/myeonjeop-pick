@@ -1,4 +1,15 @@
-# 면접픽 (MYEONJEOP PICK) — 독립 웹앱 v1.5.0
+# 면접픽 (MYEONJEOP PICK) — 독립 웹앱 v1.5.1
+
+### v1.5.1 (2026-12-21) — 삼성 인터넷 음성 인지·버퍼링 긴급 QA 개선 (이어 듣기 · 즉시 텍스트 입력 전환 · SR 활동 펄스 · 304 재검증 캐시)
+> 삼성 인터넷 PWA 실기기 피드백(“아직까지 버퍼링이 있고 말을 잘 못 알아듣는다. 계속적으로 인지가 안 된다”)에 대한 품질팀 진단·수정.
+- **음성 인지(삼성 인터넷)**: `continuous=true`여도 짧은 침묵·구절마다 onend 가 오는 삼성 인터넷 특성 때문에 1~2초 만에 답변이 끊겨 제출되던 문제 수정 — onend 가 와도 받은 말을 `srFinal` 로 보존하고 **새 인식기로 이어 듣기**(`SR_CONT_MAX_ENDS 12`), 완료는 침묵 **2.6초**(`SR_SAMSUNG_SILENCE_MS`) 뒤에만. `onsoundstart`/`onspeechstart` 로 마지막 음성 시각을 즉시 갱신.
+- **치명 오류 즉시 전환**: SpeechRecognition `network`·권한 오류 시 9초 무음 대기·자동 재청취 루프 대신 **즉시(≈5ms) 녹음 중단 → 입력칸 포커스 + 직접 입력 안내 + 🎤 원탭 재시도**(`STT_FAIL_LIMIT 2`).
+- **시각 피드백**: 안드로이드 SR 단독 모드에서도 `#srPulse`(소리/말소리 감지 펄스)와 “소리가 들어와요 / 말소리를 듣고 있어요” 자막 표시.
+- **버퍼링**: sw NETWORK_FIRST `cache:'no-cache'`(ETag 304 재검증 — 앱을 열 때마다 app.js 645KB·v15.js·CSS 를 새로 받던 것 제거) · 외부 폰트 CSS 비동기 로드(렌더 블로킹 제거) · 면접방 진입 인사 TTS 제거(말풍선만 → 질문 오디오 즉시 재생, 2.2초 대기 제거) · 질문 오디오 ended 즉시 SmartBarge 해제(질문 종료→녹음 시작 ≈215ms).
+- **서버 STT(Whisper) 배선**: Worker `/v1/stt/transcribe`(`STT_ENABLED=true` · OpenAI 키 연결 시) → `V15.canUseSTTServer/transcribeAudio` 자동 사용(녹음 MediaRecorder+음량 미터 → 전사 → 답변 제출). 미연결 시 규칙 엔진 100%.
+- `sw.js` 캐시 `myeonjeop-pick-web-v1.5.1`(v1.5.0 정리) · 헤더 배지 **v1.5.1** · `MO`/`V15`/Worker `VERSION 1.5.1` · `tests/verify_v151.py` **32/32 PASS** · `verify_v15.py` 161/161 PASS · `verify_web.py` 705+380 PASS 0 FAIL
+
+
 
 ### v1.5.0 (2026-12-21) — 생성형 LLM + 서버 AI 음성인식(Whisper급) + 이력서 맞춤 역량면접 + 고객/관리자 분리 (GATE 01 FAIL-SAFE · GATE 02 SECURITY & COST)
 > **배포 상태: 로컬 구현 완료 · 배포 대기** — OpenAI API 키·Cloudflare Workers/D1/KV 계정이 아직 연결되지 않았습니다. API 서버(`meta[name="pick-api-base"]`)가 비어 있으면 모든 v1.5 기능이 자동으로 **v1.4.18 규칙 엔진**으로 동작합니다(네트워크·키·비용 없이 100%).

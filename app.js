@@ -2101,6 +2101,14 @@ const SR_FRESH_RESTART = IS_SAMSUNG_BROWSER;
    SpeechRecognition 을 켜면 마이크 독점 충돌(no-speech · audio-capture · aborted)로 먹통이 된다.
    → MediaStreamTrack.stop() · AudioContext.close() 뒤 이 쿨다운이 지난 다음에 시작한다. */
 const SR_MIC_COOLDOWN_MS = IS_ANDROID ? 200 : 0;
+/* v1.5.1 — 삼성 인터넷(SpeechRecognition 이 짧은 침묵마다 onend 로 끊기는 기기) 보완 상수
+   · SR_SAMSUNG_SILENCE_MS: 엔진이 onend 로 끊겨도 바로 제출하지 않고, 마지막 말/소리 뒤 이만큼 조용하면 자동 마무리.
+   · SR_CONT_MAX_ENDS: 결과 없이 onend 만 반복될 때 계속 재시작하는 상한(무한 루프 방지).
+   · STT_FAIL_LIMIT: network·권한 등 치명 오류 연속 횟수 — 넘으면 자동 재청취를 멈추고 직접 입력으로 전환. */
+const SR_SAMSUNG_SILENCE_MS = 2600;
+const SR_CONT_MAX_ENDS = 12;
+const STT_FAIL_LIMIT = 2;
+let sttFailStreak = 0;
 
 let handsFree = true;
 try { if (LS.get(WEB_KEYS.hf) === '0') handsFree = false; } catch(e){}
@@ -4629,7 +4637,7 @@ const Rec = {
       /* SR 단독 모드(안드로이드 마이크 독점 회피)는 analyser 가 없으므로
          SpeechRecognition 결과가 들어올 때 _onSRResult 가 speechStarted·lastVoiceAt 를 갱신한다.
          마지막 인식 결과 뒤 1.2초(srSilenceMs) 동안 새 결과가 없으면 자동 완료 → 자동 제출. */
-      const lim = this.srOnly ? Object.assign({}, REC_LIMITS, { silenceMs: REC_LIMITS.srSilenceMs }) : REC_LIMITS;
+      const lim = this.srOnly ? Object.assign({}, REC_LIMITS, { silenceMs: SR_FRESH_RESTART ? SR_SAMSUNG_SILENCE_MS : REC_LIMITS.srSilenceMs }) : REC_LIMITS;
       const d = silenceDecision({ startedAt: this.startedAt, lastVoiceAt: this.lastVoiceAt, speechStarted: this.speechStarted }, now, lim);
       if (d) this.stop(d);
     } else if (this.mode === 'job'){
@@ -4687,7 +4695,7 @@ const Rec = {
     this.srInterim = mergeStreamText(interimParts);
     /* SR 단독 모드: analyser 없이도 침묵 감지가 확실히 돌도록
        srFinal / srInterim 이 들어오면 발화 시작·마지막 음성 시각을 갱신한다. */
-    if (gotText || this.srInterim || String(this.srFinal || '').trim()) this.markSpeechFromSR();
+    if (gotText || this.srInterim || String(this.srFinal || '').trim()){ this.markSpeechFromSR(); this.srContEnds = 0; sttFailStreak = 0; try { this.setPulse('speech'); } catch(e){} }
     this.applyTranscript();
     /* v1.4.2 — final 이면 즉시, interim 이면 250ms 안정화 뒤 즉시 명령 실행(1.2초 침묵 대기 없음) */
     this._checkRoomCmdFromSR(sawFinal);
@@ -4730,6 +4738,27 @@ const Rec = {
     this.speechStarted = true;
     this.lastVoiceAt = Date.now();
   },
+  /* v1.5.1 — SR 이벤트 기반 시각 피드백(SR 단독 모드): 별도 마이크(getUserMedia) 없이 소리/말소리 감지를 표시 */
+  srHeardSound(){
+    if (!this.active) return;
+    this.lastSoundAt = Date.now();
+    try { this.setPulse('sound'); } catch(e){}
+    const st = $('#liveText');
+    if (st && !String(this.srInterim || '').trim() && !String(this.srFinal || '').trim()) st.textContent = '소리가 들어와요… 말씀해 주세요';
+  },
+  srHeardSpeech(){
+    if (!this.active) return;
+    this.markSpeechFromSR();
+    this.srContEnds = 0;
+    try { this.setPulse('speech'); } catch(e){}
+    const st = $('#liveText');
+    if (st && !String(this.srInterim || '').trim() && !String(this.srFinal || '').trim()) st.textContent = '🎙️ 말소리를 듣고 있어요…';
+  },
+  setPulse(state){
+    const p = $('#srPulse'); if (!p) return;
+    p.hidden = !(this.active && this.srOnly && this.mode === 'answer');
+    p.dataset.state = (state === 'speech' || state === 'sound') ? state : 'idle';
+  },
   /* final 없이 interim 에만 남은 마지막 어절을 버리지 않고 확정 텍스트로 승격한다. */
   commitInterim(){
     const it = String(this.srInterim || '').trim();
@@ -4771,17 +4800,29 @@ const Rec = {
     const sr = new SpeechRec();
     sr.lang = langCode; sr.continuous = true; sr.interimResults = true; sr.maxAlternatives = SR_MAX_ALT;
     sr.onresult = ev => this._onSRResult(ev);
+    /* v1.5.1 — SR 단독 모드 시각 피드백: 인식기가 소리/말소리를 감지하는 즉시 표시하고 마지막 음성 시각을 갱신 */
+    sr.onsoundstart = () => { if (this.active && !this.stopping) this.srHeardSound(); };
+    sr.onspeechstart = () => { if (this.active && !this.stopping) this.srHeardSpeech(); };
+    sr.onsoundend = () => { if (this.active && !this.stopping) this.setPulse('idle'); };
+    sr.speechend = () => { if (this.active && !this.stopping) this.setPulse('idle'); };
     sr.onerror = ev => {
       const e = (ev && ev.error) || '';
       /* v1.4.11 — 소음·침묵으로 인식 세션이 스스로 끝나도(no-speech) 공백 없이 곧바로 재개한다 */
       if (e === 'no-speech'){ this.srLastNoSpeech = true; this.srNoSpeech = (this.srNoSpeech || 0) + 1; }
-      if (e === 'not-allowed' || e === 'service-not-allowed' || e === 'network') this.sttBroken = true;
       const keepNote = this.srOnly ? '직접 입력해도 좋아요.' : '녹음과 내 목소리 다시 듣기는 그대로 동작해요 — 직접 입력해도 좋아요.';
-      if (e === 'not-allowed' || e === 'service-not-allowed'){
-        showRecNote('음성 인식 권한이 없어요. 주소창의 자물쇠·마이크 아이콘에서 “허용”으로 바꿔 주세요 — ' + keepNote);
-      } else if (e === 'network'){
-        showRecNote(this.srOnly ? '실시간 자막 서버에 연결하지 못했어요(오프라인?). 인터넷 연결을 확인하거나 직접 입력해도 좋아요.' : '실시간 자막 서버에 연결하지 못했어요(오프라인?). 녹음·다시 듣기는 그대로 동작해요 — 직접 입력해도 좋아요.');
-      } else if (e === 'aborted' || e === 'audio-capture'){
+      if (e === 'not-allowed' || e === 'service-not-allowed' || e === 'network'){
+        this.sttBroken = true;
+        if (e === 'not-allowed' || e === 'service-not-allowed'){
+          showRecNote('음성 인식 권한이 없어요. 주소창의 자물쇠·마이크 아이콘에서 “허용”으로 바꿔 주세요 — ' + keepNote);
+        } else {
+          showRecNote(this.srOnly ? '음성 인식 서버에 연결하지 못했어요(오프라인?). 아래 입력칸에 직접 입력하거나 🎤를 다시 눌러 주세요.' : '실시간 자막 서버에 연결하지 못했어요(오프라인?). 녹음·다시 듣기는 그대로 동작해요 — 직접 입력해도 좋아요.');
+        }
+        /* v1.5.1 — 더 이상 소리도 못 듣는 상태로 noSpeechMs(9초)를 버리지 않는다.
+           즉시 녹음을 멈추고 텍스트 입력·원탭 재시도로 전환한다(계속 인지 안 되는 재청취 루프 방지). */
+        if (this.active && !this.stopping){ try { this._sttFatal = e; this.stop('sttbroken'); } catch(err){} }
+        return;
+      }
+      if (e === 'aborted' || e === 'audio-capture'){
         /* 다른 인식기와 겹치거나 마이크가 잠시 점유됐을 때 — 300ms 뒤 1~2회 다시 시작 */
         if (this.active && !this.stopping && !this.sttBroken){
           this.srAborts += 1;
@@ -4795,6 +4836,21 @@ const Rec = {
     };
     sr.onend = () => {
       if (!this.active || this.stopping || this.sttBroken || !this.sr) return;
+      /* v1.5.1 — 삼성 인터넷은 continuous=true 여도 말을 잠깐 쉬거나 구절이 끝나면 onend 가 온다.
+         기존에는 이 순간 즉시 제출해서 “1~2초 만에 끊기고 말을 잘 못 알아듣는” 답변이 됐다.
+         → 지금까지 받은 말은 srFinal 로 보존하고 인식기를 새로 켜 이어 듣는다(완료는 침묵 타이머가 판단). */
+      if (this.srOnly && SR_FRESH_RESTART && (this.speechStarted || this.srFinal || this.srInterim)){
+        this.srContEnds = (this.srContEnds || 0) + 1;
+        if (this.srContEnds <= SR_CONT_MAX_ENDS){
+          try { this.commitInterim(); } catch(e){}
+          this.srNextIdx = 0;
+          this.srLastNoSpeech = false;
+          this.lastVoiceAt = Date.now(); /* 엔진이 끊긴 시각부터 침묵 타이머를 다시 센다 */
+          try { this.setPulse('idle'); } catch(e){}
+          this._scheduleSrRestart(REC_SR_RESUME_MS);
+          return;
+        }
+      }
       /* SR 단독 모드: 인식이 스스로 끝나면 말을 마친 것으로 보고 자동 완료
          (안드로이드 Chrome은 침묵하면 onend 가 오고, 그때까지 받은 글로 마무리한다.
           final 없이 interim 만 남은 채 onend 가 와도 버리지 않고 승격해 자동 제출한다) */
@@ -4823,7 +4879,13 @@ const Rec = {
     /* 직무 입력은 오디오 저장이 필요 없으므로 SpeechRecognition 단독 실행(getUserMedia 사용 안 함).
        안드로이드 답변 입력은 getUserMedia 와 SpeechRecognition 의 마이크 독점 충돌을 피하려
        SpeechRecognition 단독(실시간 글 변환 우선) 모드로 실행한다. */
-    const srOnly = (wantMode === 'job') ? !!SpeechRec : (wantMode === 'answer' && SR_ONLY_ANDROID);
+    /* v1.5.1 — 서버 STT(OpenAI Whisper · Cloudflare Worker /v1/stt/transcribe)가 켜져 있으면
+       브라우저 SpeechRecognition 대신 녹음(MediaRecorder·음량 미터) → 서버 변환으로 동작한다.
+       (서버 미연결·규칙 엔진 모드에서는 기존과 100% 동일하게 동작) */
+    let serverStt = false;
+    try { serverStt = !!(wantMode === 'answer' && REC_SUPPORTED && window.V15 && typeof V15.canUseSTTServer === 'function' && V15.canUseSTTServer()); } catch(e){}
+    this.serverStt = serverStt;
+    const srOnly = serverStt ? false : ((wantMode === 'job') ? !!SpeechRec : (wantMode === 'answer' && SR_ONLY_ANDROID));
     if (wantMode === 'job' && !SpeechRec){
       const why = NO_SPEECH_ROBOT_MSG;
       showRecNote(why, 'alert'); toast(why);
@@ -4921,6 +4983,7 @@ const Rec = {
     }
     /* SpeechRecognition — 실시간 자막 (SR 단독 모드에서는 이것만 켠다) */
     this.srFinal = ''; this.srInterim = ''; this.srNextIdx = 0; this.srErrors = 0; this.srAborts = 0; this.srNoSpeech = 0; this.srLastNoSpeech = false; this.sttBroken = false;
+    this.srContEnds = 0; this._sttFatal = ''; this._sttBlob = null; this.lastSoundAt = 0;
     this.srAltFinal = ''; this.srAltInterim = '';
     clearTimeout(this.srRetryTimer); this.srRetryTimer = null;
     this.baseText = this.mode === 'answer' && $('#ansInput') ? $('#ansInput').value.trim() : '';
@@ -4934,7 +4997,7 @@ const Rec = {
       const taSeed = $('#ansInput'); if (taSeed) taSeed.value = this.baseText;
       try { updateCount(); } catch(e){}
     }
-    if (SpeechRec){
+    if (SpeechRec && !this.serverStt){
       try {
         const langCode = (this.mode === 'job' ? interviewLang : ai.lang) === 'en' ? 'en-US' : 'ko-KR';
         this.srLang = langCode;
@@ -4945,7 +5008,7 @@ const Rec = {
           this.bargeHandoffMs = Date.now() - SmartBarge.fireAt;
         }
       } catch(e){ this.sr = null; }
-    } else {
+    } else if (!this.serverStt){
       showRecNote(NO_SPEECH_MSG, 'alert');
     }
 
@@ -5021,6 +5084,7 @@ const Rec = {
             this.lastUrl = URL.createObjectURL(blob);
             this.lastSec = Math.max(1, Math.round(durMs / 1000));
             this.fresh = true;
+            if (this.serverStt) this._sttBlob = blob;
           }
         }
       } catch(e){}
@@ -5033,6 +5097,33 @@ const Rec = {
     clearTimeout(this.srRetryTimer); this.srRetryTimer = null;
     this.setUI(false);
     syncRobotListen();
+    /* v1.5.1 — 서버 STT(Whisper) 모드: 녹음한 답변 오디오를 서버로 보내 글로 변환한 뒤 제출 흐름으로 */
+    if (this.mode === 'answer' && this.serverStt && this._sttBlob && reason !== 'cancel'){
+      const blob = this._sttBlob; this._sttBlob = null;
+      const stopReason = reason;
+      try { Flow._clear(); } catch(e){}
+      Flow.state = 'coaching';
+      setFlowStrip('coaching', '☁️ 음성을 글로 옮기고 있어요…');
+      let pr = null;
+      try { pr = window.V15.transcribeAudio(blob, durMs / 1000, ai.lang); } catch(e){ pr = null; }
+      Promise.resolve(pr || { ok: false }).then(r => {
+        if (r && r.ok && r.data && r.data.text){
+          const ta = $('#ansInput');
+          if (ta){ const prev = String(ta.value || '').trim(); ta.value = (prev ? prev + ' ' : '') + String(r.data.text).trim(); }
+          try { updateCount(); } catch(e){}
+          sttFailStreak = 0;
+          onAnswerRecordingDone({ reason: stopReason, durMs, viaServerStt: true });
+        } else {
+          sttFailStreak += 1;
+          showRecNote('서버 음성인식으로 옮기지 못했어요 — 아래 입력칸에 직접 입력하거나 🎤를 다시 눌러 주세요.', 'alert');
+          Flow.state = 'idle';
+          setFlowStrip('idle', '✍️ 직접 입력으로 전환 — 입력칸에 답을 적고 [답변 제출]을 눌러 주세요');
+          setRobotMood('idle');
+          try { $('#ansInput').focus({ preventScroll: true }); } catch(e){}
+        }
+      });
+      return;
+    }
     if (this.mode === 'answer') onAnswerRecordingDone({ reason, durMs });
     else onJobDictationDone({ reason });
   },
@@ -5052,6 +5143,8 @@ const Rec = {
       const rs = $('#recStatus'); if (rs) rs.hidden = true;
       const timer = $('#recTimer'); if (timer){ timer.hidden = !recording; if (recording) timer.textContent = '● 0:00'; }
       const lv = $('#micLevel'); if (lv){ lv.hidden = !recording || !!this.srOnly; if (recording) lv.style.setProperty('--lv', '0'); }
+      /* v1.5.1 — SR 단독 모드(안드로이드·삼성 인터넷)에서는 음량 미터 대신 SR 활동 펄스(#srPulse)를 보여준다 */
+      try { this.setPulse('idle'); } catch(e){}
       micArmed = recording;
     } else {
       const btn = $('#btnJobMic'); if (btn) btn.setAttribute('aria-pressed', String(recording));
@@ -5284,6 +5377,22 @@ function onAnswerRecordingDone(res){
   const ta = $('#ansInput');
   const text = ta ? ta.value.trim() : '';
   if (res.reason === 'cancel'){ if (Rec._roomCmd) Rec._roomCmd = null; return; }
+  /* v1.5.1 — 음성인식 서버 연결 실패(network)·권한 차단 등 치명 오류:
+     9초 무음 대기·자동 재청취 루프 대신 즉시 직접 입력으로 전환한다(원탭 재시도는 🎤). */
+  if (res.reason === 'sttbroken'){
+    sttFailStreak = (sttFailStreak || 0) + 1;
+    const en = ai.lang === 'en';
+    let msg = en ? 'Voice recognition is not connecting. Type your answer below, or tap 🎤 to try again.'
+      : '음성인식이 연결되지 않았어요. 아래 입력칸에 직접 입력하시거나, 🎤를 다시 누르면 다시 시도해요.';
+    if ((sttFailStreak || 0) >= STT_FAIL_LIMIT) msg = en ? 'Voice recognition keeps failing to connect. Typing is faster now — or try Chrome.' : '음성인식 연결이 계속 어려워요. 지금은 직접 입력이 더 빨라요 — Chrome 브라우저에서 열면 인식이 더 안정적이에요.';
+    showRecNote(msg, 'alert');
+    try { toast('✍️ ' + (en ? 'Switch to typing.' : '직접 입력으로 전환했어요.')); } catch(e){}
+    Flow._clear(); Flow.state = 'idle';
+    setFlowStrip('idle', '✍️ ' + msg);
+    setRobotMood('idle');
+    try { if (ta){ ta.focus({ preventScroll: true }); ta.scrollIntoView({ behavior: 'smooth', block: 'center' }); } } catch(e){}
+    return;
+  }
   /* v1.4.1 — 답변으로 제출하기 전에 실시간 음성 명령을 최우선 인터셉트 (final·승격 텍스트 포함) */
   if (res.reason === 'roomcmd'){
     const rc = Rec._roomCmd || parseRoomVoiceCommand(text);
@@ -6012,7 +6121,9 @@ function doRobotStart(cmd){
   ai._pendingSetup = { company: cmd.company || '', maxQuestions: cmd.count || 6 };
   const label = [cmd.company, job].filter(Boolean).join(' ');
   const langTxt = lang === 'en' ? ' 영어' : '';
-  Robot.say(`좋아요, ${label || '면접'}${langTxt} 면접${cmd.count ? ' ' + cmd.count + '문항 집중' : ''}으로 바로 들어갈게요!`, { speak: !!robotVoiceTurn, ms: 6000 });
+  /* v1.5.1 — 인사 TTS 는 말풍선으로만: 종전에는 인사 TTS 를 먼저 말하고 최대 2.2초 뒤 잘라낸 뒤 질문 음성을 틀어
+     “시작하자마자 1~2초 멈칫하는 버퍼링”이 생겼다. 방으로 바로 들어가 질문 음성을 즉시 재생한다. */
+  Robot.say(`좋아요, ${label || '면접'}${langTxt} 면접${cmd.count ? ' ' + cmd.count + '문항 집중' : ''}으로 바로 들어갈게요!`, { speak: false, ms: 6000 });
   startInterview();
 }
 
@@ -6173,7 +6284,12 @@ function initWeb(){
   if (swHF2) swHF2.addEventListener('change', e => setHandsFree(e.target.checked));
   const qAudio = $('#qAudio');
   if (qAudio){
-    qAudio.addEventListener('ended', () => { try { if (typeof SmartBarge !== 'undefined') SmartBarge.onMediaEnd(); } catch(e){} setRobotMood(Rec.active ? 'answering' : 'idle'); Flow.onQuestionAudioEnd(); });
+    qAudio.addEventListener('ended', () => {
+      /* v1.5.1 — 질문 오디오가 끝난 순간 감시 스트림(getUserMedia)을 바로 놓아 쿨다운을 앞당기고
+         SpeechRecognition 전환을 빠르게 한다(끝난 뒤 첫 음절을 놓치지 않도록) */
+      try { if (typeof SmartBarge !== 'undefined'){ SmartBarge.disarm(); SmartBarge.onMediaEnd(); } } catch(e){}
+      setRobotMood(Rec.active ? 'answering' : 'idle'); Flow.onQuestionAudioEnd();
+    });
     qAudio.addEventListener('play', () => { if (!Rec.active) setRobotMood('speaking'); syncRobotListen(); try { if (typeof SmartBarge !== 'undefined') SmartBarge.onMediaStart(); } catch(e){} });
     qAudio.addEventListener('pause', () => { try { if (typeof SmartBarge !== 'undefined') SmartBarge.onMediaEnd(); } catch(e){} if (!Rec.active && !(robotListenOn && robotCanListen())) setRobotMood('idle'); syncRobotListen(); });
   }
@@ -6288,7 +6404,8 @@ function initWeb(){
   } catch(e){}
   /* 진단·테스트용 훅 */
   window.MO = {
-    version: '1.5.0',
+    version: '1.5.1',
+    SR_SAMSUNG_SILENCE_MS, SR_CONT_MAX_ENDS, STT_FAIL_LIMIT,
     parseRobotCommand, silenceDecision, handleRobotChip, robotHear, toggleAnswerAudio, setAssistantChar,
     dynamicJobFromText, isBareInterviewStart, extractJobFromText,
     ttsMaxMs, shortVoiceLine, coachVoiceLine, REC_LIMITS, FLOW_DELAYS, ROOM_CMD_STABILIZE_MS, REC_SR_RESTART_MS, REC_SR_RESUME_MS,
@@ -6326,6 +6443,9 @@ function initWeb(){
         flow: Flow.state, flowPaused: Flow.paused,
         recActive: Rec.active, recStarting: Rec.starting, hasAudio: !!Rec.lastUrl, recSupported: REC_SUPPORTED,
         recSrOnly: !!Rec.srOnly, recHasStream: !!Rec.stream, recHasAnalyser: !!Rec.analyser, isAndroid: IS_ANDROID,
+        recServerStt: !!Rec.serverStt, recContEnds: Rec.srContEnds || 0, recSttBroken: !!Rec.sttBroken, sttFailStreak,
+        srPulseShown: !!(document.getElementById('srPulse') && !document.getElementById('srPulse').hidden),
+        srPulseState: (function(){ const e = document.getElementById('srPulse'); return (e && e.dataset) ? (e.dataset.state || '') : ''; })(),
         robotListenRunning: robotSRRunning, robotOneShot: robotOneShotActive,
         srSilenceMs: REC_LIMITS.srSilenceMs, srNoSpeech: Rec.srNoSpeech || 0,
         speechRec: !!SpeechRec, ttsSupported: TTS_SUPPORTED, view: $('#aiRoom').hidden === false ? 'room' : ($('#aiReport').hidden === false ? 'report' : ($('#aiAnalyzing').hidden === false ? 'analyzing' : (($('#aiResumeCoach') && !$('#aiResumeCoach').hidden) ? 'resumeCoach' : 'home'))),

@@ -18,8 +18,10 @@
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Black+Han+Sans&family=Barlow+Condensed:wght@500;600;700;800&display=swap">
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
+<!-- v1.5.1 — 외부 폰트 CSS 는 렌더를 막지 않게 비동기로 불러온다(모바일 첫 화면 버퍼링 감소) -->
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Black+Han+Sans&family=Barlow+Condensed:wght@500;600;700;800&display=swap" media="print" onload="this.media='all'">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" media="print" onload="this.media='all'">
+<noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Black+Han+Sans&family=Barlow+Condensed:wght@500;600;700;800&display=swap"><link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css"></noscript>
 <link rel="stylesheet" href="styles.css">
 <!-- v1.5 보안 API 서버(Cloudflare Worker) 주소. 비어 있으면 v1.4.18 규칙 엔진으로 100% 동작합니다. 예: https://myeonjeop-pick-api.<subdomain>.workers.dev -->
 <meta name="pick-api-base" content="">
@@ -30,7 +32,7 @@
   <div class="topbar-in">
     <div class="brand">
       <div class="wordmark"><span class="wm-mascot" aria-hidden="true"><img src="assets/pickmon.png" alt="" draggable="false"></span>면접픽<span class="on">PICK</span></div>
-      <div class="tagline">당신의 면접을 켜다 <span class="ver-badge" id="verBadge" title="앱 버전" aria-label="앱 버전 v1.5.0">v1.5.0</span></div>
+      <div class="tagline">당신의 면접을 켜다 <span class="ver-badge" id="verBadge" title="앱 버전" aria-label="앱 버전 v1.5.1">v1.5.1</span></div>
     </div>
     <div class="dial" id="dial" aria-hidden="true">
       <span class="dial-lamp"></span>
@@ -278,7 +280,7 @@
         </button>
         <p class="rec-status" id="recStatus" hidden aria-live="polite">🎙️ 듣는 중…</p>
         <div class="live-caption" id="liveCaption" hidden aria-live="polite">
-          <span class="lc-dot" aria-hidden="true"></span><span id="liveText"></span>
+          <span class="lc-dot" aria-hidden="true"></span><span class="sr-pulse" id="srPulse" hidden aria-hidden="true"><i></i><i></i><i></i></span><span id="liveText"></span>
         </div>
         <div class="voice-how" id="voiceHow" hidden>
           <b>녹음이 이렇게 진행돼요</b>
