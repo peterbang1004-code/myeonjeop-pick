@@ -348,14 +348,19 @@ $('#aiJob').addEventListener('input', () => {
 });
 
 function showAIView(name){
-  const map = { home:'#aiHome', room:'#aiRoom', analyzing:'#aiAnalyzing', report:'#aiReport' };
-  Object.keys(map).forEach(k => { $(map[k]).hidden = (k !== name); });
+  const map = { home:'#aiHome', room:'#aiRoom', analyzing:'#aiAnalyzing', report:'#aiReport', resumeCoach:'#aiResumeCoach' };
+  Object.keys(map).forEach(k => { const el = $(map[k]); if (el) el.hidden = (k !== name); });
   document.body.classList.toggle('in-room', name === 'room');
   try { if (typeof onAIViewChange === 'function') onAIViewChange(name); } catch(e){}
   window.scrollTo(0, 0);
 }
 
 function mainQ(persona, stage, job){
+  if (ai.mode === 'resume'){
+    const arr = ai.resumeQueue || [];
+    const it = arr[Math.min(stage, Math.max(0, arr.length - 1))];
+    return it ? it.question : '';
+  }
   if (ai.mode === 'exec'){
     const arr = ai.execQueue || [];
     const it = arr[Math.min(stage, Math.max(0, arr.length - 1))];
@@ -402,6 +407,20 @@ function roomHeader(){
     const cbBtn = $('#btnCompanyBrief'); if (cbBtn) cbBtn.textContent = '🏢 ' + (ai.company || '기업') + ' 브리핑';
     return;
   }
+  /* v1.5 — 이력서 맞춤 역량면접 방 (📄 내 이력서 맞춤 · 밴드 · 문항 x/n · 꼬리질문 1/2) */
+  if (ai.mode === 'resume'){
+    const rq = ai.resumeQueue || []; const n = Math.max(1, rq.length); const idx = Math.min(n, ai.stage + 1); const en = ai.lang === 'en';
+    const paper = ai.resumePaper || {}; const band = paper.seniority_band || '경력직';
+    const exBarR = $('#execRoomBar'); if (exBarR) exBarR.hidden = true;
+    $('#roomPersona').textContent = (en ? '📄 My resume · tailored interviewer' : '📄 내 이력서 맞춤 면접관') + ' · ' + (en ? 'Tailored' : band) + ' · ' + VOICE_LABEL[voiceGender] + (en ? ' · 🇺🇸 English' : ' 목소리');
+    $('#roomJob').textContent = '📄 ' + (en ? 'Resume-tailored' : '내 이력서 맞춤') + ' · ' + band + (paper.target_role ? ' · ' + paper.target_role : '') + ' · ' + (en ? 'Draft practice' : '이력서 기반');
+    $('#roomStep').textContent = '문항 ' + idx + ' / ' + n;
+    const tailEl = $('#roomTail'); if (tailEl) tailEl.hidden = !ai.inTail;
+    const bar = $('#roomBar');
+    if (bar && bar.children.length !== n) bar.innerHTML = Array.from({ length: n }, () => '<span></span>').join('');
+    $$('#roomBar span').forEach((s, i) => { s.className = i < ai.answers.length ? 'done' : (i === ai.stage && ai.phase === 'answering' ? 'now' : (i === ai.stage ? 'done' : '')); });
+    return;
+  }
   const exBar = $('#execRoomBar'); if (exBar) exBar.hidden = true;
   const p = PERSONAS[ai.persona];
   $('#roomPersona').textContent = 'AI 면접관 · ' + p.short + (ai.lang === 'en' ? ' · 🇺🇸 영어 면접' : '') + ' · ' + VOICE_LABEL[voiceGender] + ' 목소리';
@@ -425,7 +444,7 @@ function addMessage(who, text, isTail){
   const chat = $('#chatLog');
   const wrap = document.createElement('div');
   wrap.className = 'msg ' + (who === 'me' ? 'me' : 'ai');
-  const whoLabel = (who === 'me' ? '나' : (ai.mode === 'exec' ? (ai.lang === 'en' ? 'AI interviewer · Peter Bang Executive Guide' : 'AI 임원 면접관 · Peter Bang Executive Guide') : ('AI 면접관 · ' + PERSONAS[ai.persona].short))) + (isTail ? ' · 꼬리질문' : '');
+  const whoLabel = (who === 'me' ? '나' : (ai.mode === 'exec' ? (ai.lang === 'en' ? 'AI interviewer · Peter Bang Executive Guide' : 'AI 임원 면접관 · Peter Bang Executive Guide') : (ai.mode === 'resume' ? (ai.lang === 'en' ? '📄 Resume-tailored interviewer' : '📄 내 이력서 맞춤 면접관') : ('AI 면접관 · ' + PERSONAS[ai.persona].short)))) + (isTail ? ' · 꼬리질문' : '');
   wrap.innerHTML = `<div class="msg-who">${esc(whoLabel)}</div><div class="bubble">${esc(text)}</div>`;
   if (who === 'ai' && !isTail && ai.mode === 'exec' && ai.execQueue && ai.execQueue[ai.stage]){
     wrap.insertAdjacentHTML('beforeend', execRubricHTML(ai.execQueue[ai.stage], ai.stage));
@@ -548,6 +567,7 @@ function submitAnswer(){
   const rec = { stage: ai.stage, kind: isTail ? 'tail' : 'main', q: qText, a: val, audioUrl: takeAnswerAudioUrl(), audioSec: takeAnswerAudioSec() };
   if (isTail) rec.tailKey = ai.pendingTail.key;
   if (ai.mode === 'exec' && ai.execQueue) rec.execItem = ai.execQueue[ai.stage] || null;
+  if (ai.mode === 'resume') rec.resumeItem = (ai.resumeQueue || [])[ai.stage] || null;
   ai.answers.push(rec);
   addMessage('me', val, false);
   ta.value = ''; updateCount();
@@ -555,7 +575,24 @@ function submitAnswer(){
   /* 다음에 이어질 질문 예약: 꼬리질문 → 다음 기본질문 → 리포트 (설정된 문항 수 반영) */
   const maxQ = Math.max(1, ai.maxQuestions || 6);
   let next;
-  if (ai.mode === 'exec'){
+  if (ai.mode === 'resume'){
+    /* v1.5 — 사전 생성 꼬리질문(런타임 LLM 0) · 문항당 최대 2회 꼬리질문 */
+    const rq = ai.resumeQueue || [];
+    ai.resumeFU = ai.resumeFU || {};
+    const fuN = ai.resumeFU[ai.stage] || 0;
+    const item = rq[ai.stage] || null;
+    let pick = null;
+    try { pick = (typeof window !== 'undefined' && window.V15 && V15.pickFollowUp) ? V15.pickFollowUp(item, val, fuN) : null; } catch(e){ pick = null; }
+    if (pick && fuN < 2){
+      ai.pendingTail = { key: pick.trigger || 'always', text: pick.probe, guideRef: pick.guide_ref || (item && item.guide_ref) || '' };
+      ai.resumeFU[ai.stage] = fuN + 1;
+      next = { kind:'tail' };
+    } else if (ai.stage + 1 < rq.length){
+      next = { kind:'main' };
+    } else {
+      next = { kind:'report' };
+    }
+  } else if (ai.mode === 'exec'){
     const ex = ai.execQueue || [];
     next = (ai.stage + 1 < ex.length) ? { kind:'main' } : { kind:'report' };
   } else if (!isTail){
@@ -593,12 +630,14 @@ function submitAnswer(){
     roomHeader();
     setTimeout(() => { card.scrollIntoView({ behavior:'smooth', block:'start' }); }, 30);
     onCoachShown(rec, next);
+    try { if (typeof window !== 'undefined' && window.V15 && V15.onCoachRendered) V15.onCoachRendered(rec, card, next); } catch(e){}
   }, FLOW_DELAYS.coachMs);
 }
 
 function goNext(){
   TTS.cancel(); Flow._clear();
   stopModelAudio();
+  try { if (typeof window !== 'undefined' && window.V15 && V15.onAdvance) V15.onAdvance(); } catch(e){}
   ai.preview = false;
   const cards = $$('#chatLog .coach');
   const cur = cards[cards.length - 1];
@@ -615,20 +654,20 @@ function goNext(){
   ai.busy = false;
   if (next.kind === 'tail'){
     ai.inTail = true;
-    setQuestionAudio(questionAudioSrc('tail', ai.pendingTail.key));
+    if (ai.mode === 'resume') setQuestionAudio(''); else setQuestionAudio(questionAudioSrc('tail', ai.pendingTail.key));
     roomHeader();
     addMessage('ai', ai.pendingTail.text, true);
-    playQuestionAudio();
+    if (ai.mode !== 'resume') playQuestionAudio();
     backToAnswering();
     Flow.onQuestionShown();
   } else if (next.kind === 'main'){
     ai.stage += 1;
     ai.inTail = false;
     ai.currentMain = mainQ(ai.persona, ai.stage, ai.job);
-    if (ai.mode === 'exec') setQuestionAudio(''); else setQuestionAudio(questionAudioSrc('main'));
+    if (ai.mode === 'exec' || ai.mode === 'resume') setQuestionAudio(''); else setQuestionAudio(questionAudioSrc('main'));
     roomHeader();
     addMessage('ai', ai.currentMain, false);
-    if (ai.mode !== 'exec') playQuestionAudio();
+    if (ai.mode !== 'exec' && ai.mode !== 'resume') playQuestionAudio();
     backToAnswering();
     Flow.onQuestionShown();
   } else {
@@ -648,7 +687,7 @@ function renderCoach(rec, next){
     : next.kind === 'main' ? '다음 질문으로'
     : (ai.mode === 'exec' ? '임원 면접 리포트 보기' : '면접 결과 리포트 보기');
   const noteTxt = (ai.lang === 'en' ? '남성 임원 목소리 · 직무명은 ‘this role’로 읽어요' : '남성 임원 목소리 · 직무명은 ‘지원하신 직무’로 읽어요');
-  const modelHasAudio = ai.mode !== 'exec' && !(rec.kind === 'tail' && rec.tailKey === 'snip');
+  const modelHasAudio = ai.mode !== 'exec' && ai.mode !== 'resume' && !(rec.kind === 'tail' && rec.tailKey === 'snip');
   const modelAudioBlock = modelHasAudio
     ? `<button type="button" class="btn btn-ghost btn-block btn-sm model-audio-btn" data-model-audio aria-pressed="false">
           <span class="ma-ico" aria-hidden="true">🔊</span><span class="ma-label">모범답안 음성 듣기</span>
@@ -656,7 +695,9 @@ function renderCoach(rec, next){
         <p class="model-audio-note">${noteTxt}</p>`
     : (ai.mode === 'exec'
         ? `<p class="model-audio-note">${ai.lang === 'en' ? 'Peter Bang guide examples are shown as text.' : 'Peter Bang 가이드 예시는 글로 확인해요.'}</p>`
-        : `<p class="model-audio-note">이 꼬리질문은 앞선 문장을 인용해 만든 모범답안이라 음성 대신 글로 확인해요.</p>`);
+        : (ai.mode === 'resume'
+          ? `<p class="model-audio-note">이력서 맞춤 문항은 모범답안 대신 맞춤 코칭으로 확인해요.</p>`
+          : `<p class="model-audio-note">이 꼬리질문은 앞선 문장을 인용해 만든 모범답안이라 음성 대신 글로 확인해요.</p>`));
   const sec = document.createElement('section');
   sec.className = 'coach';
   sec.dataset.open = 'true';
@@ -1036,7 +1077,7 @@ function buildCoach(rec){
     grade: coachGrade(score),
     good: good.slice(0, 2),
     fix: fix.slice(0, 2),
-    model: modelFor(rec, x)
+    model: (ai.mode === 'resume') ? '이력서에 적힌 경험을 상황→행동→결과 순서와 숫자로 더 구체화해 말해 보세요.' : modelFor(rec, x)
   };
 }
 
@@ -1124,13 +1165,14 @@ function buildReport(setup){
 
   const order = Object.keys(subs).sort((a, b) => subs[b] - subs[a]);
   const top = order[0], weak = order[order.length - 1];
-  const summary = (execMode ? (en ? 'Executive interview · ' : '임원·경력직 면접 · ') : '') + (en ? '영어 면접 · ' : '') + (ai.company ? ai.company + ' ' : '') + setup.job + ' 면접 기준으로 ' + SUB_SUBJ[top] + ' 가장 강하고, ' + SUB_OBJ[weak] + ' 보완하면 준비도가 한 단계 올라갑니다.';
+  const summary = (execMode ? (en ? 'Executive interview · ' : '임원·경력직 면접 · ') : (ai.mode === 'resume' ? '이력서 맞춤 면접 · ' : '')) + (en ? '영어 면접 · ' : '') + (ai.company ? ai.company + ' ' : '') + setup.job + ' 면접 기준으로 ' + SUB_SUBJ[top] + ' 가장 강하고, ' + SUB_OBJ[weak] + ' 보완하면 준비도가 한 단계 올라갑니다.';
   const grade = total >= 85 ? '매우 좋음' : total >= 70 ? '좋음' : total >= 55 ? '보완 필요' : '기초 다지기';
 
   return {
     persona: setup.persona, job: setup.job, bg: setup.bg || '', lang: setup.lang || 'ko',
     company: ai.company || '', maxQuestions: ai.maxQuestions || 6,
-    mode: execMode ? 'exec' : 'standard', execSet: ai.execSet || '',
+    mode: execMode ? 'exec' : (ai.mode === 'resume' ? 'resume' : 'standard'), execSet: ai.execSet || '',
+    resume_band: ai.mode === 'resume' && ai.resumePaper ? (ai.resumePaper.seniority_band || '') : '',
     date: todayLabel(), total, grade, summary, subs,
     strengths: strengths.slice(0, 3), gaps: gaps.slice(0, 3),
     matchIds: matchInterviewers(setup.job),
@@ -1158,7 +1200,7 @@ function renderReport(rep){
   const C = 2 * Math.PI * 54;
   const offset = C * (1 - rep.total / 100);
   const qa = rep.qa || [];
-  const pName = rep.mode === 'exec' ? 'Peter Bang Executive Guide · 임원 면접관' : (PERSONAS[rep.persona] ? PERSONAS[rep.persona].name : 'AI 면접관');
+  const pName = rep.mode === 'exec' ? 'Peter Bang Executive Guide · 임원 면접관' : (rep.mode === 'resume' ? '📄 내 이력서 맞춤 면접관 · Peter Bang Executive Guide' : (PERSONAS[rep.persona] ? PERSONAS[rep.persona].name : 'AI 면접관'));
 
   $('#reportWrap').innerHTML = `
     <div class="report-head">
@@ -3640,8 +3682,21 @@ const ROBOT_JOB_MAP = [
   [/글로벌|해외\s*영업|global/, '글로벌·해외영업', 'Global Business'],
   [/고객\s*성공|\bcs\b|customer success/, '고객성공·CS', 'Customer Success'],
   [/서비스\s*기획|기획|프로덕트|product|\bpm\b|\bpo\b|planner/, '서비스기획(PM·PO)', 'Service Planner (PM/PO)'],
-  [/회계|재무|finance|account/, '회계·재무', 'Finance & Accounting'],
+  [/세무|tax/, '세무·회계', 'Tax & Accounting'],
+  [/회계|재무|finance|accounting|account/, '회계·재무', 'Finance & Accounting'],
   [/총무|법무|legal/, '총무·법무', 'General Affairs & Legal'],
+  [/개발|developer|engineer|엔지니어|프로그래머|코딩|software/, '소프트웨어 개발', 'Software Development'],
+  [/생산|품질|quality/, '생산·품질', 'Production & Quality'],
+  [/구매|물류|유통|logistics|scm/, '구매·물류·유통', 'Purchasing & Logistics'],
+  [/연구|research|\br&d\b/, '연구·R&D', 'Research & Development'],
+  [/분석|analytics|애널리스트/, '데이터 분석', 'Data Analyst'],
+  [/투자|\bib\b|증권|investment/, '투자·IB', 'Investment & IB'],
+  [/보안|security|정보보호/, '정보보안', 'Information Security'],
+  [/노무|인사\s*노무/, '노무·HR', 'Labor & HR'],
+  [/교육|교사|강사|teacher|training/, '교육·강사', 'Education & Training'],
+  [/간호|의료|병원|clinical|nurse/, '의료·간호', 'Healthcare & Nursing'],
+  [/건설|건축|토목|architecture|construction|civil/, '건설·건축', 'Construction & Architecture'],
+  [/비서|secretary/, '비서·총무', 'Executive Assistant'],
   [/경영\s*지원|경영|운영|operations/, '경영지원', 'Business Operations'],
   [/콘텐츠|content/, '콘텐츠 기획', 'Content Planner'],
   [/\bpd\b|영상|video|producer/, 'PD·영상', 'Producer / Video'],
@@ -3652,6 +3707,49 @@ const ROBOT_JOB_MAP = [
   [/인턴|intern/, '인턴', 'Intern'],
   [/신입|공채|new\s*grad/, '신입 공채', 'New Grad']
 ];
+/* v1.5 — 매핑에 없는 "XX 면접" 도 동적 직무(XX)로 바로 시작하기 위한 보조 파서.
+   · 직무·면접 단어가 아닌 잡음(시작·준비·해줘·오늘·영어·신입 등)과 알려진 회사명은 직무명에서 뺀다.
+   · "회계 면접"처럼 ROBOT_JOB_MAP 에 있는 직무는 그 매핑을 우선한다. */
+const DYN_JOB_STOP = /^(신입|경력|경력직|경력자|임원|주니어|인턴|공채|대기업|중견기업|스타트업|외국계|공공기관|공기업|빅테크|네카라쿠베|플랫폼|글로벌|해외|영어|english|한국어|한국말|국문|영문|korean|면접|인터뷰|interview|연습|실전|모의|시작|준비|질문|문제|문항|회사|기업|직무|포지션|position|role|좋아|싫어|어때|뭐|왜|어떻게|잘|모르|다시|다음|이제|그냥|진짜|정말|네|응|아니|오늘|지금|바로|일단|제발|좀|하나|한번|같이|함께|도와|도와줘|알려|알려줘|보여|보여줘|해줘|해봐|하자|가자|볼래|볼게|할래|싶어|있어|없어|되나|돼|합니다|저는|나는|내가|제가|나|저|내|it|job|company|please)$/i;
+const DYN_JOB_STRIP = /(?:면접|인터뷰|interview)/gi;
+function dynamicJobFromText(raw){
+  let t = normalizeCmd(raw);
+  if (!t) return null;
+  if (t.replace(/\s+/g, '').length > 26) return null;
+  if (/(그만|중단|종료|멈춰|다음\s*질문|모범\s*답안|가이드|체크\s*리스트|브리핑|기업\s*정보|후기|면접\s*코칭|주의할\s*점|어때|모르겠|없어|안\s*돼|안돼|싫어|재미없)/.test(t)) return null;
+  t = t.replace(/(영어|english|in\s*english|한국어|한국말|한글|국문|우리말|korean)/gi, ' ');
+  t = t.replace(/(?:질문|문항|문제)?\s*\d+\s*(?:개|문항|문제|questions?)?/g, ' ');
+  t = t.replace(/(?:열|아홉|여덟|일곱|여섯|다섯|네|세|두|한|스무|스물)\s*(?:개|문항|문제)/g, ' ');
+  t = t.replace(DYN_JOB_STRIP, ' ');
+  t = t.replace(/(준비해\s*줘|준비해\s*주세요|준비해\s*봐|준비\s*해\s*줘|준비|시작해\s*줘|시작해\s*주세요|시작|연습해\s*줘|연습|해\s*줘\s*주세요|해\s*줘|해줘요|해줘|해\s*주세요|해주세요|해\s*봐|해봐|보여\s*줘|보여줘|틀어\s*줘|틀어줘|열어\s*줘|열어줘|하고\s*싶어|하고\s*싶어요|하자|가자|볼래|볼래요|볼게|할래|할래요|좀|으로|로|직무|포지션|으로서|쪽|분야|쪽으로|관련|관련해서|준비된|모드|focus|mode|start|begin|please)/gi, ' ');
+  t = t.replace(/(오늘|지금|바로|일단|제발|빨리|그냥|이따|내일|저는|나는|내가|제가|나|저|좀)/g, ' ');
+  const toks = t.split(/\s+/).map(s => s.replace(/^(?:[\[\](){}'"“”‘’])|(?:[\[\](){}'"“”‘’:：,.!?])$/g, '')).map(s => s.replace(/(에서|으로|의|은|는|을|를|에|도|만|와|과|이랑|랑|하고|쪽|분야)$/i, '')).filter(Boolean);
+  if (!toks.length || toks.length > 3) return null;
+  let c = toks.join(' ').trim();
+  if (c.length < 1 || c.length > 20) return null;
+  if (DYN_JOB_STOP.test(c)) return null;
+  if (toks.every(tk => DYN_JOB_STOP.test(tk))) return null;
+  if (typeof COMPANY_PROFILES !== 'undefined' && Array.isArray(COMPANY_PROFILES) && toks.some(tk => tk.length >= 2 && COMPANY_PROFILES.some(p => p && (p.name === tk || (p.keys && p.keys.test(tk)))))) return null;
+  if (!/[가-힣A-Za-z]/.test(c)) return null;
+  if (/(아니에요|아니야|없습니다|모릅니다|했습니다|했다|한다|할게요|주세요|줘요|네요|어요|아요|습니다|입니다)$/.test(c)) return null;
+  return c;
+}
+/* v1.5 — "XX 면접" 처럼 시작 동사 없이 면접/인터뷰만 붙은 짧은 발화인지 판별 */
+function isBareInterviewStart(text){
+  const t = normalizeCmd(text);
+  const compact = t.replace(/\s+/g, '');
+  if (!compact || compact.length > 28) return false;
+  if (/(기업|브리핑|후기|면접관|코칭|모범|가이드|체크|질문\s*목록|문항\s*목록|주의|의도|전략|어때|뭐야|뭐지|왜|어떻게|떨려|긴장|일정|장소|시간|결과|합격|준비됐|준비\s*됐|어려워|잘\s*봐|잘\s*봤|연기|취소|미루)/.test(t)) return false;
+  const m = t.match(/^(.+?)\s*(?:면접|인터뷰|interview)\s*(?:(?:좀|한번|바로|준비|연습|시작|해\s*줘|해줘|해\s*봐|해봐|하기|볼래|볼래요|볼게|보고\s*싶어|보고\s*싶어요|가자|하자|으로|로|모드)\s*)*$/i);
+  if (!m) return false;
+  const pre = m[1].replace(/(이|가|을|를|은|는|도|에|로|으로|의)$/, '').trim();
+  if (!pre) return false;
+  const preToks = pre.split(/\s+/);
+  if (preToks.every(t => /^(그만|다음|이제|잠깐|다시|오늘|지금|바로|일단|제발|좀|아니|안|못)$/.test(t))) return false;
+  /* v1.5 — “영어 인터뷰”·“한국어 인터뷰”처럼 언어만 말한 경우는 기존 온보딩(트랙 되묻기)에 맡김 (언어+직무+면접은 바로 시작) */
+  if (/^(영어|english|in\s*english|한국어|한국말|한글|국문|우리말|korean)$/i.test(pre)) return false;
+  return true;
+}
 const JOB_EN_EXT = Object.assign({}, JOB_EN, {
   '전략기획':'Strategy & Planning', '풀스택 개발':'Full-stack Developer', 'UX·UI 디자인':'UX/UI Designer',
   'HR·인사':'HR & People', '재무·회계':'Finance & Accounting', '컨설팅':'Consultant', '공공·금융':'Public Sector',
@@ -3832,13 +3930,20 @@ function parseRobotCommand(raw){
   /* 면접 시작 (회사명 · 문항 수 · 직무 · 언어 · 면접관 유형 추출) */
   const interviewWord = has(/(면접|interview|인터뷰)/);
   const startWord = has(/(시작|시작해|시작해줘|스타트|start|begin|켜줘|틀어|해줘|해\s*줘|준비해\s*줘|준비\s*해\s*줘|해봐|해\s*봐|go\b)/)
-    || (interviewWord && has(/(바꿔\s*줘|바꿔\s*주세요|전환해\s*줘|전환해\s*주세요|돌려\s*줘|돌려\s*주세요|틀어\s*줘|틀어\s*주세요)/));
+    || (interviewWord && has(/(바꿔\s*줘|바꿔\s*주세요|전환해\s*줘|전환해\s*주세요|돌려\s*줘|돌려\s*주세요|틀어\s*줘|틀어\s*주세요)/))
+    /* v1.5 — "회계 면접"·"간호사 면접"처럼 XX 면접만 말해도 예시 안내로 막지 않고 바로 시작 */
+    || (interviewWord && isBareInterviewStart(text));
   if (interviewWord && startWord){
     out.intent = 'start';
     if (has(/(영어|english|in english)/)) out.lang = 'en';
     else if (has(/(한국어|한국말|한글|국문|우리말|korean|hanguk|hangook|hankuk|hankook)/)) out.lang = 'ko';
     let jobMatch = null;
     for (const [re, ko, en] of ROBOT_JOB_MAP){ const mm = text.match(re); if (mm){ out.job = ko; out.jobEn = en; jobMatch = mm[0]; break; } }
+    if (!jobMatch){
+      /* v1.5 — 매핑에 없는 직무도 "XX 면접" 이면 동적 직무명(XX)으로 시작. 알려진 회사/일반 명사는 직무로 삼지 않는다 */
+      const dj = dynamicJobFromText(text);
+      if (dj){ out.job = dj; out.jobEn = dj; out.jobDynamic = true; jobMatch = dj; }
+    }
     out.count = extractCount(text);
     out.company = extractCompany(text, jobMatch);
     if (has(/(대기업|신입\s*공채|공채|corp)/)) out.persona = 'corp';
@@ -4163,7 +4268,7 @@ function switchRoomJob(){
   try { Flow.reset(); } catch(e){}
   ai.busy = false; ai.inTail = false; ai.stage = 0; ai.answers = []; ai.pendingNext = null; ai.phase = 'answering';
   ai.preview = false; ai.pendingTail = null;
-  ai.mode = 'standard'; ai.execQueue = null; ai.execSet = '';
+  ai.mode = 'standard'; ai.execQueue = null; ai.execSet = ''; ai.resumeQueue = null; ai.resumePaper = null; ai.resumeFU = {};
   micArmed = false;
   const ms = $('#micStatus'); if (ms) ms.hidden = true;
   curAudioSrc = null;
@@ -4184,6 +4289,9 @@ function switchRoomLang(lang){
   const en = lang === 'en';
   ai.lang = lang; interviewLang = lang; setInterviewLang(lang, true); renderLang();
   if (ai.mode === 'exec' && ai.execQueue) ai.execQueue = buildExecQueue(lang, ai.execSet); /* 같은 단계(인덱스) 유지 */
+  if (ai.mode === 'resume' && window.V15 && V15.regeneratePaper){
+    try { const rp = V15.regeneratePaper(lang); if (rp && rp.questions && rp.questions.length){ ai.resumePaper = rp; ai.resumeQueue = rp.questions; ai.stage = Math.min(ai.stage, rp.questions.length - 1); ai.resumeFU = {}; } } catch(e){}
+  }
   /* 코칭 카드가 이미 떠 있으면 같은 문항의 코칭은 그대로 두고, 다음 문항부터 새 언어로 */
   if (ai.phase === 'coaching' && ai.pendingNext && !ai.preview){
     if (ai.pendingNext.kind === 'tail'){
@@ -4203,6 +4311,9 @@ function switchRoomLang(lang){
   if (ai.mode === 'exec'){
     const it = (ai.execQueue || [])[ai.stage];
     if (it) ai.currentMain = it.q;
+  } else if (ai.mode === 'resume'){
+    const it = (ai.resumeQueue || [])[ai.stage];
+    if (it) ai.currentMain = it.question;
   } else if (ai.inTail && ai.pendingTail){
     const lastA = (ai.answers[ai.answers.length - 1] || {}).a || '';
     ai.pendingTail = en ? makeTailEn(lastA, ai.persona) : makeTail(ai.stage, lastA, ai.job, ai.persona);
@@ -4210,10 +4321,10 @@ function switchRoomLang(lang){
   } else {
     ai.currentMain = mainQ(ai.persona, ai.stage, ai.job);
   }
-  setQuestionAudio(ai.mode === 'exec' ? '' : questionAudioSrc(ai.inTail ? 'tail' : 'main', ai.inTail && ai.pendingTail ? ai.pendingTail.key : undefined));
+  setQuestionAudio((ai.mode === 'exec' || ai.mode === 'resume') ? '' : questionAudioSrc(ai.inTail ? 'tail' : 'main', ai.inTail && ai.pendingTail ? ai.pendingTail.key : undefined));
   roomHeader();
   addMessage('ai', ai.currentMain, ai.inTail);
-  if (ai.mode !== 'exec') playQuestionAudio();
+  if (ai.mode !== 'exec' && ai.mode !== 'resume') playQuestionAudio();
   backToAnswering();
   Flow.retries = 0;
   Flow.onQuestionShown();
@@ -4222,6 +4333,10 @@ function switchRoomLang(lang){
 }
 
 function nextAfterCurrentQuestion(){
+  if (ai.mode === 'resume'){
+    const rq = ai.resumeQueue || [];
+    return (ai.stage + 1 < rq.length) ? { kind: 'main' } : { kind: 'report' };
+  }
   if (ai.mode === 'exec'){
     const ex = ai.execQueue || [];
     return (ai.stage + 1 < ex.length) ? { kind: 'main' } : { kind: 'report' };
@@ -5864,6 +5979,8 @@ function executeRobotCommand(cmd, source){
     case 'unknown': {
       if (source === 'chip') return;
       const rawU = cmd.raw || cmd.text || '';
+      /* v1.5 — 자연어 LLM 모드: 어떤 직무·회사·상황을 자연어로 말해도 되묻지 않고 즉시 맞춤 면접으로 */
+      try { if (window.V15 && typeof V15.nlStart === 'function' && V15.nlStart(rawU)) return; } catch(e){}
       if (isPartialUtterance(rawU)) return robotPartialListen(rawU);
       return robotReplyAndKeepListening(robotUnknownReplyText(rawU));
     }
@@ -6171,8 +6288,9 @@ function initWeb(){
   } catch(e){}
   /* 진단·테스트용 훅 */
   window.MO = {
-    version: '1.4.18',
+    version: '1.5.0',
     parseRobotCommand, silenceDecision, handleRobotChip, robotHear, toggleAnswerAudio, setAssistantChar,
+    dynamicJobFromText, isBareInterviewStart, extractJobFromText,
     ttsMaxMs, shortVoiceLine, coachVoiceLine, REC_LIMITS, FLOW_DELAYS, ROOM_CMD_STABILIZE_MS, REC_SR_RESTART_MS, REC_SR_RESUME_MS,
     SR_FRESH_RESTART, SR_MIC_COOLDOWN_MS, IS_SAMSUNG_BROWSER, WELCOME_MAX_EMPTY_ENDS, WELCOME_SR_RETRY_MS, WELCOME_LISTEN_DEADLINE_MS,
     looseRoomCommand, coachOnboardingTurn, welcomeState,
@@ -6210,7 +6328,7 @@ function initWeb(){
         recSrOnly: !!Rec.srOnly, recHasStream: !!Rec.stream, recHasAnalyser: !!Rec.analyser, isAndroid: IS_ANDROID,
         robotListenRunning: robotSRRunning, robotOneShot: robotOneShotActive,
         srSilenceMs: REC_LIMITS.srSilenceMs, srNoSpeech: Rec.srNoSpeech || 0,
-        speechRec: !!SpeechRec, ttsSupported: TTS_SUPPORTED, view: $('#aiRoom').hidden === false ? 'room' : ($('#aiReport').hidden === false ? 'report' : ($('#aiAnalyzing').hidden === false ? 'analyzing' : 'home')),
+        speechRec: !!SpeechRec, ttsSupported: TTS_SUPPORTED, view: $('#aiRoom').hidden === false ? 'room' : ($('#aiReport').hidden === false ? 'report' : ($('#aiAnalyzing').hidden === false ? 'analyzing' : (($('#aiResumeCoach') && !$('#aiResumeCoach').hidden) ? 'resumeCoach' : 'home'))),
         mode: ai.mode || 'standard', execSet: ai.execSet || '', execCount: (ai.execQueue || []).length, execLang: ai.lang,
         welcomeOpen: Welcome.isOpen(), welcomePhase: Welcome.phase, welcomeTapped: !!Welcome.tapped,
         welcomeAttempts: Welcome.attempts, welcomeEmptyEnds: Welcome.emptyEnds, welcomeBlockReason: Welcome.lastBlockReason || '',
@@ -6249,7 +6367,11 @@ function initWeb(){
     },
     flow: Flow, rec: Rec, tts: TTS, setHandsFree, setInterviewLang, setVoiceGender, doRobotStart,
     executeRobotCommand, startExecTrack, openExecGuide, buildExecQueue, buildExecCoach, EXEC_GUIDE,
-    welcome: Welcome, WELCOME_GREET, intro: Intro, INTRO_CLIP, INTRO_WATCHDOG_MIN_MS, INTRO_WATCHDOG_MARGIN_MS
+    welcome: Welcome, WELCOME_GREET, intro: Intro, INTRO_CLIP, INTRO_CLIP_LONG, INTRO_WATCHDOG_MIN_MS, INTRO_WATCHDOG_MARGIN_MS,
+    /* v1.5 — 이력서 맞춤 면접 · V15 모듈 연결용 훅 */
+    ai, startResumeTrack, showAIView, switchTab, robotReplyAndKeepListening, roomHeader, addMessage, updateCount,
+    recResetDraft, goNext, finishInterview, renderReport, buildReport, setQuestionAudio, toast,
+    openOverlay, closeOverlay
   };
 }
 
@@ -7190,6 +7312,50 @@ function startExecTrack(lang, setKey, pickNo, pickKey){
   else beginFlow();
 }
 
+/* ═══════════════════════════════════════════════════════════════════════
+   v1.5 — 이력서 맞춤 역량면접 트랙 (문항지 = 사전 생성된 paper.questions)
+   · 실시간 LLM 호출 없이 사전 생성 꼬리질문으로 진행 · AI 코칭은 V15.onCoachRendered 가 선택적으로 덧붙임
+   ═══════════════════════════════════════════════════════════════════════ */
+function startResumeTrack(paper){
+  if (!paper || !Array.isArray(paper.questions) || !paper.questions.length) return false;
+  clearCoachTimer(); stopModelAudio();
+  const queue = paper.questions;
+  const lang = paper.lang === 'en' ? 'en' : 'ko';
+  switchTab('ai');
+  if (ai.phase === 'answering' || ai.phase === 'coaching') Flow.reset();
+  Flow.reset();
+  showAIView('home');
+  setInterviewLang(lang, true);
+  renderLang();
+  ai.mode = 'resume';
+  ai.resumePaper = paper;
+  ai.resumeQueue = queue;
+  ai.resumeFU = {};
+  ai.execSet = ''; ai.execQueue = null;
+  ai.lang = lang; interviewLang = lang;
+  ai.persona = 'ceo';
+  ai.job = paper.target_role || (lang === 'en' ? 'Resume-tailored interview' : '이력서 맞춤 면접');
+  ai.bg = ''; ai.company = '';
+  ai.stage = 0; ai.inTail = false; ai.answers = []; ai.pendingTail = null; ai.pendingNext = null;
+  ai.busy = false; ai.phase = 'answering';
+  ai.maxQuestions = queue.length;
+  $('#chatLog').innerHTML = '';
+  $('#ansInput').value = ''; $('#ansErr').hidden = true; updateCount();
+  $('#composer').hidden = false;
+  $('#voiceHow').hidden = true;
+  const ms = $('#micStatus'); if (ms) ms.hidden = true;
+  ai.currentMain = queue[0].question;
+  showAIView('room');
+  roomHeader();
+  addMessage('ai', ai.currentMain, false);
+  setQuestionAudio('');
+  recResetDraft();
+  const beginFlow = () => { if (ai.mode === 'resume' && ai.phase === 'answering' && !$('#aiRoom').hidden) Flow.begin(); };
+  if (TTS.speaking && TTS._lastPromise) Promise.race([TTS._lastPromise, new Promise(r => setTimeout(r, FLOW_DELAYS.greetMaxMs))]).then(beginFlow);
+  else beginFlow();
+  return true;
+}
+
 function doRobotExecStart(cmd){
   const lang = execLk(cmd.lang || interviewLang);
   const L = lang === 'en';
@@ -7427,7 +7593,8 @@ const ONB_CANCEL_RE = /(?:그\s*만(?!큼)|관둬|관둘래|중단|멈춰|종료
 
 function extractJobFromText(text){
   for (const [re, ko, en] of ROBOT_JOB_MAP){ if (re.test(text)) return { job: ko, jobEn: en }; }
-  if (/(개발|developer|engineer|엔지니어|프로그래머|코딩)/.test(text)) return { job: '백엔드 개발', jobEn: 'Backend Engineer' };
+  const dj = dynamicJobFromText(text);
+  if (dj) return { job: dj, jobEn: dj, dynamic: true };
   return null;
 }
 
@@ -7522,6 +7689,13 @@ function coachOnboardingTurn(raw, source){
     if (ONB_EN_RE.test(text) && welcomeState.lang !== 'en'){
       welcomeState.lang = 'en'; saveWelcomeState();
       return { kind: 'handled', reply: ONB_ASK_JOB_EN };
+    }
+    /* v1.5 — 목록에 없는 직무도 예시를 반복하지 않고 동적 직무명으로 바로 시작 */
+    const dj = dynamicJobFromText(text);
+    if (dj && !/\?$/.test(text)){
+      const lang = welcomeState.lang || (interviewLang === 'en' ? 'en' : 'ko');
+      welcomeState.job = dj; welcomeState.step = null; saveWelcomeState();
+      return { kind: 'start', cmd: { intent: 'start', job: dj, jobEn: dj, lang, count: null, company: null, persona: null, jobDynamic: true } };
     }
     return { kind: 'handled', reply: ONB_ASK_JOB_AGAIN };
   }
@@ -8048,6 +8222,8 @@ const Welcome = {
        소리 토글 버튼(🔇 소리 켜기)은 두지 않는다(심플).
      · 영상 상단에 구워진 “PICK · 면접픽” 워터마크와 겹치던 HTML “MYEONJEOP PICK” 오버레이는 제거. */
 const INTRO_CLIP = { key: 'picky', src: 'assets/intro-picky.mp4', poster: 'assets/picky-poster.jpg', label: '피키(PICKY) 단독' };
+/* v1.5 — 15초 원본 피키 오프닝 옵션 (선택형 · 메인 흐름은 기존 5초 클립 그대로) */
+const INTRO_CLIP_LONG = { key: 'picky15', src: 'assets/intro-picky-15s.mp4', poster: 'assets/picky-poster.jpg', label: '피키(PICKY) 15초 원본' };
 const INTRO_KEY_SEEN = 'mp_intro_seen';
 /* v1.4.16 — 오프닝은 반드시 실제 <video> ended(재생 완료)까지 끝까지 재생한다(중간 강제 컷 금지).
    재생 실패·무한 멈춤 방지를 위한 안전 타임아웃만 영상 실제 길이(duration) + 여유(5초 클립 → 12초 이상)로 둔다. */
@@ -8067,10 +8243,10 @@ const Intro = {
     return this.show('load');
   },
 
-  show(reason){
+  show(reason, clipOverride){
     const stage = $('#brandStage'); if (!stage) return false;
     const v = $('#brandVideo'); if (!v) return false;
-    const clip = INTRO_CLIP;
+    const clip = clipOverride || INTRO_CLIP;
     clearTimeout(this.closeTimer); this.closeTimer = null;
     this.clearWatchdog();
     this.clearGesture();
@@ -8192,7 +8368,7 @@ const Intro = {
     this.clearWatchdog();
     if (!this.open || this.poster) return;
     const v = $('#brandVideo'); if (!v) return;
-    const dur = (isFinite(v.duration) && v.duration > 0) ? v.duration : 5;
+    const dur = (isFinite(v.duration) && v.duration > 0) ? v.duration : ((v.getAttribute('src') === INTRO_CLIP_LONG.src) ? 15 : 5);
     const remain = Math.max(0, dur - (v.currentTime || 0));
     const auto = Math.max(INTRO_WATCHDOG_MIN_MS, Math.ceil(remain * 1000) + INTRO_WATCHDOG_MARGIN_MS);
     const ms = (typeof msOverride === 'number' && msOverride > 0) ? msOverride : auto;
@@ -8263,7 +8439,9 @@ const Intro = {
     } catch(e){}
   },
 
-  replay(){ return this.show('replay'); }
+  replay(){ return this.show('replay'); },
+  /* v1.5 — 15초 원본 오프닝 보기 (사용자 클릭 제스처 안에서 항상 소리 켜짐) */
+  playLong(){ return this.show('replay', INTRO_CLIP_LONG); }
 };
 
 function bindIntro(){
@@ -8285,6 +8463,8 @@ function bindIntro(){
   }
   const rb = $('#btnIntroReplay');
   if (rb) rb.addEventListener('click', e => { e.preventDefault(); Intro.replay(); });
+  const lb = $('#btnIntroLong');
+  if (lb) lb.addEventListener('click', e => { e.preventDefault(); Intro.playLong(); });
   document.addEventListener('keydown', e => {
     if (!Intro.isOpen()) return;
     if (e.key === 'Escape'){ e.preventDefault(); Intro.close('collapse'); }
