@@ -1,13 +1,14 @@
-/* 면접픽 웹 v1.4.18 — 앱 셸 Network-First 캐시 (서비스 워커) */
-const CACHE = 'myeonjeop-pick-web-v1.4.18';
+/* 면접픽 웹 v1.5.0 — 앱 셸 Network-First 캐시 (서비스 워커) · v1.4.18 캐시 자동 정리 */
+const CACHE = 'myeonjeop-pick-web-v1.5.0';
+const OLD_CACHES = ['myeonjeop-pick-web-v1.4.18'];
 const CORE = [
-  './', './index.html', './styles.css', './app.js',
+  './', './index.html', './styles.css', './app.js', './v15.js',
   './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png',
   './assets/picky-coach.png', './assets/pickmon.png', './assets/exec-male.png', './assets/exec-female.png', './assets/picky-poster.jpg'
 ];
-/* v1.4.14 — 앱 셸(index.html·app.js·styles.css·./)은 항상 Network-First:
+/* v1.4.14 — 앱 셸(index.html·app.js·styles.css·v15.js·./)은 항상 Network-First:
    네트워크 성공 시 최신본 즉시 사용 + 캐시 갱신, 오프라인일 때만 캐시 폴백 */
-const NETWORK_FIRST = ['./', './index.html', './app.js', './styles.css', './manifest.webmanifest'];
+const NETWORK_FIRST = ['./', './index.html', './app.js', './v15.js', './styles.css', './manifest.webmanifest'];
 
 function isNetworkFirst(req, url){
   if (req.mode === 'navigate') return true;
@@ -34,7 +35,7 @@ self.addEventListener('install', event => {
 
 self.addEventListener('activate', event => {
   event.waitUntil(
-    caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())
+    caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE && (k.indexOf('myeonjeop-pick-web-') === 0 || OLD_CACHES.includes(k))).map(k => caches.delete(k)))).then(() => self.clients.claim())
   );
 });
 
@@ -46,7 +47,7 @@ self.addEventListener('fetch', event => {
   const req = event.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
-  if (url.origin !== self.location.origin) return; /* 폰트 CDN 등 외부는 네트워크로 */
+  if (url.origin !== self.location.origin) return; /* 폰트 CDN · 보안 API(workers.dev) 등 외부는 네트워크로만 — 민감 API 응답은 캐시하지 않는다 */
   /* 오디오 Range 요청(Safari 등)은 그대로 네트워크로 */
   if (req.headers.has('range')) return;
 

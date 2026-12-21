@@ -21,6 +21,8 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Black+Han+Sans&family=Barlow+Condensed:wght@500;600;700;800&display=swap">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
 <link rel="stylesheet" href="styles.css">
+<!-- v1.5 보안 API 서버(Cloudflare Worker) 주소. 비어 있으면 v1.4.18 규칙 엔진으로 100% 동작합니다. 예: https://myeonjeop-pick-api.<subdomain>.workers.dev -->
+<meta name="pick-api-base" content="">
 </head>
 <body>
 
@@ -28,7 +30,7 @@
   <div class="topbar-in">
     <div class="brand">
       <div class="wordmark"><span class="wm-mascot" aria-hidden="true"><img src="assets/pickmon.png" alt="" draggable="false"></span>면접픽<span class="on">PICK</span></div>
-      <div class="tagline">당신의 면접을 켜다 <span class="ver-badge" id="verBadge" title="앱 버전" aria-label="앱 버전 v1.4.18">v1.4.18</span></div>
+      <div class="tagline">당신의 면접을 켜다 <span class="ver-badge" id="verBadge" title="앱 버전" aria-label="앱 버전 v1.5.0">v1.5.0</span></div>
     </div>
     <div class="dial" id="dial" aria-hidden="true">
       <span class="dial-lamp"></span>
@@ -72,7 +74,9 @@
         <div class="hero-copy">
           <div class="hero-top">
             <div class="hero-badge"><span class="hb-lamp" aria-hidden="true"></span><span>MYEONJEOP <b>PICK</b></span><em>AI 면접 슈퍼앱</em></div>
-            <button type="button" class="brand-replay" id="btnIntroReplay" aria-label="면접픽 오프닝 영상 다시 보기">🎬 오프닝</button>
+            <div class="hero-replay-group">
+              <button type="button" class="brand-replay" id="btnIntroReplay" aria-label="면접픽 오프닝 영상 다시 보기">🎬 오프닝</button>
+            </div>
           </div>
           <h1 class="hero-title">말하듯 면접 보고,<br><span class="hero-grad">1초 만에 픽(PICK) 받기.</span></h1>
           <p class="hero-sub">직무만 톡 고르면 바로 시작. <b>“삼성전자 면접인데 질문 10개 집중 해줘”</b>처럼 말하면 회사명·문항 수까지 알아듣는 <b>AI 코치 피키</b>가 바로 시작해요. <b>빨간 🎤 버튼 한 번</b>으로 말하면 글이 되고 내 목소리도 녹음되고 — 질문→답변→코칭→다음 질문이 <b>핸즈프리</b>로 자동 진행됩니다. 키보드 타자 0%, 전부 말로 조작하세요.</p>
@@ -82,6 +86,7 @@
           <div class="hero-foot">
             <div class="hero-steps" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
             <span>대기업 신입 · 네카라쿠베 주니어 · 스타트업 주니어 면접관</span>
+            <button type="button" class="brand-replay brand-long-btn" id="btnIntroLong" aria-label="15초 원본 피키 오프닝 보기">🎬 15초 원본</button>
           </div>
         </div>
         <div class="hero-seal" aria-hidden="true">
@@ -158,6 +163,23 @@
         </details>
 
         <p class="fine">체험용 프로토타입입니다. 실제 기업의 합격 여부를 예측하지 않으며, 답변은 이 화면 안에서만 사용됩니다.</p>
+      </section>
+
+      <!-- ══ v1.5 — 연습/실전 모드 · AI 연결 상태 · 내 이력서로 연습 카드 (새 진입 카드 1개 · Zero-Clutter) ══ -->
+      <section class="v15-bar" id="v15Bar" aria-label="면접 모드와 AI 연결 상태">
+        <div class="v15-seg" id="v15ModeSeg" role="group" aria-label="면접 연습 모드">
+          <button type="button" class="v15-opt" data-v15mode="practice" aria-pressed="true">연습 모드</button>
+          <button type="button" class="v15-opt" data-v15mode="real" aria-pressed="false">실전 모드</button>
+        </div>
+        <button type="button" class="v15-ai-pill" id="v15AiPill" data-mode="rule" aria-label="AI 연결 상태">🟢 규칙 엔진 모드</button>
+        <button type="button" class="v15-link" id="v15OpenSettings">안내·데이터</button>
+      </section>
+      <section class="v15-resume-card" id="v15ResumeCard" aria-labelledby="v15ResumeTitle">
+        <button type="button" class="v15rc-btn" id="v15OpenResume">
+          <span class="v15rc-ico" aria-hidden="true">📄</span>
+          <span class="v15rc-t"><b id="v15ResumeTitle">내 이력서로 연습</b><em>첨삭부터 맞춤 면접까지</em></span>
+          <span class="v15rc-go">이력서 올리기 ›</span>
+        </button>
       </section>
 
       <!-- ══ v1.4 스페셜 · 경력직·임원 실전 면접 (Peter Bang Executive Guide) — 일반 모의면접 시작 카드 아래 ══ -->
@@ -287,6 +309,31 @@
 
     <div id="aiReport" hidden>
       <div id="reportWrap"></div>
+      <p class="v15-score-note" id="v15ReportNotice">ℹ️ 이 점수는 <b>면접 준비도 지표</b>이며 합격·불합격 기준이 아닙니다. 91점·100점 예시는 답변 개선을 위한 참고값이에요.</p>
+    </div>
+
+    <!-- ══ v1.5 — 이력서 코칭 화면 (한 화면 · 한 컬럼 · 하단 CTA 는 처음부터 항상 활성) ══ -->
+    <div id="aiResumeCoach" hidden>
+      <div class="v15rc-head">
+        <button type="button" class="link-btn" id="v15ResumeBack">← 홈으로</button>
+        <span class="v15rc-badge" id="v15ResumeBadge">이력서 코칭</span>
+      </div>
+      <div class="v15-coach">
+        <h2 class="v15-coach-title">📄 이력서 코칭</h2>
+        <p class="v15-summary" id="v15ResumeSummary">이력서를 읽고 있어요…</p>
+        <div class="v15-chips" id="v15ResumeChips" role="group" aria-label="첨삭 요약"></div>
+        <div class="v15-mask-note" id="v15MaskNote"></div>
+        <article class="v15-body" id="v15ResumeBody"></article>
+        <p class="v15-score-note">ℹ️ 이 코칭과 점수는 <b>면접 준비도 지표</b>이며 합격·불합격 기준이 아닙니다.</p>
+        <div class="v15-paper-toggle-wrap">
+          <button type="button" class="btn btn-ghost btn-block" id="v15PaperToggle" aria-expanded="false">전체 문항 미리보기 ▾</button>
+        </div>
+        <div class="v15-paper" id="v15PaperList" hidden></div>
+        <button type="button" class="btn btn-ghost btn-sm v15-resume-del" id="v15ResumeDeleteBtn">🗑️ 이력서 데이터 삭제</button>
+      </div>
+      <div class="v15-cta-bar">
+        <button type="button" class="btn btn-primary btn-block" id="v15ResumeStartBtn">🎤 이 이력서로 맞춤 면접 시작</button>
+      </div>
     </div>
   </section>
 
@@ -739,8 +786,110 @@
   </div>
 </div>
 
+<div class="overlay" id="ovResume" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="resumeSheetTitle">
+    <div class="sheet-head">
+      <h3 class="sheet-title" id="resumeSheetTitle">📄 내 이력서로 연습</h3>
+      <button type="button" class="icon-btn" data-close="ovResume" aria-label="닫기">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <div class="sheet-body">
+      <p class="fine v15-upload-notice">이름·전화·이메일·주소·주민번호는 자동으로 가려요. <b>원본 파일은 기기 밖으로 나가지 않아요.</b> AI 코칭 연결 시 입력 텍스트가 미국 소재 AI 서비스(OpenAI)로 전송되며, 서버에는 최대 2시간만 임시 저장된 뒤 자동 삭제돼요.</p>
+      <div class="v15-upload-actions" id="v15UploadActions">
+        <label class="btn btn-primary btn-block v15-file-label" for="v15ResumeFile">📎 파일 선택 (PDF·DOCX·TXT, 5MB 이하)</label>
+        <input type="file" id="v15ResumeFile" accept=".pdf,.docx,.txt,.md" hidden>
+        <button type="button" class="btn btn-ghost btn-block" id="v15PasteToggle">📋 붙여넣기 · 직접 입력</button>
+      </div>
+      <div id="v15PasteWrap" hidden>
+        <textarea class="textarea" id="v15ResumePaste" rows="8" maxlength="30000" placeholder="이력서 내용을 붙여넣어 주세요. (또는 여기에 직접 입력)"></textarea>
+        <button type="button" class="btn btn-primary btn-block" id="v15PasteParseBtn">이 내용으로 읽기</button>
+      </div>
+      <p class="err" id="v15ResumeErr" hidden></p>
+      <div id="v15PreviewWrap" hidden>
+        <div class="v15-preview-head"><b>보낼 내용 확인</b><span id="v15MaskCount"></span></div>
+        <textarea class="textarea v15-preview-text" id="v15MaskPreview" rows="9" maxlength="30000" aria-label="마스킹된 이력서 미리보기(수정 가능)"></textarea>
+        <p class="fine">가려진 부분이 빠졌다면 여기서 직접 고칠 수 있어요. <b>미공개 매출·투자·사업전략(영업비밀)은 입력하지 마세요.</b></p>
+        <button type="button" class="btn btn-primary btn-block" id="v15ResumeAnalyzeBtn">이 내용으로 코칭 시작 →</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ══ v1.5 — 이력서 마크 상세 시트 (유일한 상세 화면) ══ -->
+<div class="overlay" id="ovMark" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="markSheetTitle">
+    <div class="sheet-head">
+      <h3 class="sheet-title" id="markSheetTitle">개선 제안</h3>
+      <button type="button" class="icon-btn" data-close="ovMark" aria-label="닫기">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <div class="sheet-body" id="markSheetBody"></div>
+  </div>
+</div>
+
+<!-- ══ v1.5 — 이용안내·개인정보·이용약관·점수 안내·기기 데이터 삭제 ══ -->
+<div class="overlay" id="ovSettings" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+    <div class="sheet-head">
+      <h3 class="sheet-title" id="settingsTitle">ℹ️ 이용안내 · 개인정보 · 데이터</h3>
+      <button type="button" class="icon-btn" data-close="ovSettings" aria-label="닫기">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <div class="sheet-body">
+      <section class="v15-set-sec">
+        <h4>✨ AI 코칭 연결 (선택)</h4>
+        <p class="fine">초대 코드가 있으면 자연어 LLM 코칭이 켜져요. 없거나 연결이 어려우면 자동으로 규칙 엔진(v1.4.18)으로 이어집니다.</p>
+        <div class="v15-invite-row">
+          <input class="input" id="v15InviteCode" type="text" maxlength="24" placeholder="초대 코드 (예: ABCD-EFGH-IJKL-MNOP)" autocomplete="off">
+          <button type="button" class="btn btn-primary btn-sm" id="v15InviteConnect">연결</button>
+        </div>
+        <p class="fine" id="v15InviteStatus">규칙 엔진 모드로 동작 중이에요.</p>
+      </section>
+      <section class="v15-set-sec">
+        <h4>🎯 AI 모드</h4>
+        <div class="v15-seg" id="v15AiModeSeg" role="group" aria-label="AI 코칭 모드">
+          <button type="button" class="v15-opt" data-v15ai="auto" aria-pressed="true">자동 (연결 시 LLM)</button>
+          <button type="button" class="v15-opt" data-v15ai="rule" aria-pressed="false">규칙 엔진 고정</button>
+        </div>
+      </section>
+      <section class="v15-set-sec">
+        <h4>📊 점수 안내</h4>
+        <p class="fine">면접픽의 점수는 <b>면접 준비도 지표</b>이며 합격·불합격을 예측하지 않습니다. 91점·100점 같은 예시는 절대적인 합격 기준이 아니라 답변 개선을 돕기 위한 참고값입니다. 억양·발음은 역량과 별개로 봅니다.</p>
+      </section>
+      <section class="v15-set-sec">
+        <h4>🔒 개인정보처리방침 (요약)</h4>
+        <ul class="fine v15-policy-list">
+          <li><b>수집</b>: 이력서에서 추출한 텍스트(이름·전화·이메일·주소·주민번호 등 자동 마스킹)와 답변 텍스트. 원본 파일·음성은 기기 밖으로 나가지 않습니다.</li>
+          <li><b>이용 목적</b>: 이력서 첨삭·맞춤 면접 문항·답변 코칭·리포트 생성에만 사용. 모델 학습·마케팅·채용 평가에 사용하지 않습니다.</li>
+          <li><b>보관</b>: 서버 세션 다이제스트는 최대 2시간 임시 저장 후 자동 삭제(즉시 삭제 버튼 제공). 사용량 로그는 숫자만 90일. 브라우저에는 이력서·답변 원문을 저장하지 않습니다.</li>
+          <li><b>국외 이전</b>: AI 코칭 연결 시 입력 텍스트가 미국 소재 AI 서비스(OpenAI)로 전송됩니다(API 입력은 기본 학습 미사용, store:false).</li>
+          <li><b>이용 연령</b>: 만 19세 이상. 영업비밀·미공개 정보 입력 금지.</li>
+        </ul>
+      </section>
+      <section class="v15-set-sec">
+        <h4>📜 이용약관 (요약)</h4>
+        <p class="fine">본 서비스는 면접 연습·코칭을 위한 도구이며, 코칭 결과의 정확성·채용 결과를 보장하지 않습니다. 금지 행위: 타인의 이력서 무단 입력, 서비스 우회·자동화 공격, 불법·유해 목적 사용. 서비스는 사전 고지 후 변경·중단될 수 있습니다.</p>
+      </section>
+      <section class="v15-set-sec">
+        <h4>🧹 기기 데이터</h4>
+        <p class="fine">이 기기에 저장된 면접픽 기록(면접 리포트·후기·예약·체크리스트·설정)을 모두 지웁니다.</p>
+        <button type="button" class="btn btn-ghost btn-block v15-wipe" id="v15WipeDevice">🗑️ 이 기기의 면접픽 데이터 전체 삭제</button>
+        <p class="fine" id="v15WipeStatus"></p>
+      </section>
+      <section class="v15-set-sec">
+        <h4>🔗 관리자</h4>
+        <p class="fine">고객 화면과 분리된 관리자·CEO 대시보드는 <a href="admin.html" target="_blank" rel="noopener">admin.html</a>에서 열 수 있어요(관리자 인증 필요).</p>
+      </section>
+    </div>
+  </div>
+</div>
+
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script src="app.js"></script>
+<script src="v15.js"></script>
 </body>
 </html>
