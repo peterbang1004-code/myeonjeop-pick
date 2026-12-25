@@ -352,6 +352,13 @@ function showAIView(name){
   const map = { home:'#aiHome', room:'#aiRoom', analyzing:'#aiAnalyzing', report:'#aiReport', resumeCoach:'#aiResumeCoach' };
   Object.keys(map).forEach(k => { const el = $(map[k]); if (el) el.hidden = (k !== name); });
   document.body.classList.toggle('in-room', name === 'room');
+  /* v1.6.1 — 면접실에서는 플로팅 부엉이(피키)의 음성 가로채기·오버레이를 자동 비활성화한다.
+     → 단일 마이크(#btnMic “누르고 말하기”)로 통합, 클릭 방해·이중 마이크 충돌 0건. */
+  if (name === 'room'){
+    try { if (typeof robotOneShotActive !== 'undefined' && robotOneShotActive) stopRobotOneShot(true); } catch(e){}
+    try { if (typeof robotSRRunning !== 'undefined' && robotSRRunning) stopRobotSR(); } catch(e){}
+    try { if (typeof robotListenBubble === 'function') robotListenBubble(false); } catch(e){}
+  }
   try { if (typeof onAIViewChange === 'function') onAIViewChange(name); } catch(e){}
   window.scrollTo(0, 0);
 }
@@ -568,7 +575,10 @@ function clearCoachTimer(){ if (coachTimer){ clearTimeout(coachTimer); coachTime
    “이렇게 말하면 될까?”, “어디를 강조할까?”, “도와줄 수 있어?” 같은 코칭 요청은
    절대 점수로 채점하거나 다음 질문으로 넘기지 않고 1:1 옆자리 코치로 보낸다. */
 const COACH_ASK_STRONG_RE = /(어떨까|어떻지(?:요)?(?:\s|$)|어때(?:요)?(?:\s|$)|될까(?:요)?|좋을까(?:요)?|맞을까(?:요)?|괜찮을까|괜찮아(?:요)?(?:\s|\?|$)|어디를?\s*(?:좀\s*)?강조|어디에\s*(?:좀\s*)?힘을|강조해서\s*말하는\s*게|도와\s*(?:줄|줘|주세요|주실)|조언\s*(?:좀|해|줘|주세요|부탁)|피드백\s*(?:좀|해|줘|주세요|부탁)|코칭\s*(?:좀|해|줘|주세요|부탁)|힌트\s*(?:좀|줘|주세요|부탁)|예시\s*(?:좀|보여|들려|알려)|추천\s*(?:좀|해|줘|주세요|부탁)|다시\s*말해\s*볼까|한\s*번\s*더\s*말해\s*볼까)/;
-const COACH_ASK_SOFT_RE = /(어떻게\s*말하면|어떻게\s*말할까|어떻게\s*말하는\s*게|어떤\s*(?:점|부분|게|거)\s*(?:이\s*)?(?:좋|나아|말하면|강조)|뭐라고\s*(?:말|하면)|뭐가\s*(?:좋|나아)|어느\s*부분|어디서부터\s*말|이렇게\s*(?:하면|하는\s*게|하니까|말하고|답하고)\s*(?:될까|어때|어떨까|좋을까|맞을까|괜찮)|이런\s*(?:거|것|쪽|방향|식으로)\s*(?:어때|어떨까|될까|좋을까|괜찮|돼))/;
+const COACH_ASK_SOFT_RE = /(어떻게\s*말하면|어떻게\s*말할까|어떻게\s*말하는\s*게|어떻게\s*말해(?:요|줄래|줘|줄래요)?|어떤\s*(?:점|부분|게|거)\s*(?:이\s*)?(?:좋|나아|말하면|강조)|뭐라고\s*(?:말|하면)|뭐가\s*(?:좋|나아)|어느\s*부분|어디서부터\s*말|이렇게\s*(?:하면|하는\s*게|하니까|말하고|답하고)\s*(?:될까|어때|어떨까|좋을까|맞을까|괜찮)|이런\s*(?:거|것|쪽|방향|식으로)\s*(?:어때|어떨까|될까|좋을까|괜찮|돼))/;
+/* v1.6.1 — 짧은 “코칭·면접 코칭·코칭 부탁” · “팁·도와줘·어떻게 말해·어떨까” → 언제나 AI 1:1 옆자리 코치 (채점·03 예약 탭 이동 0건) */
+const COACH_ASK_SHORT_RE = /^(?:(?:네|응|어|좋아|좀|지금|바로|그럼|잠깐|일단|그리고|또|자)\s+)*(?:(?:면접픽\s*)?면접\s*코칭|(?:(?:면접픽\s*)?(?:ai\s*)?)코칭)(?:\s*(?:좀|한\s*번|한번))?(?:\s*(?:부탁(?:해|해요|합니다|드려요|드립니다|좀)?|해\s*줘|해줘|해\s*주세요|해주세요|해\s*볼래|해볼래|해\s*볼까|해볼까|해|줘|주세요|받고\s*싶(?:어|어요|어서|다|은데|은데요|네요)|받아\s*볼래|받아볼래|받을래|받을게|듣고\s*싶(?:어|어요|어서|다|은데|은데요|네요)|하고\s*싶(?:어|어요|어서|다|은데|은데요|네요)|시작|시작해줘|시작해\s*줘|시작해주세요|볼래|볼까))?(?:\s*(?:please|now|부탁해|부탁해요))?\s*\??$/i;
+const COACH_ASK_TIP_RE = /^(?:(?:네|응|어|좋아|좀|지금|바로|그럼|잠깐|일단|그리고|또|자)\s+)*(?:팁(?:\s*(?:좀|한\s*번|한번|주세요|줘|알려줘|알려주세요|부탁해|부탁해요|줄래|주실래|하나))*|도와\s*(?:줘|주세요|줄래|줄래요|줘요|주실래|주실래요)|도와줘요?|어떻게\s*말해(?:요|줄래|줘|줄래요)?|어떻게\s*말하면\s*(?:돼|되|돼요|되나요|좋을까|좋아|좋아요|될까|할까|할까요|하나요)?|어떻게\s*말해야\s*(?:돼|되|돼요|하나요|할까|할까요)?|어떨까(?:요)?|어떨까\s*싶어(?:요)?|어떤\s*게\s*좋을까(?:요)?)(?:\s*(?:please|now|부탁해|부탁해요))?\s*\??$/i;
 function isCoachingAsk(text){
   const t = String(text || '').replace(/\s+/g, ' ').trim();
   if (!t) return false;
@@ -579,16 +589,54 @@ function isCoachingAsk(text){
   if (COACH_ASK_STRONG_RE.test(t) && compact.length <= 600) return true;
   /* ③ 부드러운 코칭 신호 — 짧거나 묻는 표현이 함께 있을 때만 */
   if (COACH_ASK_SOFT_RE.test(t) && (compact.length <= 18 || /(좋을까|어때|될까|괜찮|알려|보여|도와|조언|힌트|추천|말해줘)/.test(t))) return true;
+  /* ④ v1.6.1 — 짧은 “코칭·면접 코칭·코칭 부탁” / “팁·도와줘·어떻게 말해·어떨까” → AI 옆자리 코치 */
+  if (compact.length <= 30 && (COACH_ASK_SHORT_RE.test(t) || COACH_ASK_TIP_RE.test(t))) return true;
   return false;
 }
 /* ═══════════════════════════════════════════════════════════════════════════
    v1.6 — 제출 전 4갈래 의도 라우터 (model_answer · ask · switch · answer)
-   · 점수 오판 0건: 모범답안·코칭·전환/중단은 절대 채점하지 않는다.
-   · '모험답'·'모범 담' 같은 음성 인식 오타도 모범답안 요청으로 잡는다.
+   v1.6.1 — 음성 오타(모범다·모범다다·모범답·모험다·모험답) 모범답안 인식 +
+            짧은 발화·명령어·잡담은 절대 채점하지 않는 “답변 길이·완결성 가드”(clarify) 추가
+   · 점수 오판 0건: 모범답안·코칭·전환/중단·짧은 발화는 절대 채점하지 않는다.
    ═══════════════════════════════════════════════════════════════════════════ */
-const ANSWER_INTENT_MODEL_RE = /(모범\s*답안|모범\s*답변|모법\s*답안|모법\s*답변|모험\s*답|모험답|모험\s*다음|모험\s*다안|모험\s*담|모범\s*담|모범\s*닫|모범\s*다[안음]|모든\s*답안|모음\s*답안|모델\s*답안|백점\s*답|100\s*점\s*(?:답|답안|답변)|정답\s*(?:알려|보여)|예시\s*답변|답변\s*예시|예시\s*답|샘플\s*답변|모범\s*앤서|(?:sample|model|example)\s*answers?|mobeom)/i;
+const ANSWER_INTENT_MODEL_RE = /(모범\s*답안|모범\s*답변|모법\s*답안|모법\s*답변|모험\s*답|모험답|모험\s*다음|모험\s*다안|모험\s*담|모범\s*담|모범\s*닫|모범\s*다[안음]|모든\s*답안|모음\s*답안|모델\s*답안|백점\s*답|100\s*점\s*(?:답|답안|답변)|정답\s*(?:알려|보여)|예시\s*답변|답변\s*예시|예시\s*답|샘플\s*답변|모범\s*앤서|모번다다?|모벋다다?|모범다다?|모번다다?|모범\s*답|모험\s*다|모법\s*답|모버\s*답|모벋\s*답|(?:sample|model|example)\s*answers?|mobeom)/i;
 const ANSWER_INTENT_SWITCH_RE = /^(?:(?:다른|딴)\s*(?:거|것|질문|문제|난이도)(?:\s*(?:로|으로))?\s*(?:할래|할게|해|해줘|해주세요|보여줘|볼래|보여|주세요|주면\s*돼|하고\s*싶어|하고싶어)?|(?:난이도|레벨|단계)\s*(?:를|가)?\s*(?:바꿔|바꿔줘|바꿔주세요|변경|변경해줘|다시\s*(?:선택|고르|골라)|전환|바꿀래|바꿀게|바꿔\s*줘)(?:\s*(?:줘|주세요|할래|볼래))?|(?:그만|종료|중단|멈춰|스톱|stop|quit)(?:\s*(?:할래|할게|해|해줘|해주세요|할까|둘래|하고\s*싶어|하고\s*싶어요))?|(?:다음|다음\s*질문|넘어가|건너뛰|건너뛰기|스킵|skip|next|pass)(?:\s*(?:질문|으로|로|해줘|해주세요|할래|할게|해|가|가자))?|(?:질문|문제)\s*(?:그만|바꿔|건너뛰)|다른\s*(?:질문|거)\s*(?:로)?\s*(?:해|줘|할래|볼래|보여줘|주세요)?|change|switch)(?:[\s.!?~…]*)$/i;
 const ANSWER_INTENT_COACH_RE = /(코칭\s*(?:해\s*줘|해줘|해\s*주세요|해주세요|좀|받고|해\s*볼래|해봐)|coach\s*me|도와\s*(?:줘|주세요|줄래)|조언\s*(?:해|줘|주세요)|피드백\s*(?:해|줘|주세요)|힌트\s*(?:줘|주세요|좀)|어떻게\s*말(?:하면|할까|해야|하는)|어디를?\s*(?:좀\s*)?강조|강조해서\s*말|이렇게\s*말하면\s*(?:될까|어때)|어떨까|될까|괜찮을까)/i;
+/* v1.6.1 — 짧은 발화·명령어·잡담은 절대 채점 금지: 공백 제외 15자 미만 또는 명령 키워드가 섞인 짧은 발화는 clarify(친절한 확인)로 보낸다 */
+const ANSWER_MIN_ANSWER_CHARS = 15;
+const ANSWER_CMD_WORD_RE = /(다음|코칭|모범|모험|모법|모버|모벋|그만|멈춰|스톱|잠깐|쉬자|등록|질문|부탁|패스|스킵|넘어가|건너\s*뛰|도와줘|팁|어떨까)/;
+const ANSWER_SENTENCE_SIGNAL_RE = /(했습니다|했어요|되었습니다|이었습니다|였습니다|입니다|이에요|예요|습니다|합니다|했고|했던|하는|해서|하여|경험|프로젝트|성과|담당|개선|달성|매출|팀원|고객|데이터|분석|결과|경력|근무|증가|감소|절감|성장|이끌|줄였|늘렸)/;
+const ANSWER_NEXT_WORD_RE = /(다음|넘어가|건너\s*뛰|스킵|패스|next|skip|pass)/i;
+const ANSWER_STOP_WORD_RE = /(그만|멈춰|스톱|스탑|잠깐|잠시|쉬자|쉬어|중단|종료|끝내|stop|quit)/i;
+const ANSWER_CMD_FILLER_RE = /(부탁합니다|부탁해요|부탁해|부탁|해주세요|해줘요|해줘|해줄래요|해줄래|해요|질문|문제|문항|좀|지금|바로|그냥|제발|한\s*번|한번|다시|네|응|어|please|now)/gi;
+const ANSWER_CLARIFY_MSG = '방금 말씀하신 게 다음 질문/코칭/모범답안 요청이신가요? 아니면 실제 답변으로 계속 말씀해 주세요!';
+function answerClarifyMsg(){ return (typeof ai !== 'undefined' && ai && ai.lang === 'en') ? 'Was that a request for the next question, coaching, or a model answer? Or please continue with your actual answer.' : ANSWER_CLARIFY_MSG; }
+function isLooseNextCommand(text){
+  const s = String(text || '').trim();
+  if (!s || !ANSWER_NEXT_WORD_RE.test(s)) return false;
+  const compact = s.replace(/\s+/g, '');
+  if (compact.length > 30) return false;
+  const rest = s.replace(new RegExp(ANSWER_NEXT_WORD_RE.source, 'gi'), ' ').replace(ANSWER_CMD_FILLER_RE, ' ').replace(/[\s.?!~…,()\[\]{}]/g, '');
+  return rest.length <= 1;
+}
+function isLooseStopCommand(text){
+  const s = String(text || '').trim();
+  if (!s || !ANSWER_STOP_WORD_RE.test(s)) return false;
+  const compact = s.replace(/\s+/g, '');
+  if (compact.length > 20) return false;
+  const rest = s.replace(new RegExp(ANSWER_STOP_WORD_RE.source, 'gi'), ' ').replace(ANSWER_CMD_FILLER_RE, ' ')
+    .replace(/(하고\s*싶어|하고\s*싶어요|할래|할래요|할게|할게요|둘래|둘래요|둘게|하자|해|해요|해줘|해주세요|줘|주세요)/gi, ' ')
+    .replace(/[\s.?!~…,()\[\]{}]/g, '');
+  return rest.length <= 1;
+}
+function isShortNonAnswer(text){
+  const t = String(text || '').trim();
+  if (!t) return true;
+  const compact = t.replace(/\s+/g, '');
+  if (compact.length < ANSWER_MIN_ANSWER_CHARS) return true;
+  if (compact.length <= 30 && ANSWER_CMD_WORD_RE.test(t) && !ANSWER_SENTENCE_SIGNAL_RE.test(t)) return true;
+  return false;
+}
 function classifyAnswerIntent(text){
   const t = String(text || '').replace(/\s+/g, ' ').trim();
   if (!t) return 'answer';
@@ -597,10 +645,14 @@ function classifyAnswerIntent(text){
   if (ANSWER_INTENT_MODEL_RE.test(t) && compact.length <= 80) return 'model_answer';
   /* ② 전환·중단 — 절대 채점 금지 */
   if (compact.length <= 40 && ANSWER_INTENT_SWITCH_RE.test(t)) return 'switch';
+  if (isLooseNextCommand(t)) return 'switch';
+  if (isLooseStopCommand(t)) return 'switch';
   /* ③ 코칭·도움 요청 — 절대 채점 금지 */
   if (compact.length <= 160 && ANSWER_INTENT_COACH_RE.test(t)) return 'ask';
   if (isCoachingAsk(t)) return 'ask';
-  /* ④ 실제 면접 답변만 채점 */
+  /* ④ v1.6.1 — 짧은 발화·명령어·잡담 — 절대 채점 금지 (친절히 확인하거나 명령을 즉시 실행) */
+  if (isShortNonAnswer(t)) return 'clarify';
+  /* ⑤ 실제 면접 답변만 채점 */
   return 'answer';
 }
 function toastSafe(msg){ try { toast(msg); } catch(e){} }
@@ -630,7 +682,7 @@ function handleAnswerSwitchIntent(val){
     return;
   }
   /* 다음 질문 / 건너뛰기 → 코칭 카드가 있으면 다음으로, 아니면 현재 질문 건너뛰기 */
-  if (/^(?:(?:다음|다음\s*질문|넘어가|건너뛰|스킵|skip|next|pass|다른\s*질문))/i.test(compact)) {
+  if (/^(?:(?:다음|다음\s*질문|넘어가|건너뛰|스킵|skip|next|pass|다른\s*질문))/i.test(compact) || isLooseNextCommand(t)) {
     if (ai.phase === 'coaching' && ai.pendingNext) { goNext(); return; }
     if (typeof skipRoomQuestion === 'function') { skipRoomQuestion(); return; }
   }
@@ -645,7 +697,9 @@ function handleAnswerSwitchIntent(val){
     reopenDifficultyPickerFromRoom();
     return;
   }
-  /* 그만 / 종료 / 멈춰 */
+  /* v1.6.1 — “멈춰·스톱·잠깐·쉬자”는 면접을 끝내지 않고 마이크만 즉시 멈춰 조용히 대기 (채점·다음 질문 0건) */
+  if (isTypedQuietPause(t)) { Flow.quietPause(); return; }
+  /* 그만 / 종료 / 중단 / 멈춰 */
   if (/(그만|종료|중단|멈춰|스톱|stop|quit)/i.test(t)) { Flow.stopInterview(); return; }
 }
 function submitAnswer(){
@@ -655,8 +709,11 @@ function submitAnswer(){
   const ta = $('#ansInput');
   const val = ta.value.trim();
   if (!val){
+    /* v1.6.1 — 빈 입력: 마이크는 즉시 종료, 조용히 대기 (억지 채점·다음 질문 이동 0건) */
+    Flow.state = 'idle';
+    setFlowStrip('idle', '🔇 조용히 기다릴게요 — 답변을 말씀하시거나 직접 적어 주세요. (채점·다음 질문 이동 없음)');
     const err = $('#ansErr');
-    err.textContent = '답변을 조금 더 적어 주세요. (5자 이상)';
+    err.textContent = '아직 답변이 비어 있어요. 답변을 말씀하시거나(🎤) 적어 주세요 — “다음 질문”·“코칭”·“모범답안”도 말로 할 수 있어요.';
     err.hidden = false;
     ta.focus();
     return;
@@ -674,6 +731,16 @@ function submitAnswer(){
   }
   if (answerIntent === 'switch') { handleAnswerSwitchIntent(val); return; }
   if (answerIntent === 'ask') { handleAnswerAskIntent(val); return; }
+  /* v1.6.1 — 짧은 발화·명령어·잡담은 절대 채점하지 않는다 (36점 오판 0건). 친절히 확인한다. */
+  if (answerIntent === 'clarify') {
+    $('#ansErr').hidden = true;
+    Flow._clear(); Flow.state = 'idle';
+    setFlowStrip('idle', '🤔 ' + answerClarifyMsg());
+    setRobotMood('idle');
+    toastSafe('🤔 ' + answerClarifyMsg());
+    try { Robot.say(answerClarifyMsg(), { speak: false, ms: 7000 }); } catch(e){}
+    return;
+  }
   if (val.length < 5){
     const err = $('#ansErr');
     err.textContent = '답변을 조금 더 적어 주세요. (5자 이상)';
@@ -4021,6 +4088,10 @@ function dynamicJobFromText(raw){
   t = t.replace(/(오늘|지금|바로|일단|제발|빨리|그냥|이따|내일|저는|나는|내가|제가|나|저|좀)/g, ' ');
   const toks = t.split(/\s+/).map(s => s.replace(/^(?:[\[\](){}'"“”‘’])|(?:[\[\](){}'"“”‘’:：,.!?])$/g, '')).map(s => s.replace(/(에서|으로|의|은|는|을|를|에|도|만|와|과|이랑|랑|하고|쪽|분야)$/i, '')).filter(Boolean);
   if (!toks.length || toks.length > 3) return null;
+  /* v1.6.1 버그 3 — 의문·청유·구어체 어미(“줄래”·“부탁”·“아직”·“등록증”)가 섞인 발화는 직무명이 아니다.
+     두 어절 이상 문장형 입력도 직무명으로 쓰지 않는다 (예: “등록증 줄래 면접” → job 없음). */
+  if (toks.length >= 2) return null;
+  if (toks.some(tk => /(줄래|줄래요|해줘|해줄래|할래|할래요|부탁|부탁해|부탁해요|부탁합니다|아직|등록|등록증|다시|어디|코칭|뭐야|뭐지|어떻게|왜)/.test(tk))) return null;
   let c = toks.join(' ').trim();
   if (c.length < 1 || c.length > 20) return null;
   if (DYN_JOB_STOP.test(c)) return null;
@@ -4137,7 +4208,7 @@ function extractCount(text){
   if (m && KO_NUM[m[1]]) return KO_NUM[m[1]];
   return null;
 }
-const COMPANY_STOP = /^(면접|면접인데|면접이고|면접에서|면접을|면접이|면접은|인터뷰|interview|질문|문항|문제|집중|집중해줘|집중해|집중해요|집중하자|집중해서|시작|시작해|시작해줘|시작해요|시작하자|해줘|해주세요|해봐|줘|좀|제발|빨리|지금|바로|당장|모드|으로|로|에서|인데|이고|이면|이야|야|이요|요|with|for|at|in|the|a|an|and|of|please|mode|focus|questions?|question|start|begin|go|to|on|me|my|do|case|스터디|study|맞춤|맞춤형|준비|준비해줘|준비해|담당자|담당|매니저|실무자|리더|책임자|체험|연습|바꿔|바꿔줘|바꿔주세요|전환|전환해|전환해줘|돌려|돌려줘|틀어줘|면접관|직무|포지션|position|role|회사|기업|케이스|정보|브리핑|소개|평판|기사|보여줘|보여|알려줘|요약|주요|어때|경영|비즈니스|프로덕트|콘텐츠|미디어|신입|인턴|공공|금융|해외|글로벌|개발|스타트업|대기업|네카라쿠베|빅테크|주니어|공채|플랫폼|스타트|초기|부서|팀|에|도|만|는|은|이|가|을|를|와|과|싶어|싶어요|싶다|싶은데|지원|지원하고|지원해|지원해서|지원하는|보고|보고서|일하고|일할|다니고|다닐|하고|해줘|해줘요|해주세요|해요|해|볼래|볼래요|볼게|할래|할래요|할게|부탁해|부탁해요|원해|원해요|좋아|좋아요|어때|어때요|어떨까|될까|좋을까|추천|알려줘|괜찮아|면접하고|취업|준비중|지망|희망|관심|쪽|분야|직무로|쪽으로|으로|로)$/;
+const COMPANY_STOP = /^(면접|면접인데|면접이고|면접에서|면접을|면접이|면접은|인터뷰|interview|질문|문항|문제|집중|집중해줘|집중해|집중해요|집중하자|집중해서|시작|시작해|시작해줘|시작해요|시작하자|해줘|해주세요|해봐|줘|좀|제발|빨리|지금|바로|당장|모드|으로|로|에서|인데|이고|이면|이야|야|이요|요|with|for|at|in|the|a|an|and|of|please|mode|focus|questions?|question|start|begin|go|to|on|me|my|do|case|스터디|study|맞춤|맞춤형|준비|준비해줘|준비해|담당자|담당|매니저|실무자|리더|책임자|체험|연습|바꿔|바꿔줘|바꿔주세요|전환|전환해|전환해줘|돌려|돌려줘|틀어줘|면접관|직무|포지션|position|role|회사|기업|케이스|정보|브리핑|소개|평판|기사|보여줘|보여|알려줘|요약|주요|어때|경영|비즈니스|프로덕트|콘텐츠|미디어|신입|인턴|공공|금융|해외|글로벌|개발|스타트업|대기업|네카라쿠베|빅테크|주니어|공채|플랫폼|스타트|초기|부서|팀|에|도|만|는|은|이|가|을|를|와|과|싶어|싶어요|싶다|싶은데|지원|지원하고|지원해|지원해서|지원하는|보고|보고서|일하고|일할|다니고|다닐|하고|해줘|해줘요|해주세요|해요|해|볼래|볼래요|볼게|할래|할래요|할게|부탁해|부탁해요|원해|원해요|좋아|좋아요|어때|어때요|어떨까|될까|좋을까|추천|알려줘|괜찮아|면접하고|취업|준비중|지망|희망|관심|쪽|분야|직무로|쪽으로|으로|로|아직|등록|등록증|줄래|줄래요|줄까|줄까요|해줄래|해줄래요|부탁|부탁해|부탁해요|부탁합니다|부탁드려요|코칭|다시|어디|어디서|어디에|뭐야|뭐지|뭐예요|뭐냐|누구|왜|언제|어느|어떤|어떻게|해요|해줄게|할게요|할래요|볼래요|볼게요|좋아요|좋겠어|좋겠어요|싶어요|있는지|있나요|있어요|없어요|되나요|돼요|그래서|그런데|근데|그리고|저기|저기요|일단|잠깐|잠시)$/;
 function extractCompany(text, jobMatch){
   let t = String(text || '');
   t = t.replace(/영어|english|한국어|한국말|한글|korean|hanguk|hangook|hankuk|hankook/gi, ' ');
@@ -4154,11 +4225,17 @@ function extractCompany(text, jobMatch){
     /* v1.5.3 버그 3 — 구어체 어미가 붙은 토큰(“보고싶어”·“지원하고”·“일하고싶어”)은 회사명에서 제외 */
     if (/(싶어|싶어요|싶다|지원하고|지원해|지원|일하고|다니고|볼래|볼게|할래|할게|해줘|해주세요|부탁해|원해|좋을까|어떨까|될까|어때|보고|쪽으로|쪽|분야|직무|포지션)(?:요)?$/.test(tok)) continue;
     if (/(싶어|싶어요|지원|일하고|다니고|볼래|해줘|부탁해|보고싶)/.test(tok)) continue;
+    /* v1.6.1 버그 3 — 의문·청유·구어체 어미(“줄래”·“해줘”·“할래”·“부탁”·“아직”·“등록증”)가 붙은 토큰은 절대 회사명이 아니다 */
+    if (/(줄래|줄래요|줄까|줄까요|해줄래|해줄래요|해줘|해줘요|해주세요|할래|할래요|할게|할게요|부탁|부탁해|부탁해요|부탁합니다|부탁드려요|아직|등록|등록증|다시|어디|어디서|코칭|뭐야|뭐지|뭐예요|뭐냐|왜|언제|어느|어떻게|일까|될까|어때|어떨까|좋을까|인가요|인가|이에요|예요|입니다|합니다|했어|했어요|했다|한다|하자|보자|보고)(?:요)?$/.test(tok)) continue;
+    if (/(줄래|부탁|등록증|아직|코칭)/.test(tok)) continue;
     /* v1.5.3 — 직무명의 나머지 조각(“HR·인사”에서 ‘hr’만 지워진 ‘인사’)은 회사명이 아니다 */
     if (ROBOT_JOB_MAP.some(pair => pair[0].test(tok))) continue;
     keep.push(tok);
   }
   if (!keep.length) return null;
+  /* v1.6.1 버그 3 — 두 어절 이상 남으면 문장형 입력으로 보고 회사명으로 추출하지 않는다
+     (예: “아직 등록증 줄래 신입 공채 면접” → company 없음) */
+  if (keep.length >= 2) return null;
   let c = keep.join(' ');
   if (c.length > 24) c = c.slice(0, 24);
   if (!/[가-힣]/.test(c)) c = c.replace(/\b[a-z]/g, ch => ch.toUpperCase());
@@ -4226,7 +4303,13 @@ function parseRobotCommand(raw){
     return out;
   }
   /* v1.4.18 — 03 면접관·코칭 탭 전환 + 코칭 안내 · 면접 가이드 / 주의할 점 음성 읽기 (일반 ‘면접 시작’보다 먼저) */
-  if (compact.length <= 40 && ROOM_COACHING_RE.test(text)){ out.intent = 'coaching'; return out; }
+  /* v1.6.1 — “사람 면접관·현직자 예약·코칭 예약”처럼 명확히 03 사람 예약 탭을 말할 때만 03 탭 */
+  if (compact.length <= 40 && COACH_TAB_STRONG_RE.test(text)){ out.intent = 'coaching'; out.tabExplicit = true; return out; }
+  /* v1.6.1 — “팁·도와줘·어떻게 말해·어떨까” → AI 1:1 옆자리 코치 (언제나 #ovLiveCoach) */
+  if (compact.length <= 40 && COACH_ASK_TIP_RE.test(text)){ out.intent = 'aicoach'; return out; }
+  /* v1.6.1 — “면접 코칭·코칭 부탁” → coaching. 03 면접관·코칭 탭은 “사람 면접관/현직자 예약/코칭 예약/코칭 탭”처럼 명시할 때만 */
+  if (compact.length <= 40 && ROOM_AI_COACH_RE.test(text) && !COACH_TAB_EXPLICIT_RE.test(text)){ out.intent = 'coaching'; return out; }
+  if (compact.length <= 40 && ROOM_COACHING_RE.test(text)){ out.intent = 'coaching'; out.tabExplicit = COACH_TAB_EXPLICIT_RE.test(text); return out; }
   if (compact.length <= 40 && ROOM_GUIDEHELP_RE.test(text)){ out.intent = 'guidehelp'; return out; }
   if (compact.length <= 40 && ROOM_CAUTION_RE.test(text)){ out.intent = 'cautionhelp'; return out; }
   /* 면접 시작 (회사명 · 문항 수 · 직무 · 언어 · 면접관 유형 추출) */
@@ -4331,8 +4414,28 @@ const ROOM_LANG_STRIP_RE = new RegExp('(?:' + ROOM_LANG_KO_WORD + '|' + ROOM_LAN
 const ROOM_CMD_STABILIZE_MS = 250;
 const ROOM_STOP_RE = /^(?:(?:아|아이|아니|어|음|이제|그냥|잠깐|잠시|잠시만|지금|지금은|이제는|일단|면접|좀|나|난|내가|저|저는|제가|저기|저기요|여보세요|이봐|이봐요|자|근데|그런데|그래서|아무튼|암튼|수고\s*하셨습니다|수고\s*했어요|수고\s*했어|고생\s*했어요|고생\s*했어|여기까지|이만|ok|okay|now|alright|all\s*right|um|uh|well|so|then|just|please|hey|peter)\s+)*(?:그\s*만(?:\s*(?:해|해요|해줘|해주세요|하고\s*싶어[가-힣]*|하고\s*싶습니다|하고\s*싶다|하고\s*싶은데[가-힣]*|하고\s*싶어서|할래[가-힣]*|할게[가-힣]*|할까[가-힣]*|둘래[가-힣]*|둘게[가-힣]*|하자[가-힣]*|두고\s*싶어[가-힣]*|두겠[가-힣]*))*|그만두고\s*싶어[가-힣]*|그만둘래[가-힣]*|그만둘게[가-힣]*|그만두겠[가-힣]*|그만두자[가-힣]*|관두고\s*싶어[가-힣]*|관둘래[가-힣]*|관둘게[가-힣]*|안\s*할래[가-힣]*|안할래[가-힣]*|하지\s*않을래[가-힣]*|접을래[가-힣]*|때려\s*칠래[가-힣]*|때려칠래[가-힣]*|이제\s*됐어[가-힣]*|됐어\s*그만|이만\s*그만|그만\s*이만|멈춰(?:\s*(?:줘|줘요|주세요))?|그만해(?:\s*(?:줘|요|주세요))?|중단(?:\s*(?:해|해요|해줘|해주세요|할래|할게))?|중지(?:\s*(?:해|해요|해줘|해주세요))?|끝내(?:\s*(?:줘|줘요|주세요|줄래|줄게))?|끝낼래|종료(?:\s*(?:해|해요|해줘|해주세요|할래))?|스톱|스탑|stop(?:\s*(?:it|this|now|please|the\s*interview))?|quit|exit|(?:i\s*(?:want|wanna|would\s*like)\s*to|let\s*me)\s*(?:stop|quit|end)(?:\s*(?:it|this|the\s*interview))?|i\s*dont\s*want\s*to\s*(?:continue|do\s*this|go\s*on)|thats\s*enough|that\s*is\s*enough|end\s*(?:it|this|the\s*interview)|(?:ku|gu|geu|keu)\s*man(?:\s*(?:hae|haeyo|hago\s*(?:sipeo|shipeo|shipo|sippo)|hal\s*lae|hal\s*ge|dul\s*lae|dul\s*ge))?)(?:\s*(?:please|now|부탁해|부탁해요|제발))?$/;
 const ROOM_NEXT_RE = /^(?:(?:네|응|어|좋아|좋아요|그래|그래요|자|그럼|바로|지금|잠깐|ok|okay|now|alright|please|yeah|yes)\s+)*(?:다음(?:\s*(?:질문|문제|문항|걸음|단계|것|거|으로|로|넘어가|넘어가줘|넘어가요|넘어가주세요|가|가자|가요|해|해줘|해요|해주세요|틀어|틀어줘|보여줘|보여|시작|할래|할게))*|넘어가(?:\s*(?:줘|요|주세요|볼게|볼래))?|패스(?:\s*(?:할래|할게|해|해줘|해요))?|건너\s*뛰(?:\s*(?:기|어|어줘|어요|어주세요|자|어\s*볼래))?|스킵(?:\s*(?:해|해줘|해요|할래))?|skip(?:\s*(?:it|this|one|please|now))*|next(?:\s*(?:question|one|please|now|go))*|pass(?:\s*(?:it|this|please|now))*|go\s*next|move\s*on|(?:딴|다른)\s*(?:질문|문제|문항|거|것)(?:\s*(?:으로|로|넘어가|넘어가줘|넘어가요|넘어가주세요|해|해줘|해요|주세요|보여줘|보여|할래|할게|틀어|시작|가|가자))*|(?:daum|daeum|taum|dahm)(?:\s*(?:jilmun|question))?|넥스트(?:\s*(?:질문|퀘스천))?)(?:\s*(?:please|now|부탁해|부탁해요|제발))?$/;
-const ROOM_SAMPLE_KW_RE = /(모범\s*답안|모범\s*답변|모법\s*답안|모법\s*답변|모험\s*다음|모험\s*답안|모험\s*답|모험답|모험\s*다반|모범\s*다반|모범\s*담|모험\s*담|못\s*본\s*답안|못본\s*답안|모든\s*답안|모음\s*답안|모범\s*방안|모델\s*답안|모범\s*답|답안\s*알려|예시\s*답변|답변\s*예시|예시\s*답|샘플\s*답변|가이드\s*답안|샘플\s*앤서|모델\s*앤서|모범\s*앤서|(?:sample|model|example)\s*answers?|mobeom|mobeom\s*dahan|mot\s*bon\s*(?:dahan|dapan|dab\s*an)|sample\s*dahan|model\s*dahan)/;
-const ROOM_SAMPLE_FILLER_RE = /(알려줘|알려|보여줘|보여주세요|보여|보기|들려줘|들려|열어줘|열어|켜줘|해줘|주세요|줘|좀|지금|바로|다시|한번|한\s*번|please|show|me|the|a|let|see|what|is|whats|s|to|tell|give|read|can|could|would|you|now|again|for|it|question|부탁해|부탁해요|말해|말해줘|대답해줘|대답)/g;
+/* v1.6.1 — 말로 “그만/멈춰/스톱/잠깐/쉬자”는 면접을 끝내지 않고 마이크만 즉시 멈춰 조용히 대기한다 */
+const ROOM_QUIET_PAUSE_RE = /^(?:(?:네|응|어|좋아|그래|자|그럼|일단|지금|이제|좀|그냥)\s+)*(?:그만(?:해|해요|해줘|해주세요)?|멈춰(?:줘|줘요|주세요)?|멈춤|스톱|스탑|stop|잠깐|잠깐만|잠시|잠시만|쉬자|쉬어|쉬어요|쉬자요|쉬고\s*싶어(?:요)?|잠깐\s*쉬자|잠깐\s*쉬어|잠깐\s*멈춰|잠시\s*멈춰|잠깐만\s*멈춰)(?:\s*(?:please|now|부탁해|부탁해요))?$/;
+function isQuietPauseUtterance(text){
+  const t = normalizeCmd(text);
+  if (!t) return false;
+  return ROOM_QUIET_PAUSE_RE.test(t);
+}
+function isTypedQuietPause(text){
+  /* 답변칸에 직접 써서 제출한 “멈춰·스톱·잠깐·쉬자”만 조용히 대기. “그만”은 기존대로 면접 종료. */
+  const t = normalizeCmd(text);
+  if (!t) return false;
+  if (/^(?:그만|그만해|그만해요|그만해줘|그만해주세요)$/.test(t)) return false;
+  return isQuietPauseUtterance(t);
+}
+/* v1.6.1 — 면접 중 “코칭/면접 코칭/코칭 부탁/도와줘/어떻게 말해/팁/어떨까”는 03 사람 예약 탭이 아니라
+   AI 1:1 옆자리 코치(피키)로 바로 연다. “사람 면접관”·“현직자 예약”·“코칭 예약”·“코칭 탭”처럼
+   명확히 03 탭을 말할 때만 03 면접관·코칭 탭으로 이동한다. */
+const COACH_TAB_EXPLICIT_RE = /(사람\s*면접관|현직자\s*(?:예약|코칭|연결|상담|분)?|면접관\s*예약|코칭\s*예약|예약\s*(?:하기|해줘|해주세요)|유료\s*면접관|코칭\s*(?:탭|화면|페이지|프로그램|안내|가이드)|면접관\s*코칭\s*(?:탭|화면|페이지|프로그램))/;
+const COACH_TAB_STRONG_RE = /(사람\s*면접관|현직자\s*예약|면접관\s*예약|코칭\s*예약|예약\s*(?:하기|해줘|해주세요|할래|볼래)|유료\s*면접관|현직자\s*(?:연결|상담|코칭))/;
+const ROOM_AI_COACH_RE = /^(?:(?:네|응|어|좋아|좀|지금|바로|그럼|잠깐|일단|그리고|또|자)\s+)*(?:(?:(?:면접픽\s*)?면접\s*코칭|(?:(?:면접픽\s*)?(?:ai\s*)?)코칭)(?:\s*(?:좀|한\s*번|한번))?(?:\s*(?:부탁(?:해|해요|합니다|드려요|드립니다|좀)?|해\s*줘|해줘|해\s*주세요|해주세요|해\s*볼래|해볼래|해\s*볼까|해볼까|해|줘|주세요|받고\s*싶(?:어|어요|어서|다|은데|은데요|네요)|받아\s*볼래|받아볼래|받을래|받을게|듣고\s*싶(?:어|어요|어서|다|은데|은데요|네요)|하고\s*싶(?:어|어요|어서|다|은데|은데요|네요)|시작|시작해줘|시작해\s*줘|시작해주세요|볼래|볼까))?|팁(?:\s*(?:좀|한\s*번|한번|주세요|줘|알려줘|알려주세요|부탁해|부탁해요|줄래|주실래|하나))*|도와\s*(?:줘|주세요|줄래|줄래요|줘요|주실래|주실래요)|도와줘요?|어떻게\s*말해(?:요|줄래|줘|줄래요)?|어떻게\s*말하면\s*(?:돼|되|돼요|되나요|좋을까|좋아|좋아요|될까|할까|할까요|하나요)?|어떻게\s*말해야\s*(?:돼|되|돼요|하나요|할까|할까요)?|어떨까(?:요)?|어떨까\s*싶어(?:요)?|어떤\s*게\s*좋을까(?:요)?)(?:\s*(?:please|now|부탁해|부탁해요))?\s*\??$/i;
+const ROOM_SAMPLE_KW_RE = /(모범\s*답안|모범\s*답변|모법\s*답안|모법\s*답변|모험\s*다음|모험\s*답안|모험\s*답|모험답|모험\s*다반|모범\s*다반|모범\s*담|모험\s*담|못\s*본\s*답안|못본\s*답안|모든\s*답안|모음\s*답안|모범\s*방안|모델\s*답안|모범\s*답|모범다다?|모벋다다?|모번다다?|모버\s*답|모벋\s*답|모법\s*답|모험\s*다|답안\s*알려|예시\s*답변|답변\s*예시|예시\s*답|샘플\s*답변|가이드\s*답안|샘플\s*앤서|모델\s*앤서|모범\s*앤서|(?:sample|model|example)\s*answers?|mobeom|mobeom\s*dahan|mot\s*bon\s*(?:dahan|dapan|dab\s*an)|sample\s*dahan|model\s*dahan)/;
+const ROOM_SAMPLE_FILLER_RE = /(알려줘|알려|보여줘|보여주세요|보여|보기|들려줘|들려|열어줘|열어|켜줘|해줘|주세요|줘|좀|지금|바로|다시|한번|한\s*번|please|show|me|the|a|let|see|what|is|whats|s|to|tell|give|read|can|could|would|you|now|again|for|it|question|부탁합니다|부탁해요|부탁해|부탁|말해|말해줘|대답해줘|대답)/g;
 /* ═══════════════════════════════════════════════════════════════
    v1.4.9 — 면접방 음성 명령 확장
    ① 같은 의도의 질문 유형 변형 요청: “이런 질문은 어떤 식으로 해?” · “다른 질문 유형” · “압박 질문은 어떻게 해?” · “꼬리질문은?”
@@ -4378,7 +4481,7 @@ const ROOM_JOB_SWITCH_RE = /^(?:(?:네|응|좀|지금|바로|잠깐|일단)\s+)?
 /* v1.4.3 — 구어체·앞뒤 수식어가 붙어 20~60자로 길어진 발화도 ‘답변 신호’가 없으면 핵심 의도로 즉시 명령 처리 */
 const ROOM_ANSWER_SIGNAL_RE = /(프로젝트|성과|매출|전환율|팀원|담당했|개선했|달성|고객|경력|리드했|근무|말씀드리|분석|줄였|늘렸|했습니다|했어요|이끌었|직접|데이터|팀과|결과|시절|면접관으로|일했|합니다|입니다)/;
 const ROOM_STOP_CORE_RE = /(?:그\s*만(?!큼|둔|두었)|멈춰|끝내|중단)/;
-const ROOM_SAMPLE_CORE_RE = /(?:모범(?!적)|모험\s*다음|모험\s*답|모험답|모험\s*다반|모범\s*담|모험\s*담|모법\s*답|모음\s*답안|못\s*본\s*답안|예시\s*답변|샘플\s*답변|모델\s*답안|답안\s*알려)/;
+const ROOM_SAMPLE_CORE_RE = /(?:모범(?!적)|모험\s*다음|모험\s*답|모험답|모험\s*다반|모범\s*담|모험\s*담|모법\s*답|모음\s*답안|못\s*본\s*답안|예시\s*답변|예시\s*답|샘플\s*답변|모델\s*답안|답안\s*알려|모범다다?|모벋다다?|모번다다?|모버\s*답|모벋\s*답|모험\s*다|모범\s*답)/;
 function looseRoomCommand(text){
   /* 실제 면접 답변 신호가 있으면 절대 명령으로 가로채지 않는다 */
   if (ROOM_ANSWER_SIGNAL_RE.test(text)) return null;
@@ -4434,8 +4537,16 @@ function parseRoomVoiceCommand(raw){
   if (lang){ out.intent = 'roomlang'; out.lang = lang; return out; }
   /* v1.6 — 난이도 변경: “난이도 바꿔” · “다른 난이도로” · “change difficulty” */
   if (/(난이도|레벨|단계|difficulty|level)/i.test(text) && /(바꿔|변경|전환|다시|다른|change|switch|갈아|고르|골라)/i.test(text)){ out.intent = 'roomdifficulty'; return out; }
+  /* v1.6.1 — “그만·멈춰·스톱·잠깐·쉬자”(단독) → 마이크 즉시 멈춤 + 조용히 대기 */
+  if (isQuietPauseUtterance(text)){ out.intent = 'roomstop'; out.quiet = true; return out; }
+  /* v1.6.1 — 음성 오타 “모범다·모범다다·모범답·모험다”가 섞인 짧은 발화 → 모범답안 (채점 0건) */
+  if (compact.length <= 40 && /(모범다다?|모벋다다?|모번다다?|모범\s*답|모법\s*답|모버\s*답|모벋\s*답|모험\s*다|모험\s*답)/.test(text)){ out.intent = 'sample'; return out; }
+  /* v1.6.1 — “사람 면접관·현직자 예약·코칭 예약”처럼 명확히 03 사람 예약 탭을 말할 때만 03 탭 */
+  if (compact.length <= 40 && COACH_TAB_STRONG_RE.test(text)){ out.intent = 'coaching'; out.tabExplicit = true; return out; }
+  /* v1.6.1 — “코칭·면접 코칭·코칭 부탁·도와줘·어떻게 말해·팁·어떨까” → AI 1:1 옆자리 코치 (03 탭은 명시할 때만) */
+  if (ROOM_AI_COACH_RE.test(text) && !COACH_TAB_EXPLICIT_RE.test(text)){ out.intent = 'coaching'; return out; }
   /* ①-a v1.4.18 — 03 면접관·코칭 탭 전환 + 코칭 안내 / 면접 가이드·주의할 점 음성 읽기 */
-  if (ROOM_COACHING_RE.test(text)){ out.intent = 'coaching'; return out; }
+  if (ROOM_COACHING_RE.test(text)){ out.intent = 'coaching'; out.tabExplicit = COACH_TAB_EXPLICIT_RE.test(text); return out; }
   if (ROOM_GUIDEHELP_RE.test(text)){ out.intent = 'guidehelp'; return out; }
   if (ROOM_CAUTION_RE.test(text)){ out.intent = 'cautionhelp'; return out; }
   /* ①-b v1.4.9 — 같은 의도의 질문 유형 변형 요청 (“이런 질문은 어떤 식으로 해?” · “다른 질문 유형” · “압박 질문은 어떻게 해?” · “꼬리질문은?”) */
@@ -4467,8 +4578,9 @@ function parseRoomVoiceCommand(raw){
   }
   /* ③ 즉시 중단·종료 */
   if (ROOM_STOP_RE.test(text)){ out.intent = 'roomstop'; return out; }
-  /* ④ 다음 질문·건너뛰기 */
+  /* ④ 다음 질문·건너뛰기 — v1.6.1: “부탁합니다 다음 다음 질문”처럼 앞말·반복이 붙은 짧은 다음 명령도 즉시 넘김 */
   if (ROOM_NEXT_RE.test(text)){ out.intent = 'roomnext'; return out; }
+  if (compact.length <= 30 && isLooseNextCommand(text)){ out.intent = 'roomnext'; return out; }
   /* ⑤ 가이드·체크리스트 */
   if (ROOM_GUIDE_RE.test(text)){ out.intent = 'roomguide'; return out; }
   /* ⑤-b v1.4.5 — “다른 직무/직무 바꿔/직무 갈아타줘” → 직무 갈아타기 (면접방을 나가 직무 선택으로) */
@@ -4526,6 +4638,37 @@ function interceptRoomVoiceCommand(raw, source){
   return true;
 }
 
+function onReportView(){
+  const r = $('#aiReport');
+  return !!(r && !r.hidden);
+}
+/* v1.6.1 — AI 1:1 옆자리 코치(피키 · #ovLiveCoach)를 바로 연다. 점수·질문은 그대로. */
+function openAiSideCoach(raw){
+  const msg = String(raw || '').trim();
+  const en = ai.lang === 'en';
+  const askText = msg || (en ? 'Can you coach me on this?' : '코칭 부탁해요');
+  try { TTS.cancel(); } catch(e){}
+  try { if (typeof SmartBarge !== 'undefined') SmartBarge.disarm(); } catch(e){}
+  try { if (Rec.active) Rec.cancel(); } catch(e){}
+  try { if (typeof robotListenBubble === 'function') robotListenBubble(false); } catch(e){}
+  try { if (typeof Flow !== 'undefined' && Flow._clear) Flow._clear(); } catch(e){}
+  try { if (typeof stopModelAudio === 'function') stopModelAudio(); } catch(e){}
+  try { setRobotMood('idle'); } catch(e){}
+  try { if (typeof Flow !== 'undefined' && !Flow.paused) Flow.state = 'idle'; } catch(e){}
+  try {
+    if (window.PICK_LIVE && typeof PICK_LIVE.askCoachQuestion === 'function'){ PICK_LIVE.askCoachQuestion(askText); return true; }
+    if (window.PICK_LIVE && typeof PICK_LIVE.askLiveCoach === 'function'){ PICK_LIVE.askLiveCoach('ask', askText); return true; }
+  } catch(e){}
+  try { openOverlay('ovLiveCoach'); return true; } catch(e){}
+  return false;
+}
+/* v1.6.1 — “면접 코칭/코칭 부탁”은 AI 옆자리 코치로. 03 사람 예약 탭은 명시적으로 말할 때만. */
+function routeCoachingCommand(cmd, source){
+  const t = String((cmd && (cmd.text || cmd.raw)) || '');
+  if (t && (cmd.tabExplicit || COACH_TAB_EXPLICIT_RE.test(t))) return openCoachingTab(source || 'room-voice');
+  try { Robot.say(ai.lang === 'en' ? 'Opening the 1:1 AI coach beside you — your question stays the same.' : '🎧 1:1 옆자리 AI 코치를 열게요 — 질문은 그대로예요.', { speak: false, ms: 4000 }); } catch(e){}
+  return openAiSideCoach(t);
+}
 function executeRoomVoiceCommand(cmd, source){
   if (!cmd || !cmd.intent) return false;
   if (!robotInRoom()) return false;
@@ -4534,6 +4677,8 @@ function executeRoomVoiceCommand(cmd, source){
     if (cmd.intent === 'roomstop'){ stopModelSimulation(); return true; }
     haltModelSim();
   }
+  /* v1.6.1 — 말로 “그만·멈춰·스톱·잠깐·쉬자”(단독)는 면접을 끝내지 않고 마이크만 즉시 멈춰 조용히 대기 */
+  if (cmd.intent === 'roomstop' && (cmd.quiet || isQuietPauseUtterance(cmd.raw || cmd.text))){ Flow.quietPause(); return true; }
   switch (cmd.intent){
     case 'roomlang': return switchRoomLang(cmd.lang);
     case 'sample': return showModelAnswerNow();
@@ -4542,7 +4687,7 @@ function executeRoomVoiceCommand(cmd, source){
     case 'strategyhelp': return speakCoachGuide('strategy');
     case 'guidehelp': return speakCoachGuide('intentstrategy');
     case 'cautionhelp': return speakCoachGuide('caution');
-    case 'coaching': return openCoachingTab(source || 'room-voice');
+    case 'coaching': return routeCoachingCommand(cmd, source || 'room-voice');
     case 'qvarhelp': return speakQvarHelp(cmd.qvar == null ? null : cmd.qvar);
     case 'roomstop': Flow.stopInterview(); return true;
     case 'roomdifficulty': reopenDifficultyPickerFromRoom(); return true;
@@ -5272,6 +5417,9 @@ const Rec = {
   async start(mode, opt){
     if (this.active){ this.stop('tap'); return; }
     if (this.starting) return;
+    /* v1.6.1 — 단일 마이크 통합: 면접실 답변 마이크가 켜지면 플로팅 부엉이의 1회 듣기·백그라운드 듣기를 먼저 내린다 */
+    try { if (typeof robotOneShotActive !== 'undefined' && robotOneShotActive) stopRobotOneShot(true); } catch(e){}
+    try { if (typeof robotSRRunning !== 'undefined' && robotSRRunning) stopRobotSR(); } catch(e){}
     /* v1.4.9 — 스마트 바지인 감시 스트림이 마이크를 잡고 있으면 즉시 놓아 SpeechRecognition 이 바로 쓸 수 있게 */
     try { if (typeof SmartBarge !== 'undefined') SmartBarge.disarm(); } catch(e){}
     const wantMode = mode || 'answer';
@@ -5737,6 +5885,21 @@ const Flow = {
     setRobotMood('paused');
     Robot.say('잠깐 멈췄어요. 이어서 하려면 “계속”, 그만하려면 “그만”이라고 말해 주세요.', { speak: true });
   },
+  /* v1.6.1 — “그만·멈춰·스톱·잠깐·쉬자” 또는 무음/빈 입력 → 마이크 즉시 종료 + 조용히 대기.
+     TTS 안내 없이 조용히 멈추고, 억지 채점·다음 질문 이동은 절대 하지 않는다. */
+  quietPause(){
+    this._clear();
+    try { TTS.cancel(); } catch(e){}
+    if (Rec.active) { try { Rec.cancel(); } catch(e){} }
+    try { if (typeof stopModelAudio === 'function') stopModelAudio(); } catch(e){}
+    try { $('#qAudio').pause(); } catch(e){}
+    this.paused = true;
+    this.state = 'paused';
+    const en = ai.lang === 'en';
+    setFlowStrip('paused', en ? '⏸ Paused quietly — tap 🎤 or say “continue” when you are ready. (no scoring, no auto-advance)' : '⏸ 잠시 멈췄어요 — 조용히 기다릴게요. 준비되면 🎤를 누르거나 “계속”이라고 말씀해 주세요. (채점·다음 질문 이동 없음)');
+    setRobotMood('paused');
+    try { toast(en ? '⏸ Stopped — waiting quietly.' : '⏸ 멈췄어요 — 조용히 기다릴게요.'); } catch(e){}
+  },
   resume(){
     if (!this.paused){
       if (ai.phase === 'answering' && this.state === 'idle') this.onQuestionShown();
@@ -5837,35 +6000,28 @@ function onAnswerRecordingDone(res){
   if (res.reason === 'tap'){
     if (handsFree && !Flow.paused && ai.phase === 'answering'){
       if (text.length >= 5){ submitAnswer(); }
-      else { toast('답변이 너무 짧아요. 다시 말해 주세요.'); Flow.startListening(); }
+      else {
+        /* v1.6.1 — 너무 짧은 발화: 자동 재청취 없이 마이크 종료 + 조용히 대기 (채점·다음 질문 0건) */
+        Flow._clear(); Flow.state = 'idle';
+        toast('답변이 너무 짧아요. 준비되면 🎤를 누르거나 “계속”이라고 말씀해 주세요.');
+        setRobotMood('idle');
+      }
     } else { setFlowStrip('idle'); setRobotMood('idle'); }
     return;
   }
-  /* silence · nospeech · max */
+  /* silence · nospeech · max — v1.6.1: 말이 없으면 마이크를 즉시 멈추고 조용히 기다린다 (억지 채점·자동 재청취·다음 질문 이동 0건) */
   if (text.length >= 5){
     if (handsFree && !Flow.paused && ai.phase === 'answering') submitAnswer();
     else { setFlowStrip('idle'); setRobotMood('idle'); }
-  } else if (handsFree && !Flow.paused && ai.phase === 'answering'){
-    /* v1.4.1 — 무음·빈 답변(onend 반복) 시 무한 질문 루프 방지:
-       안내 후 1회만 재청취, 그래도 비면 대기(다음 질문으로 강제 진행하지 않는다) */
-    Flow.retries = (Flow.retries || 0) + 1;
-    const emptyMsg = ai.lang === 'en'
-      ? "I couldn't hear you. Please speak, or say 'model answer' or 'stop'."
-      : "들리지 않았어요. 말씀하시거나 '모범답안', '그만'이라고 해주세요.";
-    if (Flow.retries <= 1){
-      setFlowStripText('🔁 ' + emptyMsg);
-      try { Robot.say(emptyMsg, { speak: false, ms: 5000 }); } catch(e){}
-      TTS.speak(emptyMsg, { lang: ai.lang }).then(() => {
-        if (handsFree && !Flow.paused && ai.phase === 'answering' && Flow.state === 'listening') Flow.startListening();
-        else if (handsFree && !Flow.paused && ai.phase === 'answering' && Flow.state === 'question') Flow.startListening();
-      });
-    } else {
-      Flow.state = 'idle';
-      setFlowStrip('idle', '🎤 ' + emptyMsg + (ai.lang === 'en' ? '' : ' (🤖 버튼으로도 말할 수 있어요)'));
-      setRobotMood('idle');
-      try { Robot.say(emptyMsg, { speak: false, ms: 5000 }); } catch(e){}
-      toast('🎤 ' + emptyMsg);
-    }
+  } else if (ai.phase === 'answering'){
+    Flow._clear(); Flow.state = 'idle';
+    if (Rec.active) { try { Rec.cancel(); } catch(e){} }
+    const quietMsg = ai.lang === 'en'
+      ? '🔇 Quiet — mic off, waiting. Tap 🎤 or say “continue” when ready. (no scoring, no auto-advance)'
+      : '🔇 조용히 기다릴게요 — 말씀하실 준비가 되면 🎤를 누르거나 “계속”이라고 말씀해 주세요. (억지 채점·다음 질문 이동 없음)';
+    setFlowStrip('idle', quietMsg);
+    setRobotMood('idle');
+    try { toast(quietMsg); } catch(e){}
   } else { setFlowStrip('idle'); setRobotMood('idle'); }
 }
 /* v1.5.2 — "내 경력을 직접 말로" 문장에서 직무와 경력 한 줄을 나눈다.
@@ -6502,7 +6658,10 @@ function executeRobotCommand(cmd, source){
     case 'strategyhelp': return robotInRoom() ? speakCoachGuide('strategy') : Robot.say('면접 화면에서 “답변 전략 알려줘”라고 말하면 코칭해 드릴게요.');
     case 'guidehelp': return robotInRoom() ? speakCoachGuide('intentstrategy') : Robot.say('면접 화면에서 “면접 가이드 알려줘”라고 말하면 지금 질문의 면접관 의도·답변 전략·주의할 점을 읽어드릴게요.');
     case 'cautionhelp': return robotInRoom() ? speakCoachGuide('caution') : Robot.say('면접 화면에서 “주의할 점 알려줘”라고 말하면 꼭 주의할 점을 읽어드릴게요.');
-    case 'coaching': return openCoachingTab(source || 'voice');
+    /* v1.6.1 — 면접 중·리포트 화면의 “면접 코칭/코칭 부탁”은 03 사람 예약 탭이 아니라 AI 1:1 옆자리 코치로.
+       홈 화면은 기존대로 03 면접관·코칭 탭 안내. */
+    case 'coaching': return (robotInRoom() || onReportView()) ? routeCoachingCommand(cmd, source || 'voice') : openCoachingTab(source || 'voice');
+    case 'aicoach': return openAiSideCoach(cmd.raw || cmd.text);
     case 'qvarhelp': return robotInRoom() ? speakQvarHelp(cmd.qvar == null ? null : cmd.qvar) : Robot.say('면접 화면에서 “이런 질문은 어떤 식으로 해?”라고 말하면 같은 의도의 다른 질문 유형을 들려드릴게요.');
     case 'pause': return Flow.pause();
     case 'resume': return Flow.resume();
@@ -6873,7 +7032,7 @@ function initWeb(){
   } catch(e){}
   /* 진단·테스트용 훅 */
   window.MO = {
-    version: '1.6',
+    version: '1.6.1',
     SR_SAMSUNG_SILENCE_MS, SR_CONT_MAX_ENDS, STT_FAIL_LIMIT,
     parseRobotCommand, silenceDecision, handleRobotChip, robotHear, toggleAnswerAudio, setAssistantChar,
     dynamicJobFromText, isBareInterviewStart, extractJobFromText,
@@ -6969,6 +7128,10 @@ function initWeb(){
     analyzeText, scoreAnswer, buildCoach, editLastAnswer, submitAnswer, startInterview, backToAnswering, splitCareerLine,
     cleanJobLabel, isCoachingAsk, appendDedupeText, interimRemainder,
     classifyAnswerIntent, handleAnswerAskIntent, handleAnswerSwitchIntent,
+    /* v1.6.1 — 단일 마이크·짧은 발화 가드·AI 옆자리 코치 라우팅·회사명 엄격 필터 훅 */
+    isQuietPauseUtterance, isTypedQuietPause, openAiSideCoach, routeCoachingCommand, COACH_TAB_EXPLICIT_RE, ROOM_AI_COACH_RE,
+    answerClarifyMsg, isShortNonAnswer, isLooseNextCommand, isLooseStopCommand, ANSWER_MIN_ANSWER_CHARS,
+    extractCompany, onReportView, quietPause(){ Flow.quietPause(); },
     startDeepTimer, stopDeepTimer, tickDeepTimer, finishDeepSession, isDeepSessionActive, reopenDifficultyPickerFromRoom,
     showResumeModelAnswer, localResumeModelAnswer, DEEP_SESSION_LIMIT_SEC, DEEP_WARN_SEC,
   };

@@ -801,8 +801,9 @@ input[type=range]{display:block; width:100%; height:40px; margin:0; accent-color
 .answer-audio-btn[aria-pressed="true"]{background:var(--ink); color:var(--ground)}
 .qa-list .answer-audio-btn{margin-top:6px; padding:0 12px}
 
-/* 모바일에서 로봇이 제출 버튼을 가리지 않게 자리 비워 두기 */
-@media (max-width: 819px){ body.in-room .composer-btns{padding-right:78px} }
+/* v1.6.1 — 면접실(interview room)에서는 플로팅 부엉이(피키)를 숨기고 단일 마이크(누르고 말하기)로 통합한다.
+   → 부엉이 오버레이·음성 가로채기·버튼 클릭 방해 0건 (홈·리포트 화면에서는 그대로 노출) */
+body.in-room .robot-dock{display:none !important}
 
 /* 플로팅 AI 로봇 */
 .robot-dock{position:fixed; right:14px; bottom:calc(78px + env(safe-area-inset-bottom)); z-index:70; display:flex; flex-direction:column; align-items:flex-end; gap:8px; pointer-events:none}

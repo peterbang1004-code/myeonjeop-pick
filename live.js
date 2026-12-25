@@ -1,5 +1,5 @@
 /* ═══════════════════════════════════════════════════════════════════════════
-   면접픽(PICK) v1.6 — live.js
+   면접픽(PICK) v1.6.1 — live.js
    ① 시그니처 히어로 '내 이력서를 직접 입력하고 연습하세요' (이력서 밀착 면접)
       · 피터방(Peter Bang) 가이드 KR·EN · 난이도 4단계(🟢 초급 3 · 🟡 중급 5 · 🟠 고급 10 · 🔴 심화 무제한 꼬리/최대 30분)
       · PII 자동 마스킹(브라우저) → PICK AI Router /api/resume-questions (Gemini 3.5 Flash Lite)
@@ -17,7 +17,7 @@
   const $ = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const VERSION = '1.6';
+  const VERSION = '1.6.1';
 
   /* 🔒 1줄 스위치 — 3월 정식 오픈(유료화) 시 true 로만 바꾸면 고급·심화가 구독 안내 모달로 잠긴다.
      지금은 무료 베타 체험 기간(false)이라 대표님·베타 테스터가 그대로 체험한다. */
@@ -293,6 +293,8 @@
       const sub = card.querySelector('.rdc-sub'); if (sub) sub.textContent = en ? m.subEn : m.subKo;
       const nm = card.querySelector('.rdc-name'); if (nm) nm.textContent = m.icon + ' ' + (en ? m.en : m.ko);
       const ct = card.querySelector('.rdc-count'); if (ct) ct.textContent = d === 'deep' ? (en ? 'Unlimited follow-ups' : '무제한 꼬리') : (en ? (m.count + ' questions') : (m.count + '문항'));
+      /* v1.6.1 — English 모드에서도 🔒 구독 회원 전용 배지를 영어로 (Subscriber only) */
+      const lk = card.querySelector('.rdc-lock'); if (lk) lk.textContent = en ? '🔒 Subscriber only' : '🔒 구독 회원 전용';
     });
     const title = $('#rhDiffTitle'); if (title) title.textContent = en ? 'Your interview starts! Choose a difficulty.' : '면접 시작합니다! 난이도를 선택해 주세요';
     const pol = $('#rhDiffPolicy'); if (pol) pol.textContent = en ? '🟠 Advanced (10) · 🔴 Deep dive (up to 30 min of follow-ups) are subscriber-only at the March launch. During the free beta they are open to try.' : '🟠 고급(10문항)·🔴 심화(최대 30분 꼬리 질문)는 3월 정식 오픈 시 구독 회원 전용이에요. 지금은 무료 베타 체험 기간이에요.';
