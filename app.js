@@ -39,6 +39,16 @@ function toast(msg){
 
 /* ───────────── overlays ───────────── */
 function openOverlay(id){
+  /* v1.6.2 — 어떤 오버레이가 열려도 파란 피키 인트로 모달·홍보 영상과 겹치지 않게 즉시 닫는다 */
+  try { if (typeof Welcome !== 'undefined' && Welcome.isOpen()) Welcome.suppress(); } catch(e){}
+  try { if (typeof stopPromoVideos === 'function') stopPromoVideos('modal'); } catch(e){}
+  if (id === 'ovLiveCoach'){
+    /* v1.6.2 — 옆자리 AI 코치 모달이 열리면 면접실 답변 마이크·흐름 타이머를 먼저 내려 단일 마이크를 비운다 */
+    try { if (typeof Rec !== 'undefined' && Rec.active) Rec.cancel(); } catch(e){}
+    try { if (typeof Flow !== 'undefined' && Flow._clear) Flow._clear(); } catch(e){}
+    try { if (typeof Flow !== 'undefined' && Flow.state === 'listening') Flow.state = 'idle'; } catch(e){}
+    try { if (typeof MicLock !== 'undefined' && MicLock.owner === 'room') MicLock.release('room'); } catch(e){}
+  }
   $$('.overlay').forEach(o => { o.hidden = (o.id !== id); });
   const o = $('#' + id);
   if (o) o.hidden = false;
@@ -48,6 +58,14 @@ function closeOverlay(id){
   const o = $('#' + id);
   if (o) o.hidden = true;
   if (!$$('.overlay').some(x => !x.hidden)) document.body.classList.remove('sheet-open');
+  /* v1.6.2 — 옆자리 AI 코치 모달을 닫으면 코치 TTS·코치 마이크를 즉시 멈추고 단일 마이크를 면접실/상시 피키로 넘긴다 */
+  if (id === 'ovLiveCoach'){
+    try { if (window.PICK_LIVE && PICK_LIVE.stopCoachSpeech) PICK_LIVE.stopCoachSpeech(); } catch(e){}
+    try { if (window.PICK_LIVE && PICK_LIVE.stopCoachMic) PICK_LIVE.stopCoachMic(true); } catch(e){}
+    try { if (typeof MicLock !== 'undefined' && MicLock.owner === 'coach') MicLock.release('coach'); } catch(e){}
+    try { if (typeof syncRobotListen === 'function') syncRobotListen(); } catch(e){}
+    try { if (typeof setRobotMood === 'function' && !TTS.speaking && !Rec.active) setRobotMood('idle'); } catch(e){}
+  }
   /* v1.4.1 — 면접방에서 “가이드” 음성 명령으로 연 경우, 닫으면 질문 흐름을 이어서 재개 */
   if (id === 'ovExec'){ try { if (typeof resumeRoomAfterGuide === 'function') resumeRoomAfterGuide(); } catch(e){} }
 }
@@ -79,6 +97,9 @@ const TABS = { ai:{floor:'01', code:'AI'}, talk:{floor:'02', code:'톡'}, live:{
 let currentTab = 'ai';
 function switchTab(name, opt){
   if (!TABS[name]) name = 'ai';
+  /* v1.6.2 — 탭을 옮기면 홍보 영상·파란 피키 인트로 모달을 즉시 멈추고 닫는다(뒤에서 소리·영상이 계속 돌지 않게) */
+  try { if (typeof stopPromoVideos === 'function') stopPromoVideos('tab'); } catch(e){}
+  try { if (typeof Welcome !== 'undefined' && Welcome.isOpen()) Welcome.suppress(); } catch(e){}
   currentTab = name;
   $$('.tab').forEach(sec => { sec.hidden = sec.dataset.tab !== name; });
   $$('.tabbtn').forEach(b => {
@@ -155,9 +176,9 @@ const TAIL_SAMPLES = [
 /* 100점 모범답변 — 질문(면접관 유형 × 단계)마다 바로 보여 주는 예시 답변 */
 const MAIN_MODELS = {
   corp: [
-    (job) => `안녕하세요. ‘${job}’ 직무에 지원한 지원자입니다. 저는 ‘불편을 데이터로 찾아 끝까지 고치는 사람’입니다. 동아리 총무를 맡아 120명의 회비 납부를 수기로 관리하던 일을 구글 폼과 자동 집계 시트로 바꿨습니다. 먼저 회원 120명에게 어디서 헷갈리는지 물어 ‘납부 확인’에 시간이 가장 많이 든다는 걸 확인했고, 그 결과 매주 3시간 들던 확인 작업을 30분으로 줄였습니다. 이 경험이 ‘${job}’에서 필요한 실행력이라고 생각해 지원했습니다.`,
+    (job) => `안녕하세요. ‘${job}’ 직무에 지원한 지원자입니다. 저는 ‘불편을 데이터로 찾아 끝까지 고치는 사람’입니다. 이전 프로젝트에서 반복되던 수작업을 자동화해, 매주 3시간 들던 확인 작업을 30분으로 줄였습니다. 먼저 사용자에게 어디서 가장 헷갈리는지 물어 시간이 많이 드는 단계를 찾았고, 그 결과를 근거로 개선안을 직접 만들었습니다. 이 경험이 ‘${job}’에서 필요한 실행력이라고 생각해 지원했습니다.`,
     (job) => `상황은 인턴으로 참여한 프로젝트가 일정보다 일주일 늦어지고 문의가 평소의 두 배로 늘어난 때였습니다. 과제는 원인을 찾아 같은 문제가 반복되지 않게 막는 것이었습니다. 저는 문의 200건을 항목별로 직접 분류해 ‘환불 절차’ 한 곳에 60%가 몰린 것을 찾았고, 팀원과 함께 안내 문구와 FAQ를 새로 정리했습니다. 그 결과 문의 처리 시간이 25% 줄었고, 같은 문의는 한 달 뒤 40% 감소했습니다. 이 과정에서 ‘고치기 전에 원인부터 데이터로 확인한다’는 제 일하는 방식을 확인했습니다.`,
-    (job) => `동아리 연합 행사에서 예산 배분을 두고 홍보팀과 의견이 부딪혔습니다. 저는 먼저 상대가 왜 그 안을 원하는지 따로 물어 의도를 확인했고, 우리의 공통 목표가 ‘참가자 100명 모집’이라는 점에 합의했습니다. 그다음 감정 대신 지난해 채널별 참가자 수를 비교해 보자고 제안했고, 두 팀이 한 주간 채널을 하나씩 작은 실험을 해보기로 했습니다. 결과적으로 참가자가 두 배 많이 모인 채널에 예산을 몰아 120명을 모집했습니다. 갈등이 생기면 저는 ‘공통 목표’와 ‘데이터’로 대화를 돌리는 편입니다.`
+    (job) => `팀 프로젝트에서 예산 배분을 두고 협업 부서와 의견이 부딪혔습니다. 저는 먼저 상대가 왜 그 안을 원하는지 따로 물어 의도를 확인했고, 우리의 공통 목표가 ‘행사 참가자 모집’이라는 점에 합의했습니다. 그다음 감정 대신 지난해 채널별 참가자 수를 비교해 보자고 제안했고, 두 팀이 한 주간 채널을 하나씩 작은 실험을 해보기로 했습니다. 결과적으로 참가자가 두 배 많이 모인 채널에 예산을 몰아 목표를 넘겼습니다. 갈등이 생기면 저는 ‘공통 목표’와 ‘데이터’로 대화를 돌리는 편입니다.`
   ],
   bigtech: [
     (job) => `최근에 가장 공들인 프로젝트는 ‘학교 공지 쏠림’ 문제를 푼 크롬 확장 프로그램입니다. 3명 팀에서 제가 기획과 프론트엔드를 맡아, 공지를 키워드별로 분류해 보여주는 기능을 직접 만들었습니다. 먼저 학우 50명에게 설문해 ‘공지를 한 번에 못 읽는다’는 불편을 확인했고, 2주 만에 핵심 기능만 담아 배포했습니다. 출시 한 달 만에 300명이 설치했고, 사용자 피드백을 반영해 세 번 업데이트했습니다. 제가 직접 끝까지 만든 결과물이라는 점이 ‘${job}’에서 요구하는 실행력과 맞다고 생각합니다.`,
@@ -350,6 +371,12 @@ $('#aiJob').addEventListener('input', () => {
 
 function showAIView(name){
   const map = { home:'#aiHome', room:'#aiRoom', analyzing:'#aiAnalyzing', report:'#aiReport', resumeCoach:'#aiResumeCoach' };
+  /* v1.6.2 — 어떤 화면으로 바뀌어도 파란 피키 인트로 모달·홍보 영상을 즉시 닫고 멈춘다(겹침 0) */
+  try { if (typeof Welcome !== 'undefined' && Welcome.isOpen()) Welcome.suppress(); } catch(e){}
+  if (name === 'room' || name === 'report' || name === 'analyzing'){
+    try { if (typeof Welcome !== 'undefined' && !Welcome.suppressed) Welcome.suppress(); } catch(e){}
+    try { if (typeof stopPromoVideos === 'function') stopPromoVideos(name); } catch(e){}
+  }
   Object.keys(map).forEach(k => { const el = $(map[k]); if (el) el.hidden = (k !== name); });
   document.body.classList.toggle('in-room', name === 'room');
   /* v1.6.1 — 면접실에서는 플로팅 부엉이(피키)의 음성 가로채기·오버레이를 자동 비활성화한다.
@@ -488,6 +515,11 @@ function startInterview(){
       const cj = cleanJobLabel(job);
       if (cj && cj !== job){ job = cj; $('#aiJob').value = cj; }
     }
+  }
+  /* v1.6.2 — 음성 오인식 ‘요’·‘아’ 같은 1~2글자 가짜 직무명은 ‘핵심 직무’로 대체(깨진 모범답안·‘요’ 직무 문구 0건) */
+  if (job && !isValidJobName(job)){
+    job = interviewLang === 'en' ? 'Core Role' : '핵심 직무';
+    if ($('#aiJob')) $('#aiJob').value = job;
   }
   if (!job){
     const err = $('#aiJobErr');
@@ -2454,6 +2486,59 @@ let robotVoiceTurn = false;
 let ansAudioEl = null;
 let ansAudioBtn = null;
 
+/* ═══════════════════════════════════════════════════════════════
+   v1.6.2 — 단일 마이크 오디오 락 (MicLock)
+   앱 전체에서 SpeechRecognition 인스턴스 / 마이크 점유는 항상 1개만 살아 있게 한다.
+   owner: 'room'(면접 답변) · 'welcome' · 'robot'(상시 피키 명령 듣기) · 'oneshot'(피키 1회 듣기) · 'coach'(옆자리 AI 코치)
+   ═══════════════════════════════════════════════════════════════ */
+const MicLock = {
+  owner: null,
+  history: [],
+  stopOthers(owner){
+    const prev = this.owner;
+    if (!prev || prev === owner) return;
+    try {
+      if (prev === 'room'){ try { if (typeof Rec !== 'undefined' && Rec.active) Rec.cancel(); } catch(e){} }
+      else if (prev === 'robot'){ try { if (typeof stopRobotSR === 'function') stopRobotSR(); } catch(e){} }
+      else if (prev === 'oneshot'){ try { if (typeof stopRobotOneShot === 'function') stopRobotOneShot(true); } catch(e){} }
+      else if (prev === 'welcome'){ try { if (typeof Welcome !== 'undefined' && Welcome.stopSR) Welcome.stopSR(); } catch(e){} }
+      else if (prev === 'coach'){ try { if (window.PICK_LIVE && PICK_LIVE.stopCoachMic) PICK_LIVE.stopCoachMic(); } catch(e){} }
+      try { if (typeof SmartBarge !== 'undefined' && (SmartBarge.active || SmartBarge.starting)) SmartBarge.disarm(); } catch(e){}
+    } catch(e){}
+  },
+  acquire(owner){
+    if (this.owner && this.owner !== owner) this.stopOthers(owner);
+    this.owner = owner || null;
+    if (owner && this.history[this.history.length - 1] !== owner){
+      this.history.push(owner);
+      if (this.history.length > 60) this.history = this.history.slice(-30);
+    }
+    return this.owner;
+  },
+  release(owner){ if (!owner || this.owner === owner) this.owner = null; },
+  is(owner){ return this.owner === owner; }
+};
+
+/* v1.6.2 — 홍보 영상(피키 오프닝 #brandVideo 등 <video>)이 다른 탭·면접실·리포트·모달 뒤에서 계속 돌지 않게 즉시 정지 */
+function stopPromoVideos(reason){
+  try {
+    document.querySelectorAll('video').forEach(v => {
+      if (!v) return;
+      try {
+        if (typeof v.pause === 'function' && !v.paused) v.pause();
+        try { v.muted = true; } catch(e){}
+        try { if (v.readyState > 0 && v.currentTime > 0) v.currentTime = 0; } catch(e){}
+      } catch(e){}
+    });
+  } catch(e){}
+  try {
+    if (typeof Intro !== 'undefined' && Intro.isOpen()){
+      Intro.clearWatchdog && Intro.clearWatchdog();
+      Intro.close(reason || 'stop');
+    }
+  } catch(e){}
+}
+
 /* ── ① TTS: 추가 질문 · 로봇 · 코칭 음성 피드백 (Web Speech Synthesis) ── */
 /* TTS 글자수 기반 최대 발화 시간 — 안드로이드 Chrome 은 speechSynthesis 의 onend 가 오지 않는 버그가 있어
    onend/onerror 가 없어도 이 시간이 지나면 반드시 다음 단계로 넘어간다. */
@@ -4102,6 +4187,8 @@ function dynamicJobFromText(raw){
   if (toks.some(tk => /(줄래|줄래요|해줘|해줄래|할래|할래요|부탁|부탁해|부탁해요|부탁합니다|아직|등록|등록증|다시|어디|코칭|뭐야|뭐지|어떻게|왜)/.test(tk))) return null;
   let c = toks.join(' ').trim();
   if (c.length < 1 || c.length > 20) return null;
+  /* v1.6.2 — 1~2글자 가짜 직무명(‘요’·‘아’·‘어’·‘음’…)은 직무로 쓰지 않는다 */
+  if (!isValidJobName(c)) return null;
   if (DYN_JOB_STOP.test(c)) return null;
   if (toks.every(tk => DYN_JOB_STOP.test(tk))) return null;
   if (typeof COMPANY_PROFILES !== 'undefined' && Array.isArray(COMPANY_PROFILES) && toks.some(tk => tk.length >= 2 && COMPANY_PROFILES.some(p => p && (p.name === tk || (p.keys && p.keys.test(tk)))))) return null;
@@ -4639,11 +4726,43 @@ function robotInRoom(){
   return !!(r && !r.hidden);
 }
 
+/* ═══════════════════════════════════════════════════════════════
+   v1.6.2 — 지능형 경청/명령 분기 (answer vs command)
+   · 길이(공백 제외 15자 미만) · 명령 키워드 · 호출어(피키야·코치야) · 답변 신호를 조합해 안전하게 나눈다.
+   · 불확실하면 명령으로 가로채지 않는다 → 조용히 받아적기만(억지 채점 0).
+   ═══════════════════════════════════════════════════════════════ */
+const ROOM_CALL_RE = /(?:^|\s)(?:피키야|피키|코치야|코치님|코치|면접픽(?:아)?)(?=\s|[,.!?]|$)/;
+const ROOM_CMD_SHORT_MAX = 15;
+const ROOM_STRONG_CMD_RE = /(다음\s*(?:질문|문제|문항|으로|넘어)|모범\s*답|모법\s*답|모험\s*다|모험\s*답|모번다|모벋다|모법다|모범다|코칭|어떻게\s*말해|그만|멈춰|멈춤|스톱|스탑|잠깐|잠시|쉬자|이어서|계속|재개|패스|스킵|넘어가|건너\s*뛰|다시\s*들려|질문\s*다시|가이드|의도|전략|주의\s*할\s*점|제출|영어로|한국말로|한국어로|바꿔|전환|면접\s*시작|시작해)/;
+function classifyRoomUtterance(raw){
+  const text = normalizeCmd(raw);
+  const compact = text.replace(/\s+/g, '');
+  if (!compact) return null;
+  const called = ROOM_CALL_RE.test(text);
+  const body = called ? text.replace(new RegExp(ROOM_CALL_RE.source, 'g'), ' ').replace(/\s+/g, ' ').replace(/^[\s,.!?]+|[\s,.!?]+$/g, '').trim() : text;
+  /* 호출어만 말한 경우(피키야 / 코치야) → 호출 응답만, 채점 0 */
+  if (called && (!body || body.replace(/\s+/g, '').length <= 2)) return { kind: 'command', intent: 'call', called: true, cmd: { intent: 'call', raw: body || text } };
+  const rc = parseRoomVoiceCommand(body || text);
+  if (rc && rc.intent){
+    if (called) return { kind: 'command', called: true, cmd: rc };
+    if (compact.length < ROOM_CMD_SHORT_MAX) return { kind: 'command', cmd: rc };
+    /* 15자 이상: 강한 명령 키워드가 섞인 짧은 요청(≤24자)은 명령, 답변 신호가 있으면 절대 명령으로 가로채지 않는다 */
+    if (ROOM_STRONG_CMD_RE.test(text) && compact.length <= 24) return { kind: 'command', cmd: rc };
+    if (ROOM_ANSWER_SIGNAL_RE.test(text)) return { kind: 'answer' };
+    if (ROOM_STRONG_CMD_RE.test(text)) return { kind: 'command', cmd: rc };
+    return { kind: 'uncertain', cmd: rc };
+  }
+  return { kind: 'answer' };
+}
+
 /* 답변 듣기·질문 TTS 중에 들어온 말을 명령으로 최우선 처리. 명령으로 처리되면 true. */
 function interceptRoomVoiceCommand(raw, source){
   if (!robotInRoom()) return false;
-  const rc = parseRoomVoiceCommand(raw);
-  if (!rc.intent) return false;
+  /* v1.6.2 — 지능 분기: 명확한 명령일 때만 실행(답변 문장을 명령으로 가로채지 않는다) */
+  const cl = classifyRoomUtterance(raw);
+  if (!cl || cl.kind !== 'command') return false;
+  const rc = cl.cmd || parseRoomVoiceCommand(raw);
+  if (!rc || !rc.intent) return false;
   if (!executeRoomVoiceCommand(rc, source || 'room-voice')) return false;
   return true;
 }
@@ -4689,7 +4808,9 @@ function executeRoomVoiceCommand(cmd, source){
   }
   /* v1.6.1 — 말로 “그만·멈춰·스톱·잠깐·쉬자”(단독)는 면접을 끝내지 않고 마이크만 즉시 멈춰 조용히 대기 */
   if (cmd.intent === 'roomstop' && (cmd.quiet || isQuietPauseUtterance(cmd.raw || cmd.text))){ Flow.quietPause(); return true; }
+  try { setRobotMood('command'); } catch(e){}
   switch (cmd.intent){
+    case 'call': return pikiCallAck();
     case 'roomlang': return switchRoomLang(cmd.lang);
     case 'sample': return showModelAnswerNow();
     case 'samplemore': return nextModelAnswerNow();
@@ -5001,7 +5122,28 @@ function showModelAnswerNow(opt){
   try { setTimeout(() => { sec.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 30); } catch(e){}
   /* v1.4.4 — “모범답안을 직접 들려드릴게요.” 멘트 후 모범답안 전문을 실제 음성으로 시뮬레이션(#simBar) */
   simulateModelAnswer(model, { lang: ai.lang });
+  /* v1.6.2 — 이력서 텍스트가 있으면 live Worker /api/model-answer(Gemini)를 우선 호출해 모범답안을 실제 AI 답변으로 교체 */
+  try { if (window.PICK_LIVE && PICK_LIVE.state && String(PICK_LIVE.state.resumeMasked || '').length >= 30) upgradePreviewModelWithLive((ai.inTail && ai.pendingTail ? ai.pendingTail.text : ai.currentMain)); } catch(e){}
   return true;
+}
+/* v1.6.2 — 표준 면접 모범답안: 이력서가 있을 때 live Worker /api/model-answer 결과로 교체 */
+function upgradePreviewModelWithLive(qText){
+  const en = ai.lang === 'en';
+  const q = String(qText || ai.currentMain || '').trim();
+  if (!q || !window.PICK_LIVE || typeof PICK_LIVE.fetchModelAnswer !== 'function') return;
+  Promise.resolve(PICK_LIVE.fetchModelAnswer({ question: q, difficulty: ai.resumeDifficulty || 'beginner', lang: ai.lang, role: ai.job })).then(res => {
+    if (!res || !res.ok || !res.answer) return;
+    const sec = document.getElementById('coachPreview');
+    if (!sec) return;
+    const model = sec.querySelector('.coach-model');
+    if (!model) return;
+    const p = model.querySelector('p');
+    if (p) p.textContent = res.answer;
+    const head = model.querySelector('.coach-model-head b');
+    if (head) head.textContent = (en ? '100-point model answer' : '100점 모범답안') + ' · ✨ Gemini 3.5 Flash Lite';
+    const hint = model.querySelector('.cm-hint');
+    if (hint) hint.textContent = en ? 'AI · not stored' : 'AI 생성 · 저장 안 함';
+  }).catch(() => {});
 }
 
 function resumeAnsweringFromPreview(opt){
@@ -5264,12 +5406,16 @@ const Rec = {
   /* v1.4.4 — 0번 결과 + 1~4번 대안(alternatives)까지 모두 검사해 명령어 매칭을 우선 적용 */
   _roomCmdCandidate(){
     const text = this.composedText();
-    const rc = text ? parseRoomVoiceCommand(text) : null;
-    if (rc && rc.intent) return { rc, src: text, alt: false };
+    /* v1.6.2 — 답변 vs 명령 지능 분기: 명확한 명령일 때만 가로채고, 답변·불확실은 조용히 받아적는다 */
+    const cl = text ? classifyRoomUtterance(text) : null;
+    if (cl && cl.kind === 'command'){
+      const rc = cl.cmd || parseRoomVoiceCommand(text);
+      if (rc && rc.intent) return { rc, src: text, alt: false };
+    }
     const a1 = String(this.srAltInterim || '').trim();
-    if (a1){ const r1 = parseRoomVoiceCommand(a1); if (r1 && r1.intent) return { rc: r1, src: a1, alt: true }; }
+    if (a1){ const c1 = classifyRoomUtterance(a1); if (c1 && c1.kind === 'command' && c1.cmd && c1.cmd.intent) return { rc: c1.cmd, src: a1, alt: true }; }
     const a2 = String(this.srAltFinal || '').trim();
-    if (a2){ const r2 = parseRoomVoiceCommand(a2); if (r2 && r2.intent) return { rc: r2, src: a2, alt: true }; }
+    if (a2){ const c2 = classifyRoomUtterance(a2); if (c2 && c2.kind === 'command' && c2.cmd && c2.cmd.intent) return { rc: c2.cmd, src: a2, alt: true }; }
     return null;
   },
   _checkRoomCmdFromSR(sawFinal){
@@ -5462,6 +5608,8 @@ const Rec = {
     this.srOnly = srOnly;
     this.finalizing = false; this.cancelNext = false;
     this.starting = true;
+    /* v1.6.2 — 단일 마이크 오디오 락: 답변 인식기가 마이크를 잡으면 다른 인식기·코치 마이크를 내린다 */
+    try { if (typeof MicLock !== 'undefined') MicLock.acquire('room'); } catch(e){}
     /* 안드로이드 Chrome은 SpeechRecognition을 동시에 1개만 허용한다.
        AI 비서(로봇)의 인식기가 살아 있으면 먼저 완전히 내리고 잠시 기다린 뒤 답변 인식기를 켠다. */
     try { if (robotOneShotActive) stopRobotOneShot(true); } catch(e){}
@@ -5654,6 +5802,8 @@ const Rec = {
     this.active = false; this.starting = false; this.stopping = false; this.cancelNext = false; this.level = 0;
     clearTimeout(this.srRetryTimer); this.srRetryTimer = null;
     this.setUI(false);
+    try { if (typeof MicLock !== 'undefined') MicLock.release('room'); } catch(e){}
+    try { if (typeof pikiAnswerBubble === 'function') pikiAnswerBubble(false); } catch(e){}
     syncRobotListen();
     /* v1.5.1 — 서버 STT(Whisper) 모드: 녹음한 답변 오디오를 서버로 보내 글로 변환한 뒤 제출 흐름으로 */
     if (this.mode === 'answer' && this.serverStt && this._sttBlob && reason !== 'cancel'){
@@ -5876,6 +6026,7 @@ const Flow = {
     this.state = 'listening';
     setFlowStrip('listening');
     setRobotMood('answering');
+    try { pikiAnswerBubble(true); } catch(e){}
     Rec.start('answer');
   },
   onListenFailed(){
@@ -5909,6 +6060,7 @@ const Flow = {
     const en = ai.lang === 'en';
     setFlowStrip('paused', en ? '⏸ Paused quietly — tap 🎤 or say “continue” when you are ready. (no scoring, no auto-advance)' : '⏸ 잠시 멈췄어요 — 조용히 기다릴게요. 준비되면 🎤를 누르거나 “계속”이라고 말씀해 주세요. (채점·다음 질문 이동 없음)');
     setRobotMood('paused');
+    try { syncRobotListen(); } catch(e){} /* v1.6.2 — 면접실에서는 상시 피키가 “명령 대기”로 듣는다(배지 복원) */
     try { toast(en ? '⏸ Stopped — waiting quietly.' : '⏸ 멈췄어요 — 조용히 기다릴게요.'); } catch(e){}
   },
   resume(){
@@ -6069,7 +6221,35 @@ function splitCareerLine(raw){
 /* v1.5.3 버그 3 — 직무명에 섞여 들어온 구어체 조사·어미를 정리해 표준 직무 라벨만 남긴다.
    예: “싶어 HR·인사” · “인사 쪽으로 일하고 싶어” · “마케팅 지원하고 싶어” → “HR·인사” · “마케팅” */
 const JOB_NOISE_RE = /(싶어|싶어요|지원하고|지원해|지원\s|지원$|면접|볼래|볼래요|볼게|할래|할래요|할게|해줘|해줘요|해주세요|해\s*주세요|해봐|준비해|시작해|보고\s*싶|일하고|다니고|쪽으로|쪽|분야|으로|추천|알려줘|보여줘|부탁해|하고\s*싶)/;
+/* ═══════════════════════════════════════════════════════════════
+   v1.6.2 — 1~2글자 가짜 직무명(‘요’·‘아’·‘어’·‘음’·‘그’…) 완전 차단
+   · 한 글자 단독(감탄사·조사·어미 토막)은 절대 직무명이 아니다.
+   · 두 글자도 감탄사·어미 꼬리(…요·…아·…어·…음·…네·…예)면 알려진 직무일 때만 인정.
+   ═══════════════════════════════════════════════════════════════ */
+const JOB_FAKE_STOP = /^(?:요|아|어|음|그|이|저|네|예|응|흠|엥|잉|험|허|헤|후|오|와|우|으|야|여|뭐|좀|잠|자|또|안|못|왜|해|줘|가|나|다|라|마|한|두|세|게|도|호|아아|어어|그그|음음|저저|응응|예예|네네|요요|흐음|음흠|어흠|뭐야|뭐지|아니|네요|예요|이요|아요|어요|잖아)$/;
+const JOB_FAKE_TAIL_RE = /(?:요|아|어|음|그|네|예|응|흠)$/;
+const JOB_KNOWN_SHORT_RE = /^(?:기획|인사|회계|재무|영업|개발|분석|보안|노무|교육|간호|의료|건설|비서|경영|광고|금융|은행|투자|공공|인턴|신입|공채|전략|서버|프론트|데이터|품질|생산|물류|구매|연구|법무|총무|세무|상품|운영|홍보|기자|작가|번역|약사|간호사|교사|강사|의사|요리|조리|미용|패션|방송|연출|편집|사진|음향|음악|미술|체육|복지|보육|행정|사무|상담|pd|hr|ux|ui|ai|cs|bd|ib|it|qa|pm|po|fe|be|ml)$/i;
+function isValidJobName(raw){
+  const t = String(raw || '').replace(/\s+/g, ' ').trim();
+  const compact = t.replace(/\s+/g, '');
+  if (!compact) return false;
+  if (compact.length < 2) return false;                /* 한 글자 단독(요·아·어·음·그…) 금지 */
+  if (JOB_FAKE_STOP.test(compact)) return false;
+  if (compact.length <= 2 && JOB_FAKE_TAIL_RE.test(compact) && !JOB_KNOWN_SHORT_RE.test(compact)) return false;
+  if (/^[가-힣]+$/.test(compact) && compact.length <= 2 && JOB_FAKE_TAIL_RE.test(compact[compact.length - 1]) && !JOB_KNOWN_SHORT_RE.test(compact)) return false;
+  return true;
+}
+function sanitizeJobName(raw, fallback){
+  const t = String(raw || '').replace(/\s+/g, ' ').trim();
+  if (isValidJobName(t)) return t;
+  return fallback || (typeof interviewLang !== 'undefined' && interviewLang === 'en' ? 'Core Role' : '핵심 직무');
+}
 function cleanJobLabel(raw){
+  const out = cleanJobLabelCore(raw);
+  if (!out) return '';
+  return isValidJobName(out) ? out : '';
+}
+function cleanJobLabelCore(raw){
   let t = String(raw || '').replace(/\s+/g, ' ').trim();
   if (!t) return '';
   /* 경력 소개 문장은 splitCareerLine 이 담당하므로 그대로 둔다 */
@@ -6156,6 +6336,7 @@ const Robot = {
   bubbleTimer: null,
   say(text, opt){
     const b = $('#robotBubble'); if (!b) return null;
+    try { if (typeof pikiAnswerBubbleOn !== 'undefined') pikiAnswerBubbleOn = false; } catch(e){}
     b.textContent = text; b.hidden = false;
     clearTimeout(this.bubbleTimer);
     this.bubbleTimer = setTimeout(() => { b.hidden = true; }, (opt && opt.ms) || 6000);
@@ -6230,30 +6411,98 @@ function robotReplyAndKeepListening(reply){
 }
 function setRobotMood(mood){
   const m = mood || 'idle';
-  const btn = $('#robotBtn'); if (btn) btn.dataset.mood = m;
+  const btn = $('#robotBtn'); if (btn){ btn.dataset.mood = m; btn.dataset.pikiState = m; }
   const st = $('#robotState');
-  if (st) st.textContent = ({ idle:'피키', listening:'듣는 중', answering:'답변 듣기', speaking:'말하는 중', feedback:'피드백', paused:'멈춤' })[m] || '피키';
+  const inRoom = (typeof robotInRoom === 'function') && robotInRoom();
+  /* v1.6.2 — 상태 배지: 면접실 대기 = “명령 대기”, 답변 듣기 = “답변 경청”, 명령 실행 = “명령 감지” */
+  if (st) st.textContent = ({
+    idle: inRoom ? '명령 대기' : '피키', listening:'듣는 중', answering:'답변 경청',
+    speaking:'말하는 중', feedback:'피드백', paused:'멈춤', command:'명령 감지'
+  })[m] || '피키';
   const ss = $('#robotSheetStatus');
   if (ss) ss.textContent = ({
     idle: robotListenOn ? '대기 중 — “항상 듣기”가 켜져 있어 말로 명령할 수 있어요.' : '대기 중 · “항상 듣기”를 켜면 말로 명령할 수 있어요.',
     listening: '🎙️ 음성 명령을 듣고 있어요… “삼성전자 면접인데 질문 10개 집중 해줘”처럼 말해 보세요.',
-    answering: '🎙️ 답변을 듣고 있어요…',
+    answering: '🎙️ 답변을 듣고 있어요… 끼어들지 않고 조용히 받아적습니다.',
     speaking: '💬 말하는 중…',
     feedback: '💡 피드백을 준비했어요 — 코치 카드를 확인하세요.',
-    paused: '⏸ 멈춤 상태 — “계속”이라고 말해 주세요.'
+    paused: '⏸ 멈춤 상태 — “계속”이라고 말해 주세요.',
+    command: '⚡ 명령을 감지했어요…'
   })[m] || '';
+}
+/* v1.6.2 — 경청 중(답변 모드) 말풍선: 끼어들지 않고 짧게 “듣고 있어요 (답변 중)”만 표시 */
+let pikiAnswerBubbleOn = false;
+let pikiAnswerBubbleTimer = null;
+function pikiAnswerBubble(show){
+  const b = $('#robotBubble'); if (!b) return;
+  if (show){
+    pikiAnswerBubbleOn = true;
+    clearTimeout(Robot.bubbleTimer); Robot.bubbleTimer = null;
+    clearTimeout(pikiAnswerBubbleTimer); pikiAnswerBubbleTimer = null;
+    b.textContent = '듣고 있어요 (답변 중)';
+    b.hidden = false;
+  } else if (pikiAnswerBubbleOn){
+    pikiAnswerBubbleOn = false;
+    clearTimeout(pikiAnswerBubbleTimer); pikiAnswerBubbleTimer = null;
+    b.hidden = true;
+  }
+}
+/* v1.6.2 — 상시 피키가 면접실에서 들은 말을 지능 분기: 명령 → 정확히 실행(채점 0) · 답변/불확실 → 조용히 받아적기만 */
+function robotHearRoomAware(text){
+  const raw = String(text || '').trim();
+  if (!raw) return;
+  if (!robotInRoom()){ robotHear(raw); return; }
+  const cl = classifyRoomUtterance(raw);
+  if (cl && cl.kind === 'command'){
+    if (cl.intent === 'call'){ pikiCallAck(); return; }
+    const rc = cl.cmd || parseRoomVoiceCommand(raw);
+    if (rc && rc.intent && executeRoomVoiceCommand(rc, 'room-voice')) return;
+    return;
+  }
+  if (cl && (cl.kind === 'answer' || cl.kind === 'uncertain')){
+    quietTranscribeAnswer(raw);
+  }
+}
+/* 답변 발화를 채점·TTS·다음 질문 없이 답변칸에 조용히 받아적기만 한다 */
+function quietTranscribeAnswer(text){
+  const ta = $('#ansInput'); if (!ta) return;
+  const add = String(text || '').trim(); if (!add) return;
+  const cur = String(ta.value || '').trim();
+  if (!cur || cur.indexOf(add) === -1){
+    ta.value = cur ? (cur + (/[가-힣A-Za-z0-9]$/.test(cur) ? ' ' : '') + add) : add;
+    try { updateCount(); } catch(e){}
+  }
+  try { setRobotMood('answering'); } catch(e){}
+  try { pikiAnswerBubble(true); } catch(e){}
+  clearTimeout(pikiAnswerBubbleTimer);
+  pikiAnswerBubbleTimer = setTimeout(() => {
+    pikiAnswerBubbleTimer = null;
+    try { pikiAnswerBubble(false); } catch(e){}
+    if (robotInRoom() && !Rec.active && Flow.state !== 'listening' && !TTS.speaking) { try { setRobotMood('idle'); } catch(e){} }
+  }, 3500);
+}
+function pikiCallAck(){
+  try { TTS.cancel(); } catch(e){}
+  try { setRobotMood('listening'); } catch(e){}
+  try { Robot.say('네, 부르셨어요? “다음 질문”, “코칭”, “모범답안”, “그만” 중 편하게 말씀해 주세요.', { speak: false, ms: 3500 }); } catch(e){}
+  try { syncRobotListen(); } catch(e){}
+  return true;
 }
 function robotCanListen(){
   if (!robotListenOn || !SpeechRec) return false;
   if (Rec.active || Rec.starting) return false;
   if (robotOneShotActive) return false;
-  const room = $('#aiRoom');
-  if (room && !room.hidden) return false; /* 면접 방에서는 답변 마이크와 겹치지 않게 백그라운드 듣기를 끈다 */
+  /* v1.6.2 — 면접실에서도 피키가 상시 켜져 있다: 답변 마이크(Rec)가 아닐 때만 '명령 대기'로 듣는다.
+     답변 마이크가 켜지는 순간 MicLock 이 robotSR 을 내려 SpeechRecognition 은 항상 1개만 살아 있다. */
   if (TTS.speaking) return false;
   const qa = $('#qAudio'), ma = $('#modelAudio');
   if (qa && !qa.paused && qa.currentTime > 0) return false;
   if (ma && !ma.paused) return false;
   if (ansAudioEl && !ansAudioEl.paused) return false;
+  /* v1.6.2 — 옆자리 AI 코치 모달이 열려 있으면 코치 마이크·자동 낭독이 우선 */
+  const lcOv = $('#ovLiveCoach'); if (lcOv && !lcOv.hidden) return false;
+  /* v1.6.2 — 단일 마이크 락: 다른 기능이 마이크를 잡고 있으면 듣지 않는다 */
+  if (typeof MicLock !== 'undefined' && MicLock.owner && MicLock.owner !== 'robot') return false;
   return true;
 }
 function startRobotSR(){
@@ -6295,7 +6544,8 @@ function startRobotSR(){
       }
       const text = mergeStreamText(finalParts);
       robotSRFails = 0;
-      if (text) robotHear(text);
+      /* v1.6.2 — 면접실에서는 명령/답변을 지능 분기: 명령만 정확히 실행(채점 0), 답변은 조용히 받아적기만 */
+      if (text) { if (robotInRoom()) robotHearRoomAware(text); else robotHear(text); }
     };
     robotSR.onerror = ev => {
       const e = (ev && ev.error) || '';
@@ -6324,15 +6574,17 @@ function startRobotSR(){
     };
     /* v1.4.5 — AI 비서(백그라운드 듣기)는 항상 ko-KR: ‘영어 면접’ 탭이 선택돼 있어도 한국어 명령을 알아듣는다 */
     robotSR.lang = 'ko-KR';
+    try { if (typeof MicLock !== 'undefined') MicLock.acquire('robot'); } catch(e){}
     robotSR.start();
     robotSRRunning = true;
-    setRobotMood('listening');
+    if (robotInRoom()) setRobotMood('idle'); else setRobotMood('listening');
   } catch(e){ robotSRRunning = false; }
 }
 function stopRobotSR(){
   robotSRRunning = false;
   clearTimeout(robotRestartTimer); robotRestartTimer = null;
   try { if (robotSR){ robotSR.onend = null; robotSR.abort(); } } catch(e){}
+  try { if (typeof MicLock !== 'undefined') MicLock.release('robot'); } catch(e){}
 }
 function syncRobotListen(){
   /* v1.4.13 — 바지인 컷 핸드오프 중에는 TTS 종료 콜백이 백그라운드 SR을 먼저 켜지 않게 한다 */
@@ -6350,6 +6602,7 @@ function syncRobotListen(){
   if (robotOneShotActive) return; /* 1회 집중 듣기 중에는 백그라운드 인식기를 건드리지 않는다 */
   if (robotCanListen()){
     if (!robotSRRunning) startRobotSR();
+    else if (robotInRoom() && !Rec.active && !TTS.speaking) setRobotMood('idle'); /* v1.6.2 — 면접실 대기 중이면 배지 “명령 대기” 유지 */
   } else {
     if (robotSRRunning) stopRobotSR();
     if (Rec.active) setRobotMood('answering');
@@ -6399,6 +6652,7 @@ function stopRobotOneShot(skipResume){
   clearTimeout(robotOneShotTimer); robotOneShotTimer = null;
   clearTimeout(robotOneShotStartTimer); robotOneShotStartTimer = null;
   try { if (robotOneShotSR){ robotOneShotSR.onresult = null; robotOneShotSR.onend = null; robotOneShotSR.onerror = null; robotOneShotSR.abort(); } } catch(e){}
+  try { if (typeof MicLock !== 'undefined') MicLock.release('oneshot'); } catch(e){}
   robotListenBubble(false);
   if (!was) return;
   if (skipResume){ setRobotMood('idle'); return; }
@@ -6557,6 +6811,7 @@ function beginRobotOneShotSR(){
       setTimeout(() => { if (robotOneShotActive) beginRobotOneShotSR(); }, 220);
     };
     robotOneShotAttempts += 1;
+    try { if (typeof MicLock !== 'undefined') MicLock.acquire('oneshot'); } catch(e){}
     robotOneShotSR.start();
   } catch(e){
     if (!robotOneShotActive) return;
@@ -6637,6 +6892,7 @@ function finishRobotOneShot(reason, code){
   clearTimeout(robotOneShotTimer); robotOneShotTimer = null;
   clearTimeout(robotOneShotStartTimer); robotOneShotStartTimer = null;
   try { if (robotOneShotSR){ robotOneShotSR.onresult = null; robotOneShotSR.onend = null; robotOneShotSR.onerror = null; robotOneShotSR.abort(); } } catch(e){}
+  try { if (typeof MicLock !== 'undefined') MicLock.release('oneshot'); } catch(e){}
   robotListenBubble(true, '', msg, '🦉 피키');
   setRobotMood('idle');
   clearTimeout(robotOneShotLingerTimer);
@@ -6748,6 +7004,8 @@ function doRobotStart(cmd){
     else if (lang === interviewLang && $('#aiJob') && $('#aiJob').value.trim()) job = $('#aiJob').value.trim();
     else job = lang === 'en' ? 'New Grad' : '신입 공채';
   }
+  /* v1.6.2 — 가짜 1~2글자 직무명은 기본 직무명으로 */
+  job = sanitizeJobName(job, lang === 'en' ? 'Core Role' : '핵심 직무');
   switchTab('ai');
   if (ai.phase === 'answering' || ai.phase === 'coaching') Flow.reset();
   showAIView('home');
@@ -7045,7 +7303,7 @@ function initWeb(){
   } catch(e){}
   /* 진단·테스트용 훅 */
   window.MO = {
-    version: '1.6.1',
+    version: '1.6.2',
     SR_SAMSUNG_SILENCE_MS, SR_CONT_MAX_ENDS, STT_FAIL_LIMIT,
     parseRobotCommand, silenceDecision, handleRobotChip, robotHear, toggleAnswerAudio, setAssistantChar,
     dynamicJobFromText, isBareInterviewStart, extractJobFromText,
@@ -7088,6 +7346,12 @@ function initWeb(){
         srPulseShown: !!(document.getElementById('srPulse') && !document.getElementById('srPulse').hidden),
         srPulseState: (function(){ const e = document.getElementById('srPulse'); return (e && e.dataset) ? (e.dataset.state || '') : ''; })(),
         robotListenRunning: robotSRRunning, robotOneShot: robotOneShotActive,
+        micOwner: (typeof MicLock !== 'undefined' ? MicLock.owner : null),
+        pikiState: (function(){ const b = document.getElementById('robotBtn'); return b ? (b.dataset.pikiState || b.dataset.mood || '') : ''; })(),
+        robotStateText: (function(){ const e = document.getElementById('robotState'); return e ? (e.textContent || '') : ''; })(),
+        robotBubbleText: (function(){ const e = document.getElementById('robotBubble'); return (e && !e.hidden) ? (e.textContent || '') : ''; })(),
+        welcomeSuppressed: !!Welcome.suppressed,
+        promoPlaying: Array.from(document.querySelectorAll('video')).some(v => v && !v.paused),
         srSilenceMs: REC_LIMITS.srSilenceMs, srNoSpeech: Rec.srNoSpeech || 0,
         speechRec: !!SpeechRec, ttsSupported: TTS_SUPPORTED, view: $('#aiRoom').hidden === false ? 'room' : ($('#aiReport').hidden === false ? 'report' : ($('#aiAnalyzing').hidden === false ? 'analyzing' : (($('#aiResumeCoach') && !$('#aiResumeCoach').hidden) ? 'resumeCoach' : 'home'))),
         mode: ai.mode || 'standard', execSet: ai.execSet || '', execCount: (ai.execQueue || []).length, execLang: ai.lang,
@@ -7147,6 +7411,10 @@ function initWeb(){
     extractCompany, onReportView, quietPause(){ Flow.quietPause(); },
     startDeepTimer, stopDeepTimer, tickDeepTimer, finishDeepSession, isDeepSessionActive, reopenDifficultyPickerFromRoom,
     showResumeModelAnswer, localResumeModelAnswer, DEEP_SESSION_LIMIT_SEC, DEEP_WARN_SEC,
+    /* v1.6.2 — 단일 마이크 락 · 지능형 경청/명령 분기 · 직무명 필터 · 홍보 영상 정지 훅 */
+    MicLock, classifyRoomUtterance, robotHearRoomAware, quietTranscribeAnswer, pikiAnswerBubble, pikiCallAck,
+    isValidJobName, sanitizeJobName, JOB_FAKE_STOP, ROOM_CALL_RE, ROOM_STRONG_CMD_RE, ROOM_CMD_SHORT_MAX,
+    stopPromoVideos, upgradePreviewModelWithLive,
   };
 }
 
@@ -8545,7 +8813,7 @@ const WELCOME_SR_RETRY_MS = 220;
 const WELCOME_LISTEN_DEADLINE_MS = 30000;
 
 const Welcome = {
-  open: false, phase: 'idle', tapped: false, autoTried: false, dismissed: false,
+  open: false, phase: 'idle', tapped: false, autoTried: false, dismissed: false, suppressed: false,
   sr: null, srRunning: false, attempts: 0, emptyEnds: 0, interim: '', finalText: '',
   timer: null, restartTimer: null, epoch: 0, lastDiag: null, lastBlockReason: '', lastHandoffMs: null,
 
@@ -8582,6 +8850,7 @@ const Welcome = {
 
   start(){
     if (typeof MINI_APP !== 'undefined' && MINI_APP) return; /* 피클 미니앱: 실시간 마이크·자동 대화 없음 */
+    if (this.suppressed) return; /* v1.6.2 — 면접실 진입·탭/오버레이 전환 뒤에는 파란 피키 인트로 모달을 다시 띄우지 않는다(겹침 0) */
     if (typeof Intro !== 'undefined' && Intro.isOpen()) return; /* v1.4.14 — 피키 오프닝(#brandStage)이 열려 있는 동안에는 환영 오버레이가 먼저 덮지 않는다 */
     if (currentTab !== 'ai') return;
     const ov = $('#welcomeOverlay'); if (!ov) return;
@@ -8603,7 +8872,7 @@ const Welcome = {
 
   /* 로드 직후 자동 재생 시도 — 되면 이어서 자동 1회 듣기, 막히면 탭 안내로 전환 */
   autoTry(){
-    if (!this.open || this.autoTried || this.dismissed) return;
+    if (!this.open || this.autoTried || this.dismissed || this.suppressed) return;
     if (typeof Intro !== 'undefined' && Intro.isOpen()) return; /* v1.4.16 — 오프닝이 열려 있으면 인사·듣기 시작하지 않는다 */
     this.autoTried = true;
     this.phase = 'greeting';
@@ -8755,6 +9024,7 @@ const Welcome = {
     if (epoch == null) epoch = this.epoch;
     if (epoch !== this.epoch || !this.open || this.dismissed || this.phase !== 'listening') return;
     clearTimeout(this.restartTimer); this.restartTimer = null;
+    try { if (typeof MicLock !== 'undefined') MicLock.acquire('welcome'); } catch(e){}
     let sr = null;
     try {
       if (!SR_FRESH_RESTART && this.sr){
@@ -8881,6 +9151,7 @@ const Welcome = {
     clearTimeout(this.timer); this.timer = null;
     clearTimeout(this.restartTimer); this.restartTimer = null;
     this.srRunning = false;
+    try { if (typeof MicLock !== 'undefined') MicLock.release('welcome'); } catch(e){}
     try {
       if (this.sr){
         this.sr.onresult = null; this.sr.onend = null; this.sr.onerror = null; this.sr.onstart = null;
@@ -8978,6 +9249,25 @@ const Welcome = {
     this.setLive('');
     this.setStatus('🎙️ 계속 듣고 있어요 — ' + PARTIAL_PROMPT_TEXT);
     this.listen();
+  },
+
+  /* v1.6.2 — 면접실 진입 · 탭 이동 · 어떤 오버레이가 열릴 때: 파란 피키 인트로/온보딩 모달을 무조건 즉시 닫고
+     이 세션에서는 다시 자동으로 뜨지 않게 잠근다 (면접실·모달 겹침 0 · 이중 대화창 0). */
+  suppress(){
+    this.suppressed = true;
+    this.stopSR();
+    clearTimeout(this.timer); this.timer = null;
+    clearTimeout(this.restartTimer); this.restartTimer = null;
+    try { TTS.cancel(); } catch(e){}
+    try { if (typeof SmartBarge !== 'undefined' && (SmartBarge.active || SmartBarge.starting)) SmartBarge.disarm(); } catch(e){}
+    this.open = false; this.dismissed = true; this.phase = 'done';
+    const ov = $('#welcomeOverlay'); if (ov) ov.hidden = true;
+    document.body.classList.remove('welcome-open');
+    this.setLive('');
+    autoListenArmed = false;
+    try { setRobotMood('idle'); } catch(e){}
+    try { resetWelcomeState(); } catch(e){}
+    try { if (typeof MicLock !== 'undefined') MicLock.release('welcome'); } catch(e){}
   },
 
   /* 테스트 · 건너뛰기용: 환영 오버레이를 조용히 닫는다 (arm=true 면 기존 첫 탭처럼 ‘항상 듣기’ ON) */
@@ -9272,6 +9562,13 @@ function bindWelcome(){
     if (e.key === 'Enter' || e.key === ' '){ Welcome.onTap(); }
   });
 }
+
+/* v1.6.2 — 탭이 백그라운드로 가면 홍보 영상·오디오를 즉시 멈춘다(뒤에서 소리·영상이 계속 돌지 않게) */
+try {
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden){ try { stopPromoVideos('hidden'); } catch(e){} }
+  });
+} catch(e){}
 
 (function setupV14(){
   bindExecHero();

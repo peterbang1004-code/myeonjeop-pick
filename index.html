@@ -34,7 +34,7 @@
   <div class="topbar-in">
     <div class="brand">
       <div class="wordmark"><span class="wm-mascot" aria-hidden="true"><img src="assets/pickmon.png" alt="" draggable="false"></span>면접픽<span class="on">PICK</span></div>
-      <div class="tagline">당신의 면접을 켜다 <span class="ver-badge" id="verBadge" title="앱 버전" aria-label="앱 버전 v1.6.1">v1.6.1</span></div>
+      <div class="tagline">당신의 면접을 켜다 <span class="ver-badge" id="verBadge" title="앱 버전" aria-label="앱 버전 v1.6.2">v1.6.2</span></div>
     </div>
     <div class="dial" id="dial" aria-hidden="true">
       <span class="dial-lamp"></span>
@@ -626,7 +626,7 @@
   </section>
 
   <footer class="site-footer">
-    <p>면접픽 웹 v1.6.1 · 체험용 프로토타입입니다. 면접관·후기·기업 사례·수치는 모두 체험을 위한 예시 데이터입니다.</p>
+    <p>면접픽 웹 v1.6.2 · 체험용 프로토타입입니다. 면접관·후기·기업 사례·수치는 모두 체험을 위한 예시 데이터입니다.</p>
     <p>🎙️ 녹음한 목소리 파일은 이 브라우저 안에서만 쓰이고 서버로 보내지 않아요(새로고침하면 녹음 재생은 사라집니다). 답변 글·이력서 텍스트는 AI 코칭 연결 시에만 <b>Google Gemini API(Google LLC, 미국)</b>로 전송되며, <b>면접이 끝나면 즉시 자동 삭제(저장 안 함)</b>돼요. 내부 무료 테스트 기간에는 <b>가상 데이터로만 테스트 · 타인 실명 이력서 입력 금지</b>입니다.</p>
   </footer>
 </main>
@@ -994,6 +994,8 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
       </button>
     </div>
+    <!-- v1.6.2 — 코치 답변 자동 낭독(버튼 없이 바로) · 크게 한 번 톡 누르면 즉시 정지 -->
+    <button type="button" class="lc-tts-bar" id="lcTtsBar" hidden aria-label="코치 음성 듣기 멈춤">🔊 코치가 말하는 중 · <b>톡 누르면 듣기 멈춤</b></button>
     <div class="sheet-body">
       <div class="lc-log" id="lcLog" aria-live="polite"></div>
       <div class="lc-presets" role="group" aria-label="빠른 질문">
@@ -1004,10 +1006,12 @@
         <button type="button" class="lc-chip" data-lc-retry="1">🔁 다시 말해볼게!</button>
       </div>
       <form class="lc-form" id="lcForm" novalidate>
+        <button type="button" class="lc-mic" id="lcMic" aria-pressed="false" aria-label="말로 묻기">🎤<span>말로 묻기</span></button>
         <input class="input" id="lcInput" type="text" maxlength="200" placeholder="코치에게 물어보세요. 예: 이 답변 괜찮아?" autocomplete="off" enterkeyhint="send" aria-label="옆자리 코치에게 할 말">
         <button type="submit" class="btn btn-primary btn-sm" id="lcSend">보내기</button>
       </form>
-      <p class="fine">💡 답변 중 언제든 멈추고 물어보세요. AI 연결이 안 되면 <b>로컬 규칙 코치</b>가 바로 답해요. 여기서 나눈 내용은 저장하지 않아요.</p>
+      <p class="lc-mic-status" id="lcMicStatus" hidden aria-live="polite"></p>
+      <p class="fine">💡 답변 중 언제든 멈추고 물어보세요. 코치 답변은 자동으로 음성으로 읽어 드려요(멈추려면 위 주황색 바를 톡 누르거나 말풍선을 탭). 🎤 <b>말로 묻기</b>로 타이핑 없이 바로 되물어도 돼요. AI 연결이 안 되면 <b>로컬 규칙 코치</b>가 바로 답해요. 여기서 나눈 내용은 저장하지 않아요.</p>
     </div>
   </div>
 </div>

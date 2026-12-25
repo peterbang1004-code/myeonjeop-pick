@@ -17,7 +17,7 @@
   const $ = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const VERSION = '1.6.1';
+  const VERSION = '1.6.2';
 
   /* 🔒 1줄 스위치 — 3월 정식 오픈(유료화) 시 true 로만 바꾸면 고급·심화가 구독 안내 모달로 잠긴다.
      지금은 무료 베타 체험 기간(false)이라 대표님·베타 테스터가 그대로 체험한다. */
@@ -34,6 +34,7 @@
   const S = {
     routerBase: '',
     routerOnline: false,
+    lcMuted: false, lcSpeaking: false, lcLastAsk: null,
     routerChecked: false,
     routerModel: '',
     resumeHits: 0,
@@ -833,8 +834,130 @@
           (data.after ? '<div class="lc-after"><span>After</span>' + esc(data.after) + '</div>' : '') +
         '</div>' : '') +
       (data.retry_line ? '<div class="lc-retry-line">' + esc(data.retry_line) + '</div>' : '') +
+      '<div class="lc-bubble-actions">' +
+        '<button type="button" class="lc-chip" data-lc-speak="1">🔊 다시 듣기</button>' +
+        '<button type="button" class="lc-chip" data-lc-mute="1">' + (S.lcMuted ? '🔇 음소거됨' : '🔇 음소거') + '</button>' +
+      '</div>' +
       '<div class="lc-foot">' + srcLabel + ms + ' · 저장 안 함</div>'
     );
+  }
+
+  /* ═══════════════════════════════════════════════════════════════
+     v1.6.2 — 옆자리 AI 코치: 자동 낭독(TTS · 버튼 없이 바로) + 쉬운 정지 + 🎤 말로 묻기(단일 마이크)
+     ═══════════════════════════════════════════════════════════════ */
+  let lcSpeakingEl = null;
+  function lcSetTtsBar(on){ const bar = $('#lcTtsBar'); if (bar) bar.hidden = !on; }
+  function lcSpeechText(data){
+    if (!data) return '';
+    const en = data.lang === 'en';
+    const parts = [];
+    if (data.verdict) parts.push(String(data.verdict));
+    if (Array.isArray(data.points)) data.points.slice(0, 2).forEach(p => { if (p) parts.push(String(p)); });
+    if (data.after) parts.push((en ? 'Example: ' : '예시로, ') + String(data.after));
+    if (data.retry_line) parts.push(String(data.retry_line));
+    return parts.join(' ').replace(/\s+/g, ' ').trim();
+  }
+  function stopCoachSpeech(){
+    try { if (window.MO && MO.tts && MO.tts.cancel) MO.tts.cancel(); } catch(e){}
+    if (lcSpeakingEl && lcSpeakingEl.classList) lcSpeakingEl.classList.remove('is-speaking');
+    lcSpeakingEl = null;
+    S.lcSpeaking = false;
+    lcSetTtsBar(false);
+  }
+  function speakCoach(data, el, opts){
+    if (!data) return;
+    if (S.lcMuted && !(opts && opts.manual)) return;
+    const text = lcSpeechText(data);
+    if (!text) return;
+    stopCoachSpeech();
+    const lang = (data.lang || ((window.MO && MO.ai && MO.ai.lang) || 'ko')) === 'en' ? 'en' : 'ko';
+    lcSpeakingEl = el || null;
+    if (lcSpeakingEl && lcSpeakingEl.classList) lcSpeakingEl.classList.add('is-speaking');
+    S.lcSpeaking = true;
+    lcSetTtsBar(true);
+    let pr = null;
+    try { pr = (window.MO && MO.tts && MO.tts.speak) ? MO.tts.speak(text, { lang: lang, force: true }) : null; } catch(e){ pr = null; }
+    if (pr && pr.then){
+      pr.then(() => {
+        if (!S.lcSpeaking) return;
+        S.lcSpeaking = false;
+        if (lcSpeakingEl && lcSpeakingEl.classList) lcSpeakingEl.classList.remove('is-speaking');
+        lcSpeakingEl = null;
+        lcSetTtsBar(false);
+      });
+    } else { S.lcSpeaking = false; lcSetTtsBar(false); }
+  }
+
+  /* 🎤 말로 묻기 — 단일 마이크 락('coach')으로 다른 인식기·면접 답변 마이크를 내리고 코치에게 말로 되묻는다 */
+  const CoachMic = { on: false, sr: null, running: false };
+  function lcMicStatus(msg){
+    const st = $('#lcMicStatus'); if (!st) return;
+    st.textContent = msg || ''; st.hidden = !msg;
+  }
+  function stopCoachMic(silent){
+    CoachMic.on = false; CoachMic.running = false;
+    try {
+      if (CoachMic.sr){
+        CoachMic.sr.onresult = null; CoachMic.sr.onend = null; CoachMic.sr.onerror = null;
+        try { CoachMic.sr.abort(); } catch(e){}
+      }
+    } catch(e){}
+    CoachMic.sr = null;
+    const b = $('#lcMic'); if (b) b.setAttribute('aria-pressed', 'false');
+    if (!silent) lcMicStatus('');
+    try { if (window.MO && MO.MicLock && MO.MicLock.owner === 'coach') MO.MicLock.release('coach'); } catch(e){}
+    try { if (window.MO && MO.syncRobotListen) MO.syncRobotListen(); } catch(e){}
+  }
+  function toggleCoachMic(){
+    if (CoachMic.on){ stopCoachMic(false); lcMicStatus(''); return; }
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR){ lcMicStatus('이 브라우저에서는 음성 인식을 쓸 수 없어요. 아래에 직접 입력해 주세요.'); return; }
+    stopCoachSpeech();
+    try { if (window.MO && MO.MicLock) MO.MicLock.acquire('coach'); } catch(e){}
+    let sr = null;
+    try { sr = new SR(); } catch(e){ sr = null; }
+    if (!sr){ lcMicStatus('마이크를 켜지 못했어요. 다시 눌러 주세요.'); return; }
+    sr.lang = (((window.MO && MO.ai && MO.ai.lang) || 'ko') === 'en') ? 'en-US' : 'ko-KR';
+    sr.continuous = false; sr.interimResults = true; sr.maxAlternatives = 1;
+    CoachMic.sr = sr; CoachMic.on = true;
+    const btn = $('#lcMic'); if (btn) btn.setAttribute('aria-pressed', 'true');
+    lcMicStatus('🎙️ 듣고 있어요… 묻고 싶은 말을 편하게 말씀해 주세요. (“그만”이라고 하면 멈춰요)');
+    sr.onresult = ev => {
+      let fin = '', itm = '';
+      try {
+        for (let i = 0; i < (ev.results || []).length; i++){
+          const r = ev.results[i]; const t = (r[0] && r[0].transcript) || '';
+          if (r.isFinal) fin += t; else itm += t;
+        }
+      } catch(e){}
+      const live = (fin || itm).trim();
+      const inp = $('#lcInput'); if (inp && live) inp.value = live;
+      if (fin.trim()){
+        const text = fin.trim();
+        stopCoachMic(true);
+        if (inp) inp.value = '';
+        if (/^(?:그만|그만해|그만해요|멈춰|멈춤|스톱|스탑|잠깐|쉬자|stop|그만둘래)(?:\s*(?:please|now|부탁해|부탁해요))?$/.test(text)){
+          stopCoachSpeech(); lcMicStatus('🔇 음성 안내를 멈췄어요.'); setTimeout(() => lcMicStatus(''), 1800); return;
+        }
+        askLiveCoach('ask', text);
+      }
+    };
+    sr.onerror = ev => {
+      const e = (ev && ev.error) || '';
+      if (e === 'no-speech' || e === 'aborted') return;
+      stopCoachMic(true);
+      lcMicStatus(e === 'not-allowed' || e === 'service-not-allowed'
+        ? '⚠️ 마이크 권한이 필요해요. 주소창의 마이크를 “허용”으로 바꿔 주세요.'
+        : '⚠️ 음성 인식이 안 됐어요. 다시 🎤를 누르거나 아래에 직접 입력해 주세요.');
+    };
+    sr.onend = () => {
+      if (!CoachMic.on) return;
+      const live = String(($('#lcInput') && $('#lcInput').value) || '').trim();
+      stopCoachMic(true);
+      if (live){ const inp = $('#lcInput'); if (inp) inp.value = ''; lcMicStatus(''); askLiveCoach('ask', live); }
+      else lcMicStatus('잘 안 들렸어요. 다시 🎤를 눌러 말씀하거나 아래에 직접 입력해 주세요.');
+    };
+    try { sr.start(); CoachMic.running = true; } catch(e){ stopCoachMic(true); lcMicStatus('⚠️ 마이크를 켜지 못했어요. 다시 눌러 주세요.'); }
   }
 
   function lcLogGreeting() {
@@ -863,35 +986,56 @@
     const en = ctx.lang === 'en';
     const userText = String(freeText || lcKindToText(kind) || '').trim();
     if (!userText) return;
+    try { if (CoachMic.on) stopCoachMic(true); } catch (e) {}
+    stopCoachSpeech();
     openOv('ovLiveCoach');
     lcLogGreeting();
     lcBubble('user', esc(userText));
     S.lcHistory.push({ role: 'user', text: userText });
     S.lcSeq += 1;
     const turnId = 'lc_' + S.lcSeq + '_' + Date.now().toString(36);
+    S.lcLastAsk = { kind: kind, freeText: freeText || '' };
     const waitEl = lcBubble('coach', '<div class="lc-typing"><i></i><i></i><i></i> 코치가 답하고 있어요…</div>', 'is-wait');
     S.lcBusy = true;
     const t0 = performance.now();
-    let data = null; let source = 'local'; let ms = null; let fbReason = '';
+    let data = null; let source = 'local'; let ms = null; let fbReason = ''; let fbMessage = '';
 
     const hasAnswer = String(ctx.answer || '').trim().length >= 8;
     const offlineNoAnswer = !ctx.inRoom && !freeText && kind === 'check';
 
     if (S.routerBase && !offlineNoAnswer) {
-      const askBody = {
-        question: ctx.question || '', answer: isAsk ? '' : (ctx.answer || ''), user_message: userText.slice(0, 300),
-        job: ctx.job || '', lang: ctx.lang, turn_id: turnId,
-        history: S.lcHistory.slice(-6).map(h => ({ role: h.role, text: String(h.text || '').slice(0, 200) }))
+      const buildAskBody = (turn) => {
+        const askBody = {
+          question: ctx.question || '', answer: isAsk ? '' : (ctx.answer || ''), user_message: userText.slice(0, 300),
+          job: ctx.job || '', lang: ctx.lang, turn_id: turn,
+          history: S.lcHistory.slice(-6).map(h => ({ role: h.role, text: String(h.text || '').slice(0, 200) }))
+        };
+        if (isAsk) askBody.mode = 'ask';
+        return askBody;
       };
-      if (isAsk) askBody.mode = 'ask';
-      const res = await routerApi('/api/live-coach', askBody, 4800);
-      if (res.ok && res.data && res.data.data) {
+      const isRetryable = (r) => !!(r && !r.ok && (r.status === 0 || r.status >= 500 || r.error === 'TIMEOUT' || r.error === 'NETWORK' || r.error === 'UPSTREAM_TIMEOUT'));
+      /* v1.6.2 — Worker 가 4.5초에 먼저 끊으면 504 TIMEOUT(규칙 엔진 폴백)이 온다.
+         → 클라이언트 타임아웃을 12초로 늘리고, 타임아웃·5xx·네트워크면 새 turn_id 로 1회 자동 재시도한다. */
+      let res = await routerApi('/api/live-coach', buildAskBody(turnId), 12000);
+      if (isRetryable(res)) {
+        try {
+          const w = document.querySelector('#lcLog .lc-msg.is-wait .lc-typing');
+          if (w) w.innerHTML = '<i></i><i></i><i></i> AI가 조금 늦어요 — 다시 한 번 시도하고 있어요…';
+        } catch (e) {}
+        await new Promise(r => setTimeout(r, 250));
+        res = await routerApi('/api/live-coach', buildAskBody(turnId + '_r'), 12000);
+        if (!isRetryable(res) && res && res.ok && res.data && res.data.data) S.lcRetried = true;
+      }
+      if (res && res.ok && res.data && res.data.data) {
         data = res.data.data; source = 'ai';
         ms = (res.data.latency_ms != null) ? res.data.latency_ms : Math.round(performance.now() - t0);
         S.routerOnline = true;
+        if (res.data.model) S.routerModel = res.data.model;
       } else {
-        fbReason = res.error || 'FALLBACK';
-        if (res.status === 0 || res.error === 'TIMEOUT' || res.error === 'NETWORK') S.routerOnline = false;
+        fbReason = (res && res.error) || 'FALLBACK';
+        fbMessage = (res && res.data && res.data.error && res.data.error.message_ko) || '';
+        /* v1.6.2 — 실제 응답이 로컬 규칙 코치면 배지도 정직하게 로컬로 (AI 연결 배지 + 로컬 답변 불일치 0) */
+        S.routerOnline = false;
       }
     }
     if (!data) {
@@ -901,11 +1045,17 @@
     }
     S.lcBusy = false;
     if (waitEl && waitEl.parentNode) waitEl.parentNode.removeChild(waitEl);
-    S.lastCoach = Object.assign({ source: source, ms: ms, kind: kind, fallback: fbReason }, data);
-    lcBubble('coach', coachBubbleHTML(data, { source: source, ms: ms }) + (hasAnswer ? '<button type="button" class="lc-chip lc-inline-retry" data-lc-retry="1">🔁 다시 말해볼게!</button>' : ''));
+    S.lastCoach = Object.assign({ source: source, ms: ms, kind: kind, fallback: fbReason, fallbackMessage: fbMessage }, data);
+    const retryReason = (source !== 'ai' && S.routerBase && !offlineNoAnswer)
+      ? '<div class="lc-retry-note">⚠️ ' + esc((fbMessage || (en ? 'AI is slow — answered with the local rule coach.' : 'AI 응답이 늦어 로컬 규칙 코치가 답했어요.')) + (en ? ' Tap “Try AI again” to retry.' : ' “AI로 다시 시도”를 누르면 다시 시도해요.')) + '</div>' +
+        '<button type="button" class="lc-chip lc-inline-retry" data-lc-ai-retry="1">✨ AI로 다시 시도</button>'
+      : '';
+    const el = lcBubble('coach', coachBubbleHTML(data, { source: source, ms: ms }) + retryReason + (hasAnswer ? '<button type="button" class="lc-chip lc-inline-retry" data-lc-retry="1">🔁 다시 말해볼게!</button>' : ''));
     S.lcHistory.push({ role: 'coach', text: [data.verdict].concat(data.points || []).join(' ').slice(0, 240) });
     if (S.lcHistory.length > 8) S.lcHistory = S.lcHistory.slice(-8);
     updateModeBadge();
+    /* v1.6.2 — 버튼을 누르지 않아도 코치 답변을 바로 음성(TTS)으로 읽어 준다. 멈추려면 상단 주황 바·말풍선 탭·×·“그만” */
+    try { speakCoach(data, el); } catch (e) {}
   }
 
   /* "다시 말해볼게!" — 같은 질문으로 답변을 다시 한다(코칭 카드 접기·입력칸 복원) */
@@ -1031,9 +1181,28 @@
     if (sheet) sheet.addEventListener('click', e => {
       const ask = e.target.closest('[data-lc-ask]');
       if (ask) { askLiveCoach(ask.dataset.lcAsk); return; }
+      const spk = e.target.closest('[data-lc-speak]');
+      if (spk) { S.lcMuted = false; const msg = spk.closest('.lc-msg'); speakCoach(S.lastCoach, msg, { manual: true }); return; }
+      const mut = e.target.closest('[data-lc-mute]');
+      if (mut) {
+        S.lcMuted = !S.lcMuted;
+        $$('#lcLog [data-lc-mute]').forEach(b => { b.textContent = S.lcMuted ? '🔇 음소거됨' : '🔇 음소거'; });
+        if (S.lcMuted) stopCoachSpeech(); else { const msg = mut.closest('.lc-msg'); speakCoach(S.lastCoach, msg, { manual: true }); }
+        return;
+      }
+      const aiR = e.target.closest('[data-lc-ai-retry]');
+      if (aiR) { if (S.lcLastAsk) askLiveCoach(S.lcLastAsk.kind, S.lcLastAsk.freeText); return; }
       const rt = e.target.closest('[data-lc-retry]');
       if (rt) { retryAnswer(); return; }
+      /* v1.6.2 — 말풍선을 톡 누르면 읽던 코치 음성을 즉시 멈춘다 (버튼을 찾지 않아도 되게) */
+      const bub = e.target.closest('.lc-bubble');
+      if (bub && S.lcSpeaking) { stopCoachSpeech(); return; }
     });
+    /* v1.6.2 — 상단 주황 “톡 누르면 듣기 멈춤” 바 · 🎤 말로 묻기 */
+    const ttsBar = $('#lcTtsBar');
+    if (ttsBar) ttsBar.addEventListener('click', () => { stopCoachSpeech(); });
+    const micBtn = $('#lcMic');
+    if (micBtn) micBtn.addEventListener('click', () => { toggleCoachMic(); });
     const form = $('#lcForm');
     if (form) form.addEventListener('submit', e => {
       e.preventDefault();
@@ -1047,6 +1216,8 @@
 
   /* 면접 종료 시 이력서·질문 즉시 삭제(기본값 자동 삭제) */
   function onInterviewEnd(reason) {
+    try { stopCoachSpeech(); } catch (e) {}
+    try { if (CoachMic.on) stopCoachMic(true); } catch (e) {}
     S.lcHistory = []; S.lastCoach = null; S.lcBusy = false;
     const log = $('#lcLog'); if (log) log.innerHTML = '';
     wipeHeroResume(reason || 'silent');
@@ -1090,6 +1261,9 @@
     buildCoachAsk,
     buildLocalCoach,
     retryAnswer,
+    /* v1.6.2 — 옆자리 AI 코치 자동 낭독·말로 묻기·정지 훅 */
+    speakCoach, stopCoachSpeech, toggleCoachMic, stopCoachMic, CoachMic,
+    lcSpeechText,
     onInterviewEnd,
     currentContext,
     paperFromHero,
@@ -1116,7 +1290,9 @@
         resumeCount: S.resumeQuestions.length, resumeSource: S.resumeSource, resumeLatency: S.resumeLatency,
         difficulty: S.difficulty, lang: S.lang, langAuto: S.langAuto,
         subscriberOnly: Object.assign({}, SUBSCRIBER_ONLY_TIERS),
-        lcBusy: S.lcBusy, lcHistory: S.lcHistory.length, lastCoach: S.lastCoach
+        lcBusy: S.lcBusy, lcHistory: S.lcHistory.length, lastCoach: S.lastCoach,
+        lcSpeaking: !!S.lcSpeaking, lcMuted: !!S.lcMuted, coachMicOn: !!CoachMic.on,
+        lcRetried: !!S.lcRetried, lcLastFallback: (S.lastCoach && S.lastCoach.fallback) || ''
       };
     }
   };

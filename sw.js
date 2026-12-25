@@ -1,6 +1,6 @@
-/* 면접픽 웹 v1.6.1 — 앱 셸 Network-First 캐시 (서비스 워커) · v1.6 캐시 자동 정리 */
-const CACHE = 'myeonjeop-pick-web-v1.6.1';
-const OLD_CACHES = ['myeonjeop-pick-web-v1.6', 'myeonjeop-pick-web-v1.5.3', 'myeonjeop-pick-web-v1.5.2', 'myeonjeop-pick-web-v1.5.1', 'myeonjeop-pick-web-v1.5.0', 'myeonjeop-pick-web-v1.4.18'];
+/* 면접픽 웹 v1.6.2 — 앱 셸 Network-First 캐시 (서비스 워커) · v1.6 캐시 자동 정리 */
+const CACHE = 'myeonjeop-pick-web-v1.6.2';
+const OLD_CACHES = ['myeonjeop-pick-web-v1.6.1', 'myeonjeop-pick-web-v1.6', 'myeonjeop-pick-web-v1.5.3', 'myeonjeop-pick-web-v1.5.2', 'myeonjeop-pick-web-v1.5.1', 'myeonjeop-pick-web-v1.5.0', 'myeonjeop-pick-web-v1.4.18'];
 const CORE = [
   './', './index.html', './styles.css', './app.js', './v15.js', './live.js',
   './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png',
