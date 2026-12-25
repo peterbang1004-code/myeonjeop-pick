@@ -34,7 +34,7 @@
   <div class="topbar-in">
     <div class="brand">
       <div class="wordmark"><span class="wm-mascot" aria-hidden="true"><img src="assets/pickmon.png" alt="" draggable="false"></span>면접픽<span class="on">PICK</span></div>
-      <div class="tagline">당신의 면접을 켜다 <span class="ver-badge" id="verBadge" title="앱 버전" aria-label="앱 버전 v1.5.3">v1.5.3</span></div>
+      <div class="tagline">당신의 면접을 켜다 <span class="ver-badge" id="verBadge" title="앱 버전" aria-label="앱 버전 v1.6">v1.6</span></div>
     </div>
     <div class="dial" id="dial" aria-hidden="true">
       <span class="dial-lamp"></span>
@@ -162,6 +162,38 @@
           <div class="rh-actions">
             <button type="button" class="btn btn-primary btn-block btn-lg rh-cta" id="rhGenerateBtn">🎯 이력서 맞춤 질문 받기 →</button>
             <button type="button" class="btn btn-ghost btn-sm" id="rhCoachBtn">🎧 1:1 AI 비서 코치에게 바로 묻기</button>
+          </div>
+          <!-- ══ v1.6 난이도 4단계 선택 — 「면접 시작합니다! 난이도를 선택해 주세요」 ══ -->
+          <div class="rh-diff" id="rhDifficulty" hidden aria-live="polite">
+            <p class="rh-diff-title" id="rhDiffTitle">면접 시작합니다! 난이도를 선택해 주세요</p>
+            <div class="rh-lang-toggle" id="rhLangToggle" role="group" aria-label="면접 언어 선택">
+              <button type="button" class="rh-lang-btn" data-rh-lang="ko" aria-pressed="true">🇰🇷 한국어</button>
+              <button type="button" class="rh-lang-btn" data-rh-lang="en" aria-pressed="false">🇺🇸 English</button>
+              <span class="rh-lang-note" id="rhLangNote" hidden></span>
+            </div>
+            <div class="rh-diff-grid" role="group" aria-label="난이도 4단계">
+              <button type="button" class="rh-diff-card" data-rh-diff="beginner" aria-pressed="false">
+                <span class="rdc-head"><b class="rdc-name">🟢 초급</b><em class="rdc-count">3문항</em></span>
+                <span class="rdc-desc">전체 커리어 · 핵심 성과 · 3/5/10년 비전</span>
+                <span class="rdc-sub">가볍게 워밍업 · 무료</span>
+              </button>
+              <button type="button" class="rh-diff-card" data-rh-diff="intermediate" aria-pressed="false">
+                <span class="rdc-head"><b class="rdc-name">🟡 중급</b><em class="rdc-count">5문항</em></span>
+                <span class="rdc-desc">3대 기본 + 핵심 질문 2문항</span>
+                <span class="rdc-sub">실전 핵심 · 무료</span>
+              </button>
+              <button type="button" class="rh-diff-card is-pro" data-rh-diff="advanced" aria-pressed="false">
+                <span class="rdc-head"><b class="rdc-name">🟠 고급</b><em class="rdc-count">10문항</em><span class="rdc-lock">🔒 구독 회원 전용</span></span>
+                <span class="rdc-desc">3대 기본 + 심화·임원 4축 7문항</span>
+                <span class="rdc-sub">본격 역량 · 3월 정식 오픈 시 구독 회원 전용</span>
+              </button>
+              <button type="button" class="rh-diff-card is-pro" data-rh-diff="deep" aria-pressed="false">
+                <span class="rdc-head"><b class="rdc-name">🔴 심화</b><em class="rdc-count">무제한 꼬리</em><span class="rdc-lock">🔒 구독 회원 전용</span></span>
+                <span class="rdc-desc">심화 + 답변 기반 꼬리 질문 계속</span>
+                <span class="rdc-sub">꼬리 질문 무제한 · 1회 최대 30분 · 3월 정식 오픈 시 구독 회원 전용</span>
+              </button>
+            </div>
+            <p class="rh-diff-policy" id="rhDiffPolicy">🟠 고급(10문항)·🔴 심화(최대 30분 꼬리 질문)는 3월 정식 오픈 시 구독 회원 전용이에요. 지금은 무료 베타 체험 기간이에요.</p>
           </div>
           <p class="err" id="rhErr" hidden></p>
           <p class="rh-status" id="rhStatus" hidden aria-live="polite"></p>
@@ -302,6 +334,7 @@
         <button type="button" class="btn btn-primary btn-block room-ko-quick" id="btnRoomKo" aria-label="한국어 면접으로 바로 바꾸기">🇰🇷 한국어로 바꾸기</button>
       </div>
       <div class="room-meta"><b id="roomPersona"></b><span id="roomJob"></span></div>
+      <div class="deep-timer" id="deepTimer" hidden aria-live="off">⏱ <span id="deepTimerLabel">심화 남은 시간</span> <b id="deepTimerVal">30:00</b></div>
       <div class="exec-room-bar" id="execRoomBar" hidden>
         <span class="erb-badge">👔 스페셜 · 경력직·임원 실전 면접</span>
         <span class="erb-sub">Peter Bang Executive Guide</span>
@@ -593,7 +626,7 @@
   </section>
 
   <footer class="site-footer">
-    <p>면접픽 웹 v1.5.3 · 체험용 프로토타입입니다. 면접관·후기·기업 사례·수치는 모두 체험을 위한 예시 데이터입니다.</p>
+    <p>면접픽 웹 v1.6 · 체험용 프로토타입입니다. 면접관·후기·기업 사례·수치는 모두 체험을 위한 예시 데이터입니다.</p>
     <p>🎙️ 녹음한 목소리 파일은 이 브라우저 안에서만 쓰이고 서버로 보내지 않아요(새로고침하면 녹음 재생은 사라집니다). 답변 글·이력서 텍스트는 AI 코칭 연결 시에만 <b>Google Gemini API(Google LLC, 미국)</b>로 전송되며, <b>면접이 끝나면 즉시 자동 삭제(저장 안 함)</b>돼요. 내부 무료 테스트 기간에는 <b>가상 데이터로만 테스트 · 타인 실명 이력서 입력 금지</b>입니다.</p>
   </footer>
 </main>
@@ -975,6 +1008,22 @@
         <button type="submit" class="btn btn-primary btn-sm" id="lcSend">보내기</button>
       </form>
       <p class="fine">💡 답변 중 언제든 멈추고 물어보세요. AI 연결이 안 되면 <b>로컬 규칙 코치</b>가 바로 답해요. 여기서 나눈 내용은 저장하지 않아요.</p>
+    </div>
+  </div>
+</div>
+
+<!-- ══ v1.6 구독 회원 전용 안내 모달 (3월 정식 오픈 시 SUBSCRIBER_ONLY_TIERS=true 1줄 스위치로 잠김) ══ -->
+<div class="overlay" id="ovSubLock" hidden>
+  <div class="sheet sub-lock-sheet" role="dialog" aria-modal="true" aria-labelledby="subLockTitle">
+    <div class="sheet-head">
+      <h3 class="sheet-title" id="subLockTitle">🔒 구독 회원 전용 기능이에요</h3>
+      <button type="button" class="icon-btn" data-close="ovSubLock" aria-label="닫기">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <div class="sheet-body">
+      <p class="sub-lock-msg" id="subLockMsg">🟠 <b>고급(10문항)</b>과 🔴 <b>심화(최대 30분 꼬리 질문)</b>는 <b>3월 정식 오픈 시 구독 회원 전용</b>이에요.<br>지금은 무료 베타 체험 기간이에요 — 🟢 초급(3문항)과 🟡 중급(5문항)은 항상 무료예요.</p>
+      <button type="button" class="btn btn-primary btn-block" id="subLockClose">🟢 초급·중급으로 체험하기</button>
     </div>
   </div>
 </div>

@@ -1647,3 +1647,60 @@ button.v15-chip{cursor:pointer}
   .lc-verdict.tone-good{color:#6ad69a}
   .lc-after{background:rgba(40,150,90,.16)}
 }
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   v1.6 — 난이도 4단계 선택 · 언어 토글 · 질문 더 생성하기 · 심화 타이머 ·
+          긴 파일명 줄바꿈 · 구독 회원 전용 배지 · 모범답안 카드
+   ═══════════════════════════════════════════════════════════════════════════ */
+/* v1.6 버그 수정 — 긴 파일명(VenturePeople_PeterBang_Profile_202612(3).pdf)이 카드 밖으로 삐져나오지 않게 */
+#rhFileBadge, #rhUploadStatus, .rh-file-info, .rh-file-info b, .rh-file-info em{overflow-wrap:anywhere; word-break:break-word}
+#rhUploadStatus{max-width:100%}
+.rh-file-info b{white-space:normal; overflow:visible; text-overflow:clip; line-height:1.35}
+
+/* 난이도 4단계 선택 패널 */
+.rh-diff{position:relative; margin-top:12px; padding:12px; border-radius:14px; background:rgba(255,255,255,.94); color:#16181C; border:1px solid rgba(255,150,90,.55)}
+.rh-diff-title{margin:0 0 8px; font-size:15px; font-weight:900; line-height:1.35; color:#16181C}
+.rh-lang-toggle{display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin:0 0 9px}
+.rh-lang-btn{min-height:34px; padding:0 11px; border-radius:999px; border:1px solid rgba(22,24,28,.2); background:#fff; color:#16181C; font-size:12.5px; font-weight:800; cursor:pointer}
+.rh-lang-btn[aria-pressed="true"]{background:#FF5A1F; border-color:#FF5A1F; color:#16181C}
+.rh-lang-note{font-size:11.5px; font-weight:700; color:#8a4a1e}
+.rh-diff-grid{display:grid; gap:8px}
+.rh-diff-card{display:flex; flex-direction:column; gap:3px; width:100%; text-align:left; padding:10px 11px; border-radius:12px; border:1.5px solid rgba(22,24,28,.14); background:#F7F2E8; color:#16181C; cursor:pointer; font:inherit}
+.rh-diff-card:active{transform:scale(.99)}
+.rh-diff-card[aria-pressed="true"]{border-color:#FF5A1F; box-shadow:0 0 0 2px rgba(255,90,31,.22); background:#FFF3E8}
+.rh-diff-card.is-pro{border-style:dashed; border-color:rgba(160,90,20,.45)}
+.rdc-head{display:flex; align-items:center; gap:6px; flex-wrap:wrap}
+.rdc-name{font-size:14.5px; font-weight:900}
+.rdc-count{font-style:normal; font-size:11.5px; font-weight:800; padding:1px 7px; border-radius:999px; background:rgba(22,24,28,.08); color:#3a3a3a}
+.rdc-lock{font-size:10.5px; font-weight:900; padding:1px 6px; border-radius:999px; background:#2a2320; color:#FFD9C2; white-space:nowrap}
+.rdc-desc{font-size:12.5px; font-weight:700; line-height:1.4; color:#2b2b2b}
+.rdc-sub{font-size:11px; line-height:1.4; color:#6a5a4c}
+.rh-diff-policy{margin:9px 0 0; font-size:11px; line-height:1.5; font-weight:700; color:#8a4a1e}
+
+/* 질문 목록 — 유형 배지 · 정책 안내 · 더 생성하기 */
+.rh-q-type{flex:none; font-size:10.5px; font-weight:900; padding:1px 6px; border-radius:6px; background:rgba(22,24,28,.08); color:#2a2a2a; white-space:nowrap}
+.rh-q-type[data-type="career"], .rh-q-type[data-type="achievement"], .rh-q-type[data-type="vision"]{background:#FFE0CC; color:#8a3200}
+.rh-q-type[data-type="exec"]{background:#E7DDFF; color:#3c2a7a}
+.rh-q-type[data-type="deep"], .rh-q-type[data-type="follow_up"], .rh-q-type[data-type="ninety_day"]{background:#FFE9B8; color:#6a4300}
+.rh-q-actions{display:grid; gap:8px}
+.rh-q-actions .btn-ghost{border-color:rgba(22,24,28,.25); color:#16181C; background:#fff}
+.rh-q-policy{margin:8px 0 0; font-size:11px; line-height:1.5; font-weight:700; color:#8a4a1e; text-align:center}
+
+/* 심화(deep) 30분 세션 타이머 */
+.deep-timer{display:inline-flex; align-items:center; gap:5px; margin:2px 0 6px; padding:4px 10px; border-radius:999px; background:rgba(255,90,31,.14); border:1px solid rgba(255,90,31,.45); color:#8a3200; font-size:12px; font-weight:800}
+.deep-timer b{font-variant-numeric:tabular-nums; font-weight:900}
+.deep-timer.is-warn{background:#FFE9B8; border-color:#C98A00; color:#6a4300}
+.deep-timer.is-over{background:#FFD9C2}
+@media (prefers-color-scheme: dark){
+  .deep-timer{background:rgba(255,138,76,.18); color:#FFD9C2}
+}
+
+/* 구독 회원 전용 안내 모달 */
+.sub-lock-sheet{max-width:420px}
+.sub-lock-msg{margin:0 0 12px; font-size:13.5px; line-height:1.6; color:var(--ink)}
+
+/* 이력서 밀착 모범답안 카드 */
+.cp-ai-answer{font-size:14px; line-height:1.65; font-weight:600; white-space:pre-wrap; margin:6px 0 8px}
+.cp-ai-list{margin:4px 0 8px; padding-left:18px; display:grid; gap:3px; font-size:12.5px; line-height:1.5}
+.cp-ai-foot{font-size:10.5px; color:var(--ink-2); opacity:.85; margin-top:4px}
+.cp-ai-wait{font-size:12.5px; color:var(--ink-2); font-weight:700}

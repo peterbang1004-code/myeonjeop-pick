@@ -1,13 +1,14 @@
 /* ═══════════════════════════════════════════════════════════════════════════
-   면접픽(PICK) v1.5.3 — live.js
+   면접픽(PICK) v1.6 — live.js
    ① 시그니처 히어로 '내 이력서를 직접 입력하고 연습하세요' (이력서 밀착 면접)
+      · 피터방(Peter Bang) 가이드 KR·EN · 난이도 4단계(🟢 초급 3 · 🟡 중급 5 · 🟠 고급 10 · 🔴 심화 무제한 꼬리/최대 30분)
       · PII 자동 마스킹(브라우저) → PICK AI Router /api/resume-questions (Gemini 3.5 Flash Lite)
-      · Worker 미연결·실패 시 로컬 규칙 엔진(V15.generatePaperLocal)으로 즉시 폴백
-      · 면접 끝나면 즉시 자동 삭제(기본값 · 저장 안 함) / 계정 저장은 회원 오픈 시(비활성)
-   ② '외롭지 않은' 1:1 옆자리 AI 코치 (Live Companion)
+      · 이력서 100% 밀착 모범답안 → /api/model-answer (오프라인/실패 시에만 로컬 폴백)
+      · Worker 미연결·실패 시 로컬 규칙 엔진으로 즉시 폴백 · 면접 끝나면 즉시 자동 삭제(저장 안 함)
+      · 🔒 구독 회원 전용 정책 + 1줄 스위치 SUBSCRIBER_ONLY_TIERS = { advanced: false, deep: false }
+   ② '외롭지 않은' 1:1 옆자리 AI 코치 (Live Companion · 멀티턴 4~6턴 history)
       · "이 답변 괜찮아?" / "어떻게 말하면 좋을까?" / "다시 말해볼게!" 원탭 쌍방 티키타카
       · PICK AI Router /api/live-coach → ① 판정 ② 개선 포인트 ③ Before→After ④ 다시 말해보기
-      · Worker 미연결·429·403·타임아웃 시 로컬 규칙 코치로 안전하게 폴백
    · 어떤 내용도 localStorage·서버에 저장하지 않는다(메모리 전용 · 면접 종료 시 초기화).
    ═══════════════════════════════════════════════════════════════════════════ */
 (function () {
@@ -16,7 +17,19 @@
   const $ = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const VERSION = '1.5.3';
+  const VERSION = '1.6';
+
+  /* 🔒 1줄 스위치 — 3월 정식 오픈(유료화) 시 true 로만 바꾸면 고급·심화가 구독 안내 모달로 잠긴다.
+     지금은 무료 베타 체험 기간(false)이라 대표님·베타 테스터가 그대로 체험한다. */
+  const SUBSCRIBER_ONLY_TIERS = { advanced: false, deep: false };
+  const DEEP_SESSION_LIMIT_MIN = 30;
+  const TIER_META = {
+    beginner: { icon: '🟢', ko: '초급', en: 'Beginner', count: 3, descKo: '전체 커리어 · 핵심 성과 · 3/5/10년 비전', descEn: 'Career summary · Key achievement · 3/5/10-year vision', subKo: '가볍게 워밍업 · 무료', subEn: 'Light warm-up · Free' },
+    intermediate: { icon: '🟡', ko: '중급', en: 'Intermediate', count: 5, descKo: '3대 기본 + 핵심 질문 2문항', descEn: '3 pillars + 2 core questions', subKo: '실전 핵심 · 무료', subEn: 'Practical core · Free' },
+    advanced: { icon: '🟠', ko: '고급', en: 'Advanced', count: 10, descKo: '3대 기본 + 심화·임원 4축 7문항', descEn: '3 pillars + 7 deep & executive 4-axis questions', subKo: '본격 역량 · 3월 정식 오픈 시 구독 회원 전용', subEn: 'In-depth · Subscriber-only at March launch' },
+    deep: { icon: '🔴', ko: '심화', en: 'Deep dive', count: 3, descKo: '심화 + 답변 기반 꼬리 질문 계속', descEn: 'Deep dive + continuous follow-up questions from your answers', subKo: '꼬리 질문 무제한 · 1회 최대 30분 · 3월 정식 오픈 시 구독 회원 전용', subEn: 'Unlimited follow-ups · up to 30 min per session · Subscriber-only at March launch' }
+  };
+  const TIER_ORDER = ['beginner', 'intermediate', 'advanced', 'deep'];
 
   const S = {
     routerBase: '',
@@ -28,6 +41,9 @@
     resumeQuestions: [],
     resumeSource: '',
     resumeLatency: null,
+    difficulty: null,
+    lang: 'ko',
+    langAuto: '',
     lcBusy: false,
     lcSeq: 0,
     lcHistory: [],
@@ -150,7 +166,10 @@
     if (clearText){
       const ta = $('#rhResumeText'); if (ta) ta.value = '';
       S.resumeMasked = ''; S.resumeQuestions = []; S.resumeSource = ''; S.resumeLatency = null; S.resumeHits = 0;
+      S.difficulty = null; S.langAuto = '';
       const q = $('#rhQuestions'); if (q) { q.hidden = true; q.innerHTML = ''; }
+      const dp = $('#rhDifficulty'); if (dp) dp.hidden = true;
+      $$('#rhDifficulty [data-rh-diff]').forEach(c => c.setAttribute('aria-pressed', 'false'));
       rhSetStatus('', false);
     }
   }
@@ -237,87 +256,202 @@
     if (er && isErr !== undefined) { er.textContent = isErr ? (msg || '') : ''; er.hidden = !isErr; }
   }
 
-  function localResumeQuestions(text, lang) {
-    const out = [];
-    try {
-      const V = window.V15;
-      if (V && typeof V.analyzeResumeLocal === 'function' && typeof V.generatePaperLocal === 'function') {
-        const a = V.analyzeResumeLocal(text, lang);
-        const paper = V.generatePaperLocal(a.profile, text, { lang: lang, count: 4 });
-        const qs = (paper && paper.questions) || [];
-        for (const q of qs) {
-          if (out.length >= 5) break;
-          if (!q || !q.question) continue;
-          out.push({
-            question: String(q.question).slice(0, 160),
-            intent: String(q.intent || '이력서에 적은 경험의 실제 역량을 확인').slice(0, 90),
-            focus: q.kind === 'resume' ? '경험·수치·본인 기여' : '역량 검증',
-            follow_ups: Array.isArray(q.follow_ups) ? q.follow_ups : []
-          });
-        }
-      }
-    } catch (e) {}
-    if (out.length >= 3) return out.slice(0, 5);
-    const ko = [
-      { question: '이력서에 적은 가장 대표적인 성과를 하나 골라, 전·후 수치와 본인이 직접 한 일을 말씀해 주세요.', intent: '성과의 진위와 본인 기여 확인', focus: '전후 수치·본인 기여' },
-      { question: '그 성과를 만들 때 가장 어려웠던 문제는 무엇이었고, 어떻게 풀었는지 말씀해 주세요.', intent: '문제 해결 과정 확인', focus: '상황→행동→결과' },
-      { question: '이력서에 적은 경험 중 팀의 도움과 본인의 기여를 나눠서 말씀해 주세요.', intent: '협업 속 본인 역할 확인', focus: '본인 기여 구분' },
-      { question: '지금 지원하는 직무와 가장 연결되는 경험은 무엇이고, 그 이유를 한 가지 사례로 말씀해 주세요.', intent: '직무 적합성 확인', focus: '직무 연결 사례' }
-    ];
-    const en = [
-      { question: 'Pick one key achievement on your resume and walk me through the before/after numbers and what you personally did.', intent: 'Verify the claim and your ownership', focus: 'Numbers and ownership' },
-      { question: 'What was the hardest problem in that work, and how did you solve it?', intent: 'Check problem solving', focus: 'Situation - Action - Result' },
-      { question: 'In that project, how did you split the team contribution from your own?', intent: 'Clarify your role in the team', focus: 'Personal ownership' },
-      { question: 'Which experience connects most to this role, and why? Give one concrete example.', intent: 'Check role fit', focus: 'Concrete example' }
-    ];
-    return (lang === 'en' ? en : ko);
+  /* ═══════════════════════════════════════════════════════════════════════
+     v1.6 — 난이도 4단계(🟢 초급 3 · 🟡 중급 5 · 🟠 고급 10 · 🔴 심화 무제한 꼬리) +
+            언어 토글(한국어 / English · 영문 이력서 자동 감지) +
+            + 질문 더 생성하기 · 이력서 100% 밀착 모범답안 · 심화 꼬리질문
+     ═══════════════════════════════════════════════════════════════════════ */
+  function tierCountOf(diff) {
+    if (diff === 'deep') return 3;
+    return (TIER_META[diff] && TIER_META[diff].count) || 3;
+  }
+  function isTierLocked(diff) { return !!SUBSCRIBER_ONLY_TIERS[diff]; }
+
+  /* 영문 이력서 자동 감지 — 한글 비율이 낮고 영문 알파벳이 충분히 많으면 'en' */
+  function detectResumeLang(text) {
+    const t = String(text || '');
+    const hangul = (t.match(/[\uAC00-\uD7A3]/g) || []).length;
+    const latin = (t.match(/[A-Za-z]/g) || []).length;
+    if (hangul < 5 && latin >= 80) return 'en';
+    if (latin >= 160 && hangul > 0 && (hangul / (hangul + latin)) < 0.12) return 'en';
+    return 'ko';
   }
 
-  function normalizeQuestions(raw, lang) {
+  function renderDiffLang() {
+    const en = S.lang === 'en';
+    $$('#rhLangToggle [data-rh-lang]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.rhLang === S.lang)));
+    const note = $('#rhLangNote');
+    if (note) {
+      if (S.langAuto === 'en' && S.lang === 'en') { note.textContent = '영문 이력서로 보여요 — English로 자동 전환했어요 (변경 가능)'; note.hidden = false; }
+      else if (S.langAuto === 'ko' && S.lang === 'ko') { note.textContent = '한국어 이력서로 보여요 (English로 변경 가능)'; note.hidden = false; }
+      else { note.hidden = true; note.textContent = ''; }
+    }
+    /* 난이도 카드 문구 언어 반영 */
+    $$('#rhDifficulty [data-rh-diff]').forEach(card => {
+      const d = card.dataset.rhDiff; const m = TIER_META[d]; if (!m) return;
+      const desc = card.querySelector('.rdc-desc'); if (desc) desc.textContent = en ? m.descEn : m.descKo;
+      const sub = card.querySelector('.rdc-sub'); if (sub) sub.textContent = en ? m.subEn : m.subKo;
+      const nm = card.querySelector('.rdc-name'); if (nm) nm.textContent = m.icon + ' ' + (en ? m.en : m.ko);
+      const ct = card.querySelector('.rdc-count'); if (ct) ct.textContent = d === 'deep' ? (en ? 'Unlimited follow-ups' : '무제한 꼬리') : (en ? (m.count + ' questions') : (m.count + '문항'));
+    });
+    const title = $('#rhDiffTitle'); if (title) title.textContent = en ? 'Your interview starts! Choose a difficulty.' : '면접 시작합니다! 난이도를 선택해 주세요';
+    const pol = $('#rhDiffPolicy'); if (pol) pol.textContent = en ? '🟠 Advanced (10) · 🔴 Deep dive (up to 30 min of follow-ups) are subscriber-only at the March launch. During the free beta they are open to try.' : '🟠 고급(10문항)·🔴 심화(최대 30분 꼬리 질문)는 3월 정식 오픈 시 구독 회원 전용이에요. 지금은 무료 베타 체험 기간이에요.';
+  }
+
+  function setResumeLang(lang, opts) {
+    opts = opts || {};
+    const next = lang === 'en' ? 'en' : 'ko';
+    const changed = next !== S.lang;
+    S.lang = next;
+    if (opts.auto != null) S.langAuto = opts.auto;
+    renderDiffLang();
+    if (changed) toast(next === 'en' ? '🇺🇸 English 모드로 바꿨어요 — 질문·모범답안·코칭이 영어로 나옵니다.' : '🇰🇷 한국어 모드로 바꿨어요.');
+    /* 이미 질문이 있으면 새 언어로 다시 생성 */
+    if (changed && opts.regenerate !== false && S.difficulty && S.resumeQuestions.length) {
+      generateResumeQuestions({ difficulty: S.difficulty, reset: true });
+    }
+  }
+
+  function localPillarQuestions(text, lang) {
+    const en = lang === 'en';
+    const lines = String(text || '').split(/\n+/).map(s => s.replace(/\s+/g, ' ').trim()).filter(Boolean);
+    const head = (lines[0] || (en ? 'your resume' : '이력서')).slice(0, 48);
+    const numLine = (lines.find(l => /\d+(?:\.\d+)?\s*(?:%|억|만|년|개월|배|명|건|원|\$)/.test(l)) || '').slice(0, 64);
+    if (en) {
+      return [
+        { question: `Looking at "${head}", walk me through your career in 60-90 seconds — your core expertise, a signature achievement and where you are heading next.`, intent: 'Career summary — expertise and direction', focus: '60-90s narrative', type: 'career' },
+        { question: numLine ? `You mentioned "${numLine}" — make that your biggest achievement and walk me through it in STAR: the numbers, the timeframe and what you personally did.` : 'Pick your biggest achievement and walk through it in STAR — the numbers, timeframe and your personal contribution.', intent: 'Verify the key achievement with STAR', focus: 'Numbers and ownership', type: 'achievement' },
+        { question: 'What problem do you want to solve, and what is your 3, 5 and 10-year career master plan?', intent: 'Career vision and direction', focus: 'Problem and growth', type: 'vision' }
+      ];
+    }
+    return [
+      { question: `이력서에 적은 "${head}" 등 전체 커리어를 60~90초로 요약해 주세요 — 핵심 전문성, 대표 성과, 앞으로의 방향을 연결해서요.`, intent: '전체 커리어 요약 — 전문성과 방향', focus: '60~90초 내러티브', type: 'career' },
+      { question: numLine ? `이력서에 적은 "${numLine}"을 가장 큰 성과로 보고 STAR로 말씀해 주세요 — 수치·기간·본인 기여는 무엇인가요?` : '가장 큰 성공 업적 하나를 STAR(상황·과제·행동·결과)로 — 수치·기간·본인 기여를 구분해 말씀해 주세요.', intent: '핵심 성과 검증 (STAR)', focus: '수치·기간·본인 기여', type: 'achievement' },
+      { question: '앞으로 풀고 싶은 문제와 3년·5년·10년 커리어 마스터플랜(비전)을 말씀해 주세요.', intent: '커리어 비전·방향', focus: '문제·성장 방향', type: 'vision' }
+    ];
+  }
+
+  function localCorePool(lang) {
+    if (lang === 'en') return [
+      { question: 'Why are you considering a career move, and why this company now?', intent: 'Motivation', focus: 'Why now', type: 'core' },
+      { question: 'What are your two strongest strengths, with one example for each?', intent: 'Strengths with evidence', focus: 'Evidence', type: 'core' },
+      { question: 'Tell me about an area for development and what you changed to improve it.', intent: 'Self-awareness', focus: 'Action and result', type: 'core' },
+      { question: 'How do you work with a team when priorities conflict?', intent: 'Collaboration', focus: 'Conflict handling', type: 'core' },
+      { question: 'What was your most difficult management situation, and how did you handle it?', intent: 'Leadership under pressure', focus: 'Judgment', type: 'deep' },
+      { question: 'What major changes do you see in our industry, and what do they mean for the business?', intent: 'Industry insight', focus: 'Business impact', type: 'deep' },
+      { question: 'What have you learned from a failure, and what process did you change?', intent: 'Learning from failure', focus: 'Root cause', type: 'deep' },
+      { question: 'How have you influenced key business metrics, with figures and the scope of your accountability?', intent: 'Business results', focus: 'Business', type: 'exec' },
+      { question: 'What assumptions and data guided your strategy, and what alternatives did you reject?', intent: 'Strategic judgment', focus: 'Strategy', type: 'exec' },
+      { question: 'How have you hired, developed and empowered key talent?', intent: 'People leadership', focus: 'People', type: 'exec' },
+      { question: 'Under constraints, what did you prioritize or deprioritize?', intent: 'Execution and accountability', focus: 'Execution', type: 'exec' },
+      { question: 'If you joined, what would your first 90 days look like (0-30/31-60/61-90)?', intent: '90-day hypothesis', focus: '90-day plan', type: 'ninety_day' }
+    ];
+    return [
+      { question: '왜 이직을 고려하고 계신가요? 지금 이 회사여야 하는 이유를 말씀해 주세요.', intent: '지원 동기·이직 사유', focus: '왜 지금인가', type: 'core' },
+      { question: '본인의 강점 두 가지를 각각 실제 사례로 말씀해 주세요.', intent: '강점 검증', focus: '사례 근거', type: 'core' },
+      { question: '개선하고 싶은 약점은 무엇이고, 어떻게 바꿔 왔나요?', intent: '자기 인식·개선', focus: '행동·결과', type: 'core' },
+      { question: '팀으로 일하며 우선순위가 충돌했을 때 어떻게 합의하셨나요?', intent: '협업·갈등 관리', focus: '합의 과정', type: 'core' },
+      { question: '가장 어려웠던 경영 상황은 무엇이었고, 어떻게 풀어내셨나요?', intent: '리더십·판단', focus: '판단 기준', type: 'deep' },
+      { question: '우리 산업의 주요 변화는 무엇이고, 사업에 어떤 영향을 준다고 보시나요?', intent: '산업 이해', focus: '사업적 영향', type: 'deep' },
+      { question: '실패를 통해 무엇을 배웠고, 어떤 프로세스를 바꾸셨나요?', intent: '실패와 학습', focus: '재발 방지', type: 'deep' },
+      { question: '매출·수익성·고객 등 핵심 지표에 어떤 영향을 만드셨나요? 수치와 책임 범위로 말씀해 주세요.', intent: '사업 성과', focus: 'Business', type: 'exec' },
+      { question: '어떤 가설과 데이터로 전략을 선택하셨고, 다른 대안은 왜 버리셨나요?', intent: '전략적 판단', focus: 'Strategy', type: 'exec' },
+      { question: '핵심 인재를 어떻게 발굴·육성·위임하셨나요?', intent: '조직 리더십', focus: 'People', type: 'exec' },
+      { question: '제약이 있는 상황에서 무엇을 우선하고 무엇을 포기하셨나요?', intent: '실행력과 책임', focus: 'Execution', type: 'exec' },
+      { question: '합류 후 90일을 0–30일 진단·경청 → 31–60일 우선순위 합의 → 61–90일 실행·검증으로 어떻게 채우시겠어요?', intent: '합류 후 90일 가설', focus: '90일 가설', type: 'ninety_day' }
+    ];
+  }
+
+  function localResumeQuestions(text, lang, difficulty, exclude) {
+    const diff = difficulty || 'beginner';
+    const norm = s => String(s || '').replace(/\s+/g, ' ').trim().toLowerCase();
+    const ex = new Set((exclude || []).map(norm));
+    const pillars = localPillarQuestions(text, lang).filter(q => !ex.has(norm(q.question)));
+    const pool = localCorePool(lang).filter(q => !ex.has(norm(q.question)));
+    const need = diff === 'beginner' ? 0 : diff === 'intermediate' ? 2 : diff === 'advanced' ? 7 : 0;
+    /* 중급은 core 우선, 고급은 deep·exec 우선 */
+    let extra = [];
+    if (diff === 'intermediate') extra = pool.filter(q => q.type === 'core').slice(0, need);
+    else if (diff === 'advanced') extra = pool.filter(q => q.type !== 'core').slice(0, need);
+    const out = pillars.slice(0, 3).concat(extra);
+    /* 로컬 폴백에서도 3대 기본 뼈대는 항상 확보 */
+    while (out.length < 3) out.push(pillars[out.length] || localPillarQuestions(lang === 'en' ? 'resume' : '이력서', lang)[out.length]);
+    return out;
+  }
+
+  function normalizeQuestions(raw, lang, maxCount) {
     const arr = Array.isArray(raw) ? raw : null;
-    if (!arr || arr.length < 3) return null;
-    return arr.slice(0, 5).map((q, i) => ({
-      question: String(q.question || '').slice(0, 160),
+    if (!arr || !arr.length) return null;
+    const cap = Math.max(1, Math.min(10, Number(maxCount) || 10));
+    const out = arr.slice(0, cap).map((q, i) => ({
+      question: String(q.question || '').slice(0, 200),
       intent: String(q.intent || '').slice(0, 90),
       focus: String(q.focus || '').slice(0, 50),
+      type: String(q.type || '').slice(0, 20) || (i < 3 ? ['career', 'achievement', 'vision'][i] : ''),
       follow_ups: Array.isArray(q.follow_ups) ? q.follow_ups : []
     })).filter(q => q.question.length >= 8);
+    return out.length ? out : null;
   }
+
+  const TYPE_LABEL = {
+    career: ['① 커리어 요약', '① Career'], achievement: ['② 핵심 성과', '② Achievement'], vision: ['③ 3/5/10년 비전', '③ Vision'],
+    core: ['핵심 질문', 'Core'], deep: ['심화', 'Deep'], exec: ['임원 4축', 'Exec'], follow_up: ['꼬리 질문', 'Follow-up'], ninety_day: ['90일 가설', '90-day']
+  };
 
   function renderResumeQuestions() {
     const wrap = $('#rhQuestions');
     if (!wrap) return;
     const qs = S.resumeQuestions;
     if (!qs.length) { wrap.hidden = true; wrap.innerHTML = ''; return; }
-    const srcLabel = S.resumeSource === 'ai' ? '✨ AI 생성 (Gemini 3.5 Flash Lite)' : '🟢 규칙 생성 (로컬)';
+    const lang = S.lang === 'en' ? 'en' : 'ko';
+    const diff = S.difficulty || 'beginner';
+    const meta = TIER_META[diff] || TIER_META.beginner;
+    const srcLabel = S.resumeSource === 'ai' ? (lang === 'en' ? '✨ AI generated (Gemini 3.5 Flash Lite)' : '✨ AI 생성 (Gemini 3.5 Flash Lite)') : (lang === 'en' ? '🟢 Rule engine (local)' : '🟢 규칙 생성 (로컬)');
     const ms = S.resumeLatency != null ? ' · ' + S.resumeLatency + 'ms' : '';
+    const head = lang === 'en'
+      ? `Resume-tailored interview questions · ${meta.icon} ${meta.en} (${qs.length})`
+      : `내 이력서로 만든 역량 면접 질문 ${qs.length}개 · ${meta.icon} ${meta.ko}`;
+    const lockedNote = (SUBSCRIBER_ONLY_TIERS.advanced || SUBSCRIBER_ONLY_TIERS.deep)
+      ? (lang === 'en' ? '🔒 Advanced and Deep dive are subscriber-only.' : '🔒 고급·심화는 구독 회원 전용이에요.')
+      : (lang === 'en' ? '🔒 Advanced · Deep dive: subscriber-only at the March launch (free beta now) · Deep dive is up to 30 min per session.' : '🔒 고급·심화는 3월 정식 오픈 시 구독 회원 전용 · 지금은 무료 베타 체험 기간 · 심화는 1회 최대 30분');
     wrap.hidden = false;
     wrap.innerHTML =
-      `<div class="rh-q-head"><b>내 이력서로 만든 역량 면접 질문 ${qs.length}개</b><span>${srcLabel}${ms} · 저장 안 함</span></div>` +
-      '<ol class="rh-q-list">' + qs.map((q, i) =>
-        `<li class="rh-q"><div class="rh-q-top"><span class="rh-q-no">Q${i + 1}</span><span class="rh-q-text">${esc(q.question)}</span></div>` +
-        (q.intent ? `<div class="rh-q-intent">🎯 ${esc(q.intent)}${q.focus ? ' · <b>' + esc(q.focus) + '</b>' : ''}</div>` : '') +
-        `<button type="button" class="btn btn-ghost btn-sm rh-q-go" data-rh-ask="${i}">▶ 이 질문으로 답해보기</button></li>`).join('') + '</ol>' +
-      `<div class="rh-q-actions"><button type="button" class="btn btn-primary btn-block" data-rh-start="1">🎤 이 질문들로 이력서 밀착 면접 시작</button></div>` +
-      '<p class="rh-q-note">🔒 면접이 끝나면 질문·이력서 텍스트는 즉시 자동 삭제돼요(저장 안 함).</p>';
+      `<div class="rh-q-head"><b>${esc(head)}</b><span>${srcLabel}${ms} · ${lang === 'en' ? 'not stored' : '저장 안 함'}</span></div>` +
+      '<ol class="rh-q-list">' + qs.map((q, i) => {
+        const tl = TYPE_LABEL[q.type] || null;
+        return `<li class="rh-q"><div class="rh-q-top"><span class="rh-q-no">Q${i + 1}</span>` +
+          (tl ? `<span class="rh-q-type" data-type="${esc(q.type)}">${esc(tl[lang === 'en' ? 1 : 0])}</span>` : '') +
+          `<span class="rh-q-text">${esc(q.question)}</span></div>` +
+          (q.intent ? `<div class="rh-q-intent">🎯 ${esc(q.intent)}${q.focus ? ' · <b>' + esc(q.focus) + '</b>' : ''}</div>` : '') +
+          `<button type="button" class="btn btn-ghost btn-sm rh-q-go" data-rh-ask="${i}">▶ ${lang === 'en' ? 'Answer this question' : '이 질문으로 답해보기'}</button></li>`;
+      }).join('') + '</ol>' +
+      `<div class="rh-q-actions">` +
+        `<button type="button" class="btn btn-primary btn-block" data-rh-start="1">${lang === 'en' ? '🎤 Start the resume-tailored interview' : '🎤 이 질문들로 이력서 밀착 면접 시작'}</button>` +
+        `<button type="button" class="btn btn-ghost btn-block" id="rhMoreBtn" data-rh-more="1">${lang === 'en' ? '➕ Generate more questions' : '➕ 질문 더 생성하기'}</button>` +
+      `</div>` +
+      `<p class="rh-q-policy">${esc(lockedNote)}</p>` +
+      `<p class="rh-q-note">${lang === 'en' ? '🔒 When the interview ends, the questions and resume text are deleted immediately (not stored).' : '🔒 면접이 끝나면 질문·이력서 텍스트는 즉시 자동 삭제돼요(저장 안 함).'}</p>`;
   }
 
   function paperFromHero(questions, rotateTo) {
-    const lang = (window.MO && MO.ai && MO.ai.lang) || 'ko';
+    const lang = S.lang === 'en' ? 'en' : 'ko';
     const ordered = rotateTo > 0 ? questions.slice(rotateTo).concat(questions.slice(0, rotateTo)) : questions;
     const jobVal = ($('#aiJob') && $('#aiJob').value.trim()) || '';
+    const en = lang === 'en';
     return {
       paper_id: 'rh_' + Date.now().toString(36),
-      track: 'resume', lang: lang, seniority_band: '경력직',
-      target_role: jobVal || (lang === 'en' ? 'Resume-tailored interview' : '이력서 맞춤 면접'),
-      estimated_minutes: Math.max(8, ordered.length * 2),
+      track: 'resume', lang: lang, seniority_band: en ? 'Experienced' : '경력직',
+      difficulty: S.difficulty || 'beginner',
+      deep_session_limit_min: DEEP_SESSION_LIMIT_MIN,
+      target_role: jobVal || (en ? 'Resume-tailored interview' : '이력서 맞춤 면접'),
+      estimated_minutes: (S.difficulty === 'deep') ? 30 : Math.max(8, ordered.length * 2),
       created_at: new Date().toISOString(),
       questions: ordered.map((q, i) => ({
         no: i + 1, qid: 'rhq' + (i + 1), kind: 'resume', guide_ref: 'RESUME',
-        question: q.question, intent: q.intent || '', focus: q.focus || '',
+        type: q.type || '', question: q.question, intent: q.intent || '', focus: q.focus || '',
         follow_ups: (Array.isArray(q.follow_ups) && q.follow_ups.length) ? q.follow_ups : [
-          { trigger: 'always', probe: (lang === 'en' ? 'Can you add the numbers and what you personally did?' : '그 경험에서 본인이 직접 한 부분과 수치를 한 가지만 더 구체적으로 말씀해 주세요.'), guide_ref: 'RESUME' },
-          { trigger: 'metric_missing', probe: (lang === 'en' ? 'What were the numbers before and after?' : '그 성과를 숫자로 말씀해 주시겠어요? 전후 수치와 기간이 있으면 더 좋습니다.'), guide_ref: 'CORE-05' }
+          { trigger: 'always', probe: (en ? 'Can you add the numbers and what you personally did?' : '그 경험에서 본인이 직접 한 부분과 수치를 한 가지만 더 구체적으로 말씀해 주세요.'), guide_ref: 'RESUME' },
+          { trigger: 'metric_missing', probe: (en ? 'What were the numbers before and after?' : '그 성과를 숫자로 말씀해 주시겠어요? 전후 수치와 기간이 있으면 더 좋습니다.'), guide_ref: 'CORE-05' }
         ]
       })),
       source: S.resumeSource === 'ai' ? 'ai' : 'local'
@@ -329,66 +463,175 @@
     if (!(window.MO && typeof MO.startResumeTrack === 'function')) return;
     const paper = paperFromHero(S.resumeQuestions, rotateTo || 0);
     const ok = MO.startResumeTrack(paper);
-    if (ok) toast('🎤 이력서 밀착 면접을 시작해요 — 면접이 끝나면 입력한 이력서는 자동 삭제돼요.');
+    if (ok) toast(S.lang === 'en' ? '🎤 Starting the resume-tailored interview — your resume is deleted when it ends.' : '🎤 이력서 밀착 면접을 시작해요 — 면접이 끝나면 입력한 이력서는 자동 삭제돼요.');
   }
 
-  async function onHeroGenerate() {
+  /* CTA → 이력서 검증·마스킹 후 난이도 4단계 선택 카드 열기 */
+  function openDifficultyPicker(silent) {
     const ta = $('#rhResumeText');
     const raw = ta ? ta.value : '';
     const masked = maskResume(raw);
     S.resumeHits = masked.count;
     const text = String(masked.text || '').trim();
     if (text.length < 30) {
-      rhSetStatus('이력서·경력·프로젝트 내용을 30자 이상 붙여넣어 주세요.', true);
+      rhSetStatus(S.lang === 'en' ? 'Please paste at least 30 characters of your resume, career or project experience.' : '이력서·경력·프로젝트 내용을 30자 이상 붙여넣어 주세요.', true);
       if (ta) ta.focus();
-      return;
+      return false;
     }
     if (ta && masked.count > 0) ta.value = String(masked.text).slice(0, 6000);
     S.resumeMasked = text.slice(0, 6000);
-    const lang = (window.MO && MO.ai && MO.ai.lang === 'en') ? 'en' : 'ko';
-    const btn = $('#rhGenerateBtn');
-    const oldLabel = btn ? btn.textContent : '';
-    if (btn) { btn.disabled = true; btn.textContent = '🎯 이력서에 맞는 질문을 만들고 있어요…'; }
-    rhSetStatus((S.resumeHits ? '🔒 민감정보 ' + S.resumeHits + '건을 가렸어요. ' : '') + '맞춤 질문을 준비하고 있어요…', false);
+    const auto = detectResumeLang(S.resumeMasked);
+    S.langAuto = auto;
+    if (auto === 'en') S.lang = 'en'; else if (!S.difficulty) S.lang = 'ko';
+    renderDiffLang();
+    const panel = $('#rhDifficulty');
+    if (panel) { panel.hidden = false; try { panel.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) {} }
+    if (!silent) {
+      const note = (S.resumeHits ? (S.lang === 'en' ? '🔒 Masked ' + S.resumeHits + ' sensitive item(s). ' : '🔒 민감정보 ' + S.resumeHits + '건을 가렸어요. ') : '') +
+        (S.lang === 'en' ? 'Choose a difficulty to start your interview.' : '난이도를 고르면 맞춤 질문을 바로 만들어 드려요.');
+      rhSetStatus(note, false);
+    }
+    return true;
+  }
+
+  function openSubLock(diff) {
+    const en = S.lang === 'en';
+    const msg = $('#subLockMsg');
+    if (msg) msg.innerHTML = en
+      ? '🟠 Advanced (10 questions) and 🔴 Deep dive (up to 30 min follow-ups) are <b>subscriber-only at the March launch</b>.<br>During the free beta they are open to try — 🟢 Beginner (3) and 🟡 Intermediate (5) are always free.'
+      : '🟠 <b>고급(10문항)</b>과 🔴 <b>심화(최대 30분 꼬리 질문)</b>는 <b>3월 정식 오픈 시 구독 회원 전용</b>이에요.<br>지금은 무료 베타 체험 기간이에요 — 🟢 초급(3문항)과 🟡 중급(5문항)은 항상 무료예요.';
+    try { if (window.MO && MO.openOverlay) MO.openOverlay('ovSubLock'); else { const o = $('#ovSubLock'); if (o) o.hidden = false; } } catch (e) {}
+    if (diff) toast(en ? '🔒 Subscriber-only at the March launch — try Beginner or Intermediate during the beta.' : '🔒 3월 정식 오픈 시 구독 회원 전용이에요 — 지금은 초급·중급을 무료로 체험해 보세요.');
+  }
+
+  function pickDifficulty(diff) {
+    if (!TIER_META[diff]) return;
+    if (isTierLocked(diff)) { openSubLock(diff); return; }
+    S.difficulty = diff;
+    $$('#rhDifficulty [data-rh-diff]').forEach(c => c.setAttribute('aria-pressed', String(c.dataset.rhDiff === diff)));
+    generateResumeQuestions({ difficulty: diff, reset: true });
+  }
+
+  async function generateResumeQuestions(opts) {
+    opts = opts || {};
+    const diff = opts.difficulty || S.difficulty || 'beginner';
+    const lang = S.lang === 'en' ? 'en' : 'ko';
+    const en = lang === 'en';
+    const isMore = !!opts.more;
+    const count = opts.count || tierCountOf(diff);
+    const exclude = isMore ? S.resumeQuestions.map(q => q.question) : [];
+    const ta = $('#rhResumeText');
+    if (ta) {
+      const masked = maskResume(ta.value);
+      S.resumeMasked = String(masked.text || '').trim().slice(0, 6000);
+      S.resumeHits = masked.count;
+    }
+    if (!S.resumeMasked || S.resumeMasked.length < 30) { rhSetStatus(en ? 'Please paste at least 30 characters first.' : '이력서 내용을 30자 이상 붙여넣어 주세요.', true); return; }
+    const moreBtn = $('#rhMoreBtn');
+    if (moreBtn) { moreBtn.disabled = true; moreBtn.textContent = en ? '➕ Generating more…' : '➕ 질문을 더 만들고 있어요…'; }
+    rhSetStatus((S.resumeHits ? (en ? '🔒 Masked ' + S.resumeHits + ' sensitive item(s). ' : '🔒 민감정보 ' + S.resumeHits + '건을 가렸어요. ') : '') + (en ? 'Preparing your tailored questions…' : '맞춤 질문을 준비하고 있어요…'), false);
     const t0 = performance.now();
     let qs = null; let source = 'local'; let ms = null; let fallbackReason = '';
     if (S.routerBase) {
       const res = await routerApi('/api/resume-questions', {
-        resume_text: S.resumeMasked, lang: lang, count: 4,
+        resume_text: S.resumeMasked, lang: lang, difficulty: diff, count: count,
+        exclude: exclude, follow_up: false,
         target_role: ($('#aiJob') && $('#aiJob').value.trim()) || ''
-      }, 9500);
+      }, 12500);
       if (res.ok && res.data && res.data.data && res.data.data.questions) {
-        qs = normalizeQuestions(res.data.data.questions, lang);
-        if (qs && qs.length >= 3) { source = 'ai'; ms = (res.data && res.data.latency_ms) || Math.round(performance.now() - t0); S.routerOnline = true; }
+        qs = normalizeQuestions(res.data.data.questions, lang, count);
+        if (qs && qs.length >= 3) {
+          source = 'ai'; ms = (res.data && res.data.latency_ms) || Math.round(performance.now() - t0); S.routerOnline = true;
+        } else qs = null;
       } else {
         fallbackReason = res.error || 'FALLBACK';
         if (res.status === 0) S.routerOnline = false;
       }
     }
-    if (!qs || qs.length < 3) {
-      qs = localResumeQuestions(S.resumeMasked, lang);
+    if (!qs) {
+      qs = localResumeQuestions(S.resumeMasked, lang, diff, exclude);
       source = 'local';
       ms = Math.round(performance.now() - t0);
     }
-    S.resumeQuestions = qs;
-    S.resumeSource = source;
-    S.resumeLatency = ms;
-    if (btn) { btn.disabled = false; btn.textContent = oldLabel || '🎯 이력서 맞춤 질문 받기 →'; }
+    if (isMore) {
+      const have = new Set(S.resumeQuestions.map(q => q.question.replace(/\s+/g, ' ').trim().toLowerCase()));
+      const fresh = qs.filter(q => !have.has(q.question.replace(/\s+/g, ' ').trim().toLowerCase()));
+      S.resumeQuestions = S.resumeQuestions.concat(fresh);
+      if (!fresh.length) { rhSetStatus(en ? 'No more new questions right now — try changing the difficulty.' : '지금은 새 질문이 더 없어요 — 난이도를 바꿔 보세요.', false); }
+    } else {
+      S.resumeQuestions = qs;
+      S.resumeSource = source; S.resumeLatency = ms; S.difficulty = diff;
+    }
+    if (source === 'ai') { S.resumeSource = 'ai'; S.resumeLatency = ms; }
     renderResumeQuestions();
     updateModeBadge();
     const note = source === 'ai'
-      ? '✨ AI가 이력서에 맞는 질문 ' + qs.length + '개를 만들었어요 (' + ms + 'ms). 질문을 누르면 바로 연습돼요.'
-      : '🟢 로컬 규칙 엔진이 질문 ' + qs.length + '개를 만들었어요.' + (fallbackReason ? ' (AI 연결 대기 — 고급 코칭은 연결 후)' : '');
+      ? (en ? '✨ AI made ' + qs.length + ' tailored questions (' + ms + 'ms). Tap a question to practice.' : '✨ AI가 이력서에 맞는 질문 ' + qs.length + '개를 만들었어요 (' + ms + 'ms). 질문을 누르면 바로 연습돼요.')
+      : (en ? '🟢 Local rule engine made ' + qs.length + ' questions.' : '🟢 로컬 규칙 엔진이 질문 ' + qs.length + '개를 만들었어요.') + (fallbackReason ? (en ? ' (AI standby — connect for deeper coaching)' : ' (AI 연결 대기 — 고급 코칭은 연결 후)') : '');
     rhSetStatus(note, false);
-    try { if (window.MO && MO.toast) toast('이력서 맞춤 질문 ' + qs.length + '개가 준비됐어요!'); } catch (e) {}
+    try { if (window.MO && MO.toast) toast(en ? 'Your tailored questions are ready!' : '이력서 맞춤 질문이 준비됐어요!'); } catch (e) {}
     try { const q = $('#rhQuestions'); if (q && q.scrollIntoView) q.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch (e) {}
+  }
+
+  async function onHeroGenerate() {
+    /* v1.6 — CTA 는 난이도 선택 카드를 먼저 연다(면접 시작합니다! 난이도를 선택해 주세요) */
+    return openDifficultyPicker(false);
+  }
+
+  /* ── 심화(deep) 꼬리 질문 — 직전 답변 + 이력서를 깊게 파고드는 follow_up ── */
+  async function requestDeepFollowUp(opts) {
+    opts = opts || {};
+    const lang = S.lang === 'en' ? 'en' : 'ko';
+    const exclude = Array.isArray(opts.exclude) ? opts.exclude : [];
+    if (!S.routerBase || !S.resumeMasked) return null;
+    const res = await routerApi('/api/resume-questions', {
+      resume_text: S.resumeMasked, lang: lang, difficulty: 'deep', follow_up: true, count: 1,
+      current_question: opts.question || '', last_answer: String(opts.answer || '').slice(0, 1500),
+      exclude: exclude.slice(-20),
+      target_role: ($('#aiJob') && $('#aiJob').value.trim()) || ''
+    }, 12000);
+    if (res.ok && res.data && res.data.data && Array.isArray(res.data.data.questions) && res.data.data.questions.length) {
+      S.routerOnline = true;
+      const q = res.data.data.questions[0];
+      return { question: String(q.question || '').slice(0, 200), intent: String(q.intent || '').slice(0, 90), focus: String(q.focus || '').slice(0, 50), type: q.type || 'follow_up', ms: res.data.latency_ms };
+    }
+    if (res.status === 0) S.routerOnline = false;
+    return null;
+  }
+
+  /* ── 이력서 100% 밀착 모범답안 — /api/model-answer ── */
+  async function fetchModelAnswer(opts) {
+    opts = opts || {};
+    const lang = opts.lang || (S.lang === 'en' ? 'en' : 'ko');
+    if (!S.routerBase || !S.resumeMasked) return { ok: false, error: 'NO_ROUTER' };
+    const res = await routerApi('/api/model-answer', {
+      resume: S.resumeMasked, question: String(opts.question || '').slice(0, 600),
+      difficulty: opts.difficulty || S.difficulty || 'beginner', lang: lang,
+      role: opts.role || ($('#aiJob') && $('#aiJob').value.trim()) || ''
+    }, 15000);
+    if (res.ok && res.data) {
+      const d = res.data.data || res.data;
+      if (d && d.answer) {
+        S.routerOnline = true;
+        return {
+          ok: true, source: 'ai', ms: res.data.latency_ms,
+          answer: String(d.answer), strategy: String(d.strategy || ''),
+          cautions: Array.isArray(d.cautions) ? d.cautions : [], key_points: Array.isArray(d.key_points) ? d.key_points : []
+        };
+      }
+    }
+    if (res.status === 0) S.routerOnline = false;
+    return { ok: false, error: res.error || 'FALLBACK', status: res.status };
   }
 
   function wipeHeroResume(reason) {
     const ta = $('#rhResumeText'); if (ta) ta.value = '';
     try { resetRhUpload(false); } catch (e) {}
     S.resumeMasked = ''; S.resumeQuestions = []; S.resumeSource = ''; S.resumeLatency = null; S.resumeHits = 0;
+    S.difficulty = null; S.langAuto = '';
     const q = $('#rhQuestions'); if (q) { q.hidden = true; q.innerHTML = ''; }
+    const dp = $('#rhDifficulty'); if (dp) dp.hidden = true;
+    $$('#rhDifficulty [data-rh-diff]').forEach(c => c.setAttribute('aria-pressed', 'false'));
     rhSetStatus('', false);
     const radios = $$('input[name="rhRetention"]');
     radios.forEach(r => { r.checked = (r.value === 'auto'); });
@@ -636,7 +879,7 @@
       const askBody = {
         question: ctx.question || '', answer: isAsk ? '' : (ctx.answer || ''), user_message: userText.slice(0, 300),
         job: ctx.job || '', lang: ctx.lang, turn_id: turnId,
-        history: S.lcHistory.slice(-4).map(h => ({ role: h.role, text: String(h.text || '').slice(0, 200) }))
+        history: S.lcHistory.slice(-6).map(h => ({ role: h.role, text: String(h.text || '').slice(0, 200) }))
       };
       if (isAsk) askBody.mode = 'ask';
       const res = await routerApi('/api/live-coach', askBody, 4800);
@@ -708,6 +951,27 @@
       if (ask) { startHeroInterview(Number(ask.dataset.rhAsk) || 0); return; }
       const st = e.target.closest('[data-rh-start]');
       if (st) { startHeroInterview(0); return; }
+      const more = e.target.closest('[data-rh-more]');
+      if (more) {
+        const diff = S.difficulty || 'beginner';
+        if (isTierLocked(diff)) { openSubLock(diff); return; }
+        toast(S.lang === 'en' ? '➕ Generating more questions (same difficulty · duplicates excluded).' : '➕ 같은 난이도로 새 질문을 더 만들고 있어요 (중복 제외) · 고급·심화는 3월 정식 오픈 시 구독 회원 전용 · 심화는 1회 30분.');
+        generateResumeQuestions({ difficulty: diff, more: true });
+        return;
+      }
+    });
+    /* v1.6 — 난이도 4단계 선택 · 언어 토글 */
+    const dp = $('#rhDifficulty');
+    if (dp) dp.addEventListener('click', e => {
+      const card = e.target.closest('[data-rh-diff]');
+      if (card) { pickDifficulty(card.dataset.rhDiff); return; }
+      const lb = e.target.closest('[data-rh-lang]');
+      if (lb) { setResumeLang(lb.dataset.rhLang, { auto: '' }); return; }
+    });
+    const subLockClose = $('#subLockClose');
+    if (subLockClose) subLockClose.addEventListener('click', () => {
+      try { if (window.MO && MO.closeOverlay) MO.closeOverlay('ovSubLock'); else { const o = $('#ovSubLock'); if (o) o.hidden = true; } } catch (e) {}
+      const panel = $('#rhDifficulty'); if (panel) { panel.hidden = false; try { panel.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) {} }
     });
     const ta = $('#rhResumeText');
     if (ta) ta.addEventListener('input', () => { if ($('#rhErr') && !$('#rhErr').hidden) rhSetStatus('', false); });
@@ -827,6 +1091,20 @@
     onInterviewEnd,
     currentContext,
     paperFromHero,
+    /* v1.6 — 난이도 4단계 · 언어 · 밀착 모범답안 · 심화 꼬리질문 */
+    openDifficultyPicker,
+    pickDifficulty,
+    setResumeLang,
+    detectResumeLang,
+    generateResumeQuestions,
+    requestDeepFollowUp,
+    fetchModelAnswer,
+    openSubLock,
+    isTierLocked,
+    SUBSCRIBER_ONLY_TIERS,
+    TIER_META,
+    DEEP_SESSION_LIMIT_MIN,
+    reopenFromRoom() { try { openDifficultyPicker(true); } catch (e) {} },
     openCoach() { openOv('ovLiveCoach'); lcLogGreeting(); },
     getState() {
       return {
@@ -834,6 +1112,8 @@
         retention: S.retention, resumeHits: S.resumeHits, resumeLen: S.resumeMasked.length,
         resumeFile: S.resumeFile ? Object.assign({}, S.resumeFile) : null,
         resumeCount: S.resumeQuestions.length, resumeSource: S.resumeSource, resumeLatency: S.resumeLatency,
+        difficulty: S.difficulty, lang: S.lang, langAuto: S.langAuto,
+        subscriberOnly: Object.assign({}, SUBSCRIBER_ONLY_TIERS),
         lcBusy: S.lcBusy, lcHistory: S.lcHistory.length, lastCoach: S.lastCoach
       };
     }
