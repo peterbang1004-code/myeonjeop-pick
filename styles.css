@@ -1543,9 +1543,33 @@ button.v15-chip{cursor:pointer}
 .rh-desc{position:relative; margin:0 0 12px; font-size:13.5px; line-height:1.55; color:rgba(247,242,232,.86)}
 .rh-desc b{color:#fff}
 .rh-label{position:relative; display:block; font-size:12.5px; font-weight:800; margin:0 0 6px; color:#FFD9C2}
+/* v1.5.3 버그 A — 어두운 배경 위 .opt(괄호 안내) 저대비 수정 (WCAG AA 대비 확보) */
+.rh-label .opt{color:#FFF3E8; font-weight:700; opacity:1; font-size:12px}
 .rh-input{display:block; width:100%; min-height:104px; resize:vertical; background:rgba(255,255,255,.96); color:#16181C; border:1.5px solid rgba(255,150,90,.5); border-radius:14px; font-size:14.5px; line-height:1.55}
 .rh-input::placeholder{color:#777}
 .rh-input:focus{border-color:#FF8A4C; box-shadow:0 0 0 3px rgba(255,120,40,.4)}
+/* ══ v1.5.3 이력서 파일 첨부(드롭존 · 파일 배지 · 상태) ══ */
+.rh-upload{position:relative; margin-top:10px}
+.rh-drop{display:flex; align-items:center; gap:10px; padding:10px 12px; border-radius:14px; background:rgba(255,255,255,.08); border:1.5px dashed rgba(255,176,126,.72); cursor:pointer; transition:background .15s, border-color .15s; text-align:left}
+.rh-drop:hover,.rh-drop:focus-visible{background:rgba(255,255,255,.13); border-color:#FFB07E; outline:none}
+.rh-drop.is-drag{background:rgba(255,138,76,.22); border-color:#FF8A4C; border-style:solid}
+.rh-drop-ico{flex:none; width:36px; height:36px; border-radius:10px; background:rgba(255,138,76,.22); border:1px solid rgba(255,176,126,.5); display:inline-flex; align-items:center; justify-content:center; font-size:18px}
+.rh-drop-t{flex:1; min-width:0; display:flex; flex-direction:column; gap:2px}
+.rh-drop-t b{font-size:12.5px; font-weight:800; color:#fff; line-height:1.35}
+.rh-drop-t em{font-style:normal; font-size:11px; line-height:1.45; color:#FFE9DA; font-weight:600}
+.rh-drop-btn{flex:none; display:inline-flex; align-items:center; min-height:34px; padding:0 10px; border-radius:999px; background:#FF5A1F; color:#16181C; font-size:11.5px; font-weight:800; white-space:nowrap}
+.rh-file-badge{display:flex; align-items:center; gap:9px; margin-top:8px; padding:9px 10px; border-radius:13px; background:rgba(255,255,255,.94); color:#16181C; border:1px solid rgba(255,150,90,.55)}
+.rh-file-ico{flex:none; font-size:18px}
+.rh-file-info{flex:1; min-width:0; display:flex; flex-direction:column; gap:1px}
+.rh-file-info b{font-size:12.5px; font-weight:800; color:#16181C; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.rh-file-info em{font-style:normal; font-size:11px; font-weight:700; color:#5A4A40; line-height:1.35}
+.rh-file-remove{flex:none; min-height:32px; padding:0 9px; border-radius:999px; border:1px solid rgba(22,24,28,.25); background:#fff; color:#16181C; font-size:11.5px; font-weight:800; cursor:pointer; white-space:nowrap}
+.rh-file-remove:active{transform:scale(.97)}
+.rh-upload-status{margin:8px 0 0; font-size:12px; line-height:1.5; font-weight:700; color:#FFE1CC}
+.rh-upload-status.is-err{color:#FFB1A1}
+/* v1.5.3 버그 B — 모바일에서 버튼 문구 한 줄 고정 · 과도한 좌우 패딩 축소 */
+.rh-actions .rh-cta{font-size:15.5px; line-height:1.25; padding-left:10px; padding-right:10px; letter-spacing:-.02em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+@media (max-width:360px){ .rh-actions .rh-cta{font-size:14px; min-height:52px} }
 .rh-retention{position:relative; display:grid; gap:6px; margin:10px 0 12px}
 .rh-radio{display:flex; align-items:flex-start; gap:9px; padding:9px 10px; border-radius:12px; background:rgba(255,255,255,.07); border:1px solid rgba(255,255,255,.14); cursor:pointer; font-size:13px; line-height:1.4}
 .rh-radio input{margin:3px 0 0; width:18px; height:18px; accent-color:#FF7A2F; flex:none}
@@ -1576,7 +1600,8 @@ button.v15-chip{cursor:pointer}
 .qs-divider::before,.qs-divider::after{content:""; flex:1; height:1px; background:var(--line)}
 
 /* ── 1:1 옆자리 AI 코치 (Live Companion) ── */
-.lc-quick{display:flex; gap:6px; overflow-x:auto; padding:2px 0 8px; -webkit-overflow-scrolling:touch; scrollbar-width:none}
+/* v1.5.3 버그 2.3 — 3번째 칩(🔁 다시 말해볼게!)이 390px 화면 밖으로 잘리지 않도록 줄바꿈 허용 */
+.lc-quick{display:flex; flex-wrap:wrap; gap:6px; padding:2px 0 8px; -webkit-overflow-scrolling:touch}
 .lc-quick::-webkit-scrollbar{display:none}
 .lc-chip{flex:none; display:inline-flex; align-items:center; gap:4px; min-height:36px; padding:0 12px; border-radius:999px; border:1.5px solid var(--line-strong); background:var(--plate); color:var(--ink); font-size:12.5px; font-weight:800; font-family:inherit; cursor:pointer; white-space:nowrap}
 .lc-chip:active{transform:scale(.97)}

@@ -1,5 +1,5 @@
 /* ═══════════════════════════════════════════════════════════════════════════
-   면접픽(PICK) v1.5.2 — live.js
+   면접픽(PICK) v1.5.3 — live.js
    ① 시그니처 히어로 '내 이력서를 직접 입력하고 연습하세요' (이력서 밀착 면접)
       · PII 자동 마스킹(브라우저) → PICK AI Router /api/resume-questions (Gemini 3.5 Flash Lite)
       · Worker 미연결·실패 시 로컬 규칙 엔진(V15.generatePaperLocal)으로 즉시 폴백
@@ -16,7 +16,7 @@
   const $ = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const VERSION = '1.5.2';
+  const VERSION = '1.5.3';
 
   const S = {
     routerBase: '',
@@ -32,7 +32,8 @@
     lcSeq: 0,
     lcHistory: [],
     lastCoach: null,
-    retention: 'auto'
+    retention: 'auto',
+    resumeFile: null
   };
 
   function toast(msg) { try { if (window.MO && MO.toast) MO.toast(msg); else showLocalToast(msg); } catch (e) {} }
@@ -101,6 +102,129 @@
       updateModeBadge();
       return res;
     });
+  }
+
+  /* ═══════════════════════════════════════════════════════════════════════
+     v1.5.3 이력서 파일 첨부 — PDF(pdf.js) · Word .docx(mammoth) · TXT · MD
+     · 기기 안(브라우저)에서만 텍스트를 읽는다 — 원본 파일은 서버로 전송하지 않는다.
+     · 추출 텍스트는 기존 PII 자동 마스킹(V15.maskPII)을 거쳐 입력칸에 채운다.
+     ═══════════════════════════════════════════════════════════════════════ */
+  const RH_MAX_FILE = 5 * 1024 * 1024;
+  const RH_ACCEPT_RE = /\.(pdf|docx|txt|md)$/i;
+  const RH_SCANNED_MSG = '스캔 이미지 PDF는 글자를 읽을 수 없어요. 텍스트 PDF·Word(.docx)를 올리거나 내용을 복사해 붙여넣어 주세요.';
+  const RH_DOC_MSG = '구형 .doc 파일은 Word에서 .docx 또는 PDF로 저장해 올려주세요.';
+
+  function rhUploadStatus(msg, isErr){
+    const st = $('#rhUploadStatus');
+    if (st){ st.textContent = msg || ''; st.hidden = !msg; st.classList.toggle('is-err', !!isErr); }
+  }
+  function rhFileKindLabel(file, parsed){
+    const n = String(file && file.name || '').toLowerCase();
+    if (/\.md$/.test(n)) return 'MD';
+    if (/\.txt$/.test(n)) return 'TXT';
+    if (parsed && parsed.kind === 'pdf') return 'PDF';
+    if (parsed && parsed.kind === 'docx') return 'DOCX';
+    return 'TXT';
+  }
+  function renderRhFileBadge(){
+    const badge = $('#rhFileBadge');
+    const f = S.resumeFile;
+    if (!badge) return;
+    if (!f){ badge.hidden = true; return; }
+    const nameEl = $('#rhFileName'), metaEl = $('#rhFileMeta');
+    if (nameEl) nameEl.textContent = f.name;
+    const bits = [f.kind];
+    if (f.pages) bits.push(f.pages + '쪽');
+    bits.push(f.chars.toLocaleString('ko-KR') + '자');
+    if (f.truncated) bits.push('6,000자까지 반영');
+    if (f.hits) bits.push('자동 마스킹 ' + f.hits + '건');
+    if (metaEl) metaEl.textContent = bits.join(' · ');
+    badge.hidden = false;
+  }
+  function resetRhUpload(clearText){
+    const inp = $('#rhResumeFile'); if (inp) { try { inp.value = ''; } catch (e) {} }
+    S.resumeFile = null;
+    renderRhFileBadge();
+    rhUploadStatus('', false);
+    const dz = $('#rhDropZone'); if (dz) dz.classList.remove('is-drag');
+    if (clearText){
+      const ta = $('#rhResumeText'); if (ta) ta.value = '';
+      S.resumeMasked = ''; S.resumeQuestions = []; S.resumeSource = ''; S.resumeLatency = null; S.resumeHits = 0;
+      const q = $('#rhQuestions'); if (q) { q.hidden = true; q.innerHTML = ''; }
+      rhSetStatus('', false);
+    }
+  }
+  async function handleResumeFile(file){
+    if (!file) return { ok: false, error: 'NO_FILE' };
+    const name = String(file.name || '');
+    const lower = name.toLowerCase();
+    if (/\.doc$/.test(lower)){
+      resetRhUpload(false);
+      rhUploadStatus(RH_DOC_MSG, true); toast(RH_DOC_MSG);
+      return { ok: false, error: 'DOC_UNSUPPORTED', message: RH_DOC_MSG };
+    }
+    if (!RH_ACCEPT_RE.test(lower)){
+      resetRhUpload(false);
+      const m = 'PDF · Word(.docx) · TXT · MD 파일만 올릴 수 있어요.';
+      rhUploadStatus(m, true); toast(m);
+      return { ok: false, error: 'UNSUPPORTED', message: m };
+    }
+    if (file.size > RH_MAX_FILE){
+      resetRhUpload(false);
+      const m = '파일은 5MB 이하만 올릴 수 있어요.';
+      rhUploadStatus(m, true); toast(m);
+      return { ok: false, error: 'TOO_LARGE', message: m };
+    }
+    rhUploadStatus('📎 파일을 기기 안에서 읽고 있어요…', false);
+    let parsed = null;
+    try {
+      if (!window.V15 || typeof V15.parseFile !== 'function') throw { code: 'NO_PARSER' };
+      parsed = await V15.parseFile(file);
+    } catch (e) {
+      const code = (e && e.code) || '';
+      let m = '파일을 읽지 못했어요. 텍스트 PDF·Word(.docx)를 올리거나 내용을 복사해 붙여넣어 주세요.';
+      if (code === 'TOO_LARGE') m = '파일은 5MB 이하만 올릴 수 있어요.';
+      else if (code === 'TOO_MANY_PAGES') m = '40쪽 이하 문서만 올릴 수 있어요.';
+      else if (code === 'PDF_LIB') m = 'PDF 읽기 도구를 불러오지 못했어요. 텍스트를 붙여넣어 주세요.';
+      else if (code === 'DOCX_INVALID' || code === 'DOCX_EMPTY' || code === 'DOCX_UNSUPPORTED') m = 'Word(.docx)에서 글자를 읽지 못했어요. 텍스트를 복사해 붙여넣어 주세요.';
+      resetRhUpload(false);
+      rhUploadStatus(m, true); toast(m);
+      return { ok: false, error: code || 'PARSE_FAIL', message: m };
+    }
+    const kind = rhFileKindLabel(file, parsed);
+    const text0 = String((parsed && parsed.text) || '');
+    const compact = text0.replace(/\s+/g, '');
+    if (parsed && parsed.kind === 'pdf' && compact.length < 20){
+      resetRhUpload(false);
+      rhUploadStatus(RH_SCANNED_MSG, true); toast(RH_SCANNED_MSG);
+      return { ok: false, error: 'PDF_SCANNED', message: RH_SCANNED_MSG };
+    }
+    if (compact.length < 20){
+      resetRhUpload(false);
+      const m = '파일에서 글자를 충분히 읽지 못했어요. 다른 파일을 올리거나 내용을 복사해 붙여넣어 주세요.';
+      rhUploadStatus(m, true); toast(m);
+      return { ok: false, error: 'EMPTY', message: m };
+    }
+    const masked = maskResume(text0);
+    const text = String(masked.text || '').trim();
+    const ta = $('#rhResumeText');
+    if (ta) ta.value = text.slice(0, 6000);
+    const chars = Math.min(text.length, 6000);
+    S.resumeFile = { name: name, kind: kind, pages: (parsed && parsed.pages) ? parsed.pages : 0, chars: chars, totalChars: text.length, hits: masked.count || 0, truncated: text.length > 6000 };
+    S.resumeHits = masked.count || 0;
+    S.resumeMasked = text.slice(0, 6000);
+    S.resumeQuestions = []; S.resumeSource = ''; S.resumeLatency = null;
+    const q = $('#rhQuestions'); if (q) { q.hidden = true; q.innerHTML = ''; }
+    rhSetStatus('', false);
+    renderRhFileBadge();
+    const note = '📎 ' + name + '에서 ' + chars.toLocaleString('ko-KR') + '자를 읽어 입력칸에 채웠어요.' + (S.resumeFile.truncated ? ' (6,000자까지 반영)' : '') + ((masked.count ? ' 민감정보 ' + masked.count + '건은 자동으로 가렸어요.' : '')) + ' 내용을 확인한 뒤 질문 받기를 눌러 주세요.';
+    rhUploadStatus(note, false);
+    const inp = $('#rhResumeFile'); if (inp) { try { inp.value = ''; } catch (e) {} }
+    return { ok: true, file: S.resumeFile };
+  }
+  function removeResumeFile(){
+    resetRhUpload(true);
+    toast('첨부한 파일을 뺐어요. 입력칸도 비웠어요.');
   }
 
   /* ═══════════════════════════════════════════════════════════════════════
@@ -249,7 +373,7 @@
     S.resumeQuestions = qs;
     S.resumeSource = source;
     S.resumeLatency = ms;
-    if (btn) { btn.disabled = false; btn.textContent = oldLabel || '🎯 내 이력서로 맞춤 질문 3~5개 받기 →'; }
+    if (btn) { btn.disabled = false; btn.textContent = oldLabel || '🎯 이력서 맞춤 질문 받기 →'; }
     renderResumeQuestions();
     updateModeBadge();
     const note = source === 'ai'
@@ -262,6 +386,7 @@
 
   function wipeHeroResume(reason) {
     const ta = $('#rhResumeText'); if (ta) ta.value = '';
+    try { resetRhUpload(false); } catch (e) {}
     S.resumeMasked = ''; S.resumeQuestions = []; S.resumeSource = ''; S.resumeLatency = null; S.resumeHits = 0;
     const q = $('#rhQuestions'); if (q) { q.hidden = true; q.innerHTML = ''; }
     rhSetStatus('', false);
@@ -332,6 +457,42 @@
     if (hasNum && hasOwn) return `“${core}.”를 첫 문장(결론)으로 두고, 바로 뒤에 “그래서 ○○가 □□% 좋아졌어요.”로 결과를 한 번 더 강조해 보세요.`;
     if (hasNum) return `“제가 직접 ${core.replace(/^저는\s*|^나는\s*|^제가\s*/, '')}.”처럼 ‘제가 직접’을 붙여 본인 기여를 분명히 하고, 결과 문장을 이어 말해 보세요.`;
     return `“${core}”를 결론으로 두고, 이어서 “제가 직접 [핵심 행동]해서 [전·후 수치]가 [몇 %] 좋아졌어요.”를 붙여 한 문장으로 마무리해 보세요.`;
+  }
+
+  /* v1.5.3 — 면접 답변 칸에 들어온 '코칭 질문'(이렇게 말하면 될까? 어디를 강조할까? 등)에 대한
+     로컬 코치 답변. 점수를 매기지 않고 ① 질문의 핵심 ② 방향 조언·강조 포인트 ③ 추천 문장 예시를 준다. */
+  function coachAskCore(question){
+    const q = String(question || '');
+    if (/자기소개|1분\s*소개/.test(q)) return '질문의 핵심은 1분 안에 핵심 경험 1~2개와 직무 적합성을 결론부터 보여 주는 거예요.';
+    if (/지원\s*동기|지원한\s*이유|왜\s/.test(q)) return '질문의 핵심은 “왜 이 회사·이 직무인지”를 내 경험 한 가지와 연결해 첫 문장에 결론으로 말하는 거예요.';
+    if (/강점|장점/.test(q)) return '질문의 핵심은 강점 하나를 실제 사례와 수치로 증명하는 거예요. 강점을 나열하지 말고 사례 하나로 보여 주세요.';
+    if (/약점|단점|실패|어려|극복/.test(q)) return '질문의 핵심은 약점·실패를 솔직히 말하고, 어떻게 보완·극복했는지 행동으로 보여 주는 거예요.';
+    if (/갈등|협업|팀|리더십|조율/.test(q)) return '질문의 핵심은 갈등·협업 상황에서 내가 직접 한 행동과 그 결과를 구체적으로 보여 주는 거예요.';
+    if (/STAR|사례|성과|경험/.test(q)) return '질문의 핵심은 상황→과제→행동→결과(STAR) 구조예요. 특히 “제가 직접 한 행동”과 숫자로 된 결과가 가장 중요해요.';
+    if (/입사|포부|5년|계획|앞으로/.test(q)) return '질문의 핵심은 입사 후 6개월~1년에 무엇을 어떻게 해낼지 구체적인 행동으로 보여 주는 거예요.';
+    return '질문의 핵심은 결론을 첫 문장에 두고, 상황→행동→결과(숫자·본인 기여) 순서로 말하는 거예요.';
+  }
+  function buildCoachAsk(ctx, userText){
+    const en = ctx.lang === 'en';
+    const question = String(ctx.question || '').trim();
+    const ask = String(userText || '').trim();
+    const core = coachAskCore(question);
+    const emphasize = /강조|어디를|포인트/.test(ask)
+      ? '강조 포인트는 첫 문장의 결론과 마지막의 숫자 성과예요. 그 두 군데를 한 박자 쉬며 또박또박 말해 보세요.'
+      : /소개|1분|도입/.test(ask)
+        ? '소개는 “한 줄 정체성 → 핵심 경험 1~2개 → 이 직무와의 연결” 순서로 짧게 하세요. 첫 10초에 나를 한 문장으로 정의하면 돼요.'
+        : '지금 말하려는 방향은 좋아요. 길게 늘리기보다 “제가 직접 ○○해서 ○○가 개선됐어요” 한 문장으로 압축하고, 결과 숫자를 뒤에 붙여 보세요.';
+    const example = en
+      ? 'Lead with "I personally [key action] and as a result [metric] improved from [before] to [after]." Then add: "The hardest part was [problem], and I solved it by [action]."'
+      : '“제가 직접 [핵심 행동]을 [구체적 방법]으로 바꿔 [지표]가 [전]→[후]로 개선됐습니다.” 이어서 “그중 [어려웠던 점]은 [이렇게] 해결한 게 가장 큰 성과였습니다.”';
+    return {
+      tone: 'tip',
+      verdict: en ? 'Coach mode — I will not score this. Your question is unchanged.' : '🎧 코칭 모드예요 — 점수를 매기지 않았어요. 지금 질문과 진행 단계는 그대로 유지돼요.',
+      points: [core, emphasize],
+      before: '',
+      after: example,
+      retry_line: en ? 'When ready, answer the same question again — I will score it then.' : '준비되면 같은 질문에 답을 다시 적거나 말해 주세요. 그때 점수로 매겨 드릴게요.'
+    };
   }
 
   /* 로컬 규칙 코치 — Worker 미연결·실패 시에도 4단 구조(판정·포인트·Before→After·다시 말해보기)를 그대로 제공 */
@@ -452,6 +613,7 @@
 
   async function askLiveCoach(kind, freeText) {
     if (S.lcBusy) return;
+    const isAsk = kind === 'ask';
     const ctx = currentContext();
     const en = ctx.lang === 'en';
     const userText = String(freeText || lcKindToText(kind) || '').trim();
@@ -471,11 +633,13 @@
     const offlineNoAnswer = !ctx.inRoom && !freeText && kind === 'check';
 
     if (S.routerBase && !offlineNoAnswer) {
-      const res = await routerApi('/api/live-coach', {
-        question: ctx.question || '', answer: ctx.answer || '', user_message: userText,
+      const askBody = {
+        question: ctx.question || '', answer: isAsk ? '' : (ctx.answer || ''), user_message: userText.slice(0, 300),
         job: ctx.job || '', lang: ctx.lang, turn_id: turnId,
         history: S.lcHistory.slice(-4).map(h => ({ role: h.role, text: String(h.text || '').slice(0, 200) }))
-      }, 4800);
+      };
+      if (isAsk) askBody.mode = 'ask';
+      const res = await routerApi('/api/live-coach', askBody, 4800);
       if (res.ok && res.data && res.data.data) {
         data = res.data.data; source = 'ai';
         ms = (res.data.latency_ms != null) ? res.data.latency_ms : Math.round(performance.now() - t0);
@@ -486,7 +650,7 @@
       }
     }
     if (!data) {
-      data = buildLocalCoach(ctx, kind, userText);
+      data = isAsk ? buildCoachAsk(ctx, userText) : buildLocalCoach(ctx, kind, userText);
       source = 'local';
       ms = Math.round(performance.now() - t0);
     }
@@ -558,6 +722,26 @@
       e.preventDefault();
       toast('회원 로그인 기능 오픈 시 저장 가능해요. 지금은 면접이 끝나면 자동 삭제돼요.');
     }));
+    /* v1.5.3 이력서 파일 첨부 — 파일 선택 · 드래그 앤 드롭 · 파일 빼기 */
+    const fileInp = $('#rhResumeFile');
+    if (fileInp) fileInp.addEventListener('change', () => {
+      const f = fileInp.files && fileInp.files[0];
+      if (f) handleResumeFile(f);
+    });
+    const dz = $('#rhDropZone');
+    if (dz) {
+      const stopEv = e => { try { e.preventDefault(); e.stopPropagation(); } catch (er) {} };
+      ['dragenter', 'dragover'].forEach(ev => dz.addEventListener(ev, e => { stopEv(e); dz.classList.add('is-drag'); }));
+      ['dragleave', 'dragend'].forEach(ev => dz.addEventListener(ev, e => { stopEv(e); dz.classList.remove('is-drag'); }));
+      dz.addEventListener('drop', e => {
+        stopEv(e); dz.classList.remove('is-drag');
+        const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+        if (f) handleResumeFile(f);
+      });
+      dz.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' '){ e.preventDefault(); if (fileInp) fileInp.click(); } });
+    }
+    const fileRm = $('#rhFileRemove');
+    if (fileRm) fileRm.addEventListener('click', removeResumeFile);
     const coachBtn = $('#rhCoachBtn');
     if (coachBtn) coachBtn.addEventListener('click', () => {
       openOv('ovLiveCoach'); lcLogGreeting();
@@ -626,6 +810,9 @@
     refreshRouterHealth,
     routerApi,
     maskResume,
+    handleResumeFile,
+    removeResumeFile,
+    renderRhFileBadge,
     onHeroGenerate,
     renderResumeQuestions,
     localResumeQuestions,
@@ -633,6 +820,8 @@
     startHeroInterview,
     wipeHeroResume,
     askLiveCoach,
+    askCoachQuestion(text) { return askLiveCoach('ask', String(text || '')); },
+    buildCoachAsk,
     buildLocalCoach,
     retryAnswer,
     onInterviewEnd,
@@ -643,6 +832,7 @@
       return {
         routerBase: S.routerBase, routerOnline: S.routerOnline, routerChecked: S.routerChecked, routerModel: S.routerModel,
         retention: S.retention, resumeHits: S.resumeHits, resumeLen: S.resumeMasked.length,
+        resumeFile: S.resumeFile ? Object.assign({}, S.resumeFile) : null,
         resumeCount: S.resumeQuestions.length, resumeSource: S.resumeSource, resumeLatency: S.resumeLatency,
         lcBusy: S.lcBusy, lcHistory: S.lcHistory.length, lastCoach: S.lastCoach
       };

@@ -1,4 +1,24 @@
-# 면접픽 (MYEONJEOP PICK) — 독립 웹앱 v1.5.1
+# 면접픽 (MYEONJEOP PICK) — 독립 웹앱 v1.5.3
+
+### v1.5.3 (2026-12-25) — 이력서 파일 첨부(PDF·Word·TXT·MD) + 모바일 UI 수정 + 안드로이드 STT 중복 누적 수정 + 코칭 질문/답변 분리 + 직무명 정리 + 라이브 PICK AI Router 연결
+> 상태: 라이브 반영 · `meta[name="pick-ai-router-base"]` = `https://pick-ai-router.peterbang1004.workers.dev` (실시간 Gemini 3.5 Flash Lite 연결, 미연결·429·503 시 로컬 규칙 폴백).
+- **이력서 파일 첨부 (`#resumeHero`)**: `#rhDropZone`(드래그 앤 드롭 + 탭 선택) · `#rhResumeFile`(accept `.pdf,.docx,.txt,.md` + MIME) · `#rhFileBadge`(파일명·형식·쪽·글자 수·마스킹 건수) · **`× 파일 빼기`**. PDF는 `vendor/pdf.min.js`(pdf.js), Word `.docx`는 `vendor/mammoth.browser.min.js`(실패 시 내장 ZIP 파서), TXT/MD는 `File.text()`로 **기기 안에서만** 텍스트 추출 → 기존 PII 자동 마스킹(`V15.maskPII`) → 입력칸 반영(사용자 확인·편집 가능). 5MB·40쪽 제한, 구형 `.doc` 안내, 스캔 이미지 PDF(추출 0자) 안내, 원본 파일 서버 미전송.
+- **모바일 UI 수정**: ① 이력서 라벨 괄호 안내 `.rh-label .opt` 저대비 → `#FFF3E8`(실측 WCAG 대비 15.8:1) ② CTA `🎯 이력서 맞춤 질문 받기 →` 한 줄 고정(`.rh-cta` nowrap · 15.5px · 360px 이하 14px).
+- **안드로이드 STT 중복 누적 수정**: `appendDedupeText`(누적형 final → 최신 문장 교체 · 포함/중복 final 무시 · 끝·앞 겹침 한 번만) · `interimRemainder` · `Rec._onSRResult` 전체 `results` 재조합 · Welcome final 도 `mergeStreamText(finalPartsW)`.
+- **코칭 질문 vs 면접 답변 분리**: 제출 전 `isCoachingAsk` 분류 → “이렇게 말하면 될까?”·“어디를 강조할까?”·“도와줄 수 있어?” 같은 코칭 질문은 **채점·다음 질문 이동 없이** 1:1 옆자리 코치(피키)로 바로 응답(현재 질문·단계 유지). 로컬 `buildCoachAsk`(① 질문 핵심 ② 강조·방향 조언 ③ 추천 문장 예시 ④ 다시 답하기) + Router `/api/live-coach` `mode:'ask'`(프롬프트 askBlock). 옆자리 코치 칩 `.lc-quick` `flex-wrap: wrap`으로 390px에서 4개 모두 보임.
+- **직무명 구어체 정리**: `cleanJobLabel` — “싶어 HR·인사”·“인사 쪽으로 일하고 싶어”·“마케팅 지원하고 싶어” → `HR·인사`·`마케팅`. `extractCompany`에서 구어체·직무 조각 제외 → “싶어 HR·인사 포지션 기준으로…” 오삽입 방지.
+- **버전/캐시**: 헤더 배지 **v1.5.3** · `MO`/`V15`/`PICK_LIVE`/worker core `VERSION 1.5.3` · `sw.js` 캐시 `myeonjeop-pick-web-v1.5.3`(v1.5.2 정리).
+- **테스트**: `tests/verify_v153.py` **54/54 PASS** · `verify_v152.py` 57/57 · `verify_v15.py` 161/161 · `verify_v151.py` 32/32 · `verify_web.py` 846/846 · `workers/pick-ai-router/test/unit.mjs` 41/41.
+
+### v1.5.2 (2026-12-25) — PICK AI Router(Gemini 3.5 Flash Lite) + 이력서 밀착 1:1 쪽방 코칭 + P0 개인정보 고지
+> 상태: 프론트 **라이브 반영 완료**(`gh-pages` `10c5cd3` · `main` `227b0e1`) · `PICK AI Router` **로컬 구현·실호출 검증 완료 · Cloudflare 배포 대기**(계정 로그인 필요). Router URL(`meta[name="pick-ai-router-base"]`)이 비어 있으면 로컬 규칙 엔진/로컬 규칙 코치로 100% 동작.
+- **P0 개인정보 고지 수정**: 푸터·업로드 시트·개인정보처리방침·이력서 코칭 화면의 OpenAI/“기기 봖으로” 문구 → 실제 Google Gemini API 처리 방식. 음성 파일은 브라우저 안에서만, 답변 글·이력서 텍스트는 AI 코칭 연결 시에만 Google Gemini API(Google LLC, 미국) 전송 · **면접이 끝나면 즉시 자동 삭제(저장 안 함)** · 무료 테스트 기간 **가상 데이터로만 테스트 · 타인 실명 이력서 입력 금지**.
+- **시그니처 히어로 `#resumeHero`**: `01 AI 모의면접` 직무 선택 화면 최상단(`경영` 버튼 위) — “내 이력서를 직접 입력하고 연습하세요” · “걱정하지 마세요! 면접이 끝나면 자동 삭제됩니다.” · 보관 선택 UI(① 자동 삭제 기본 / ② 계정 저장 — 회원 로그인 오픈 시 · 구독 만료/보관 기간 종료 시 자동 영구 삭제) · 질문 3~5개 · `▶ 이 질문으로 답해보기`.
+- **말로 경력 입력**: 히어로 바로 아래 `🎙️ 내 경력을 직접 말로 하세요` — “마케팅 5년차, 퍼포먼스·브랜드 경험 있어요” → 직무/경력 분리(`splitCareerLine`), 직무명만 말해도 기존처럼 시작.
+- **1:1 옆자리 AI 코치 `live.js` (`PICK_LIVE`)**: 면접방 원탭 칩(이 답변 괜찮아? · 어떻게 말하면 좋을까? · 다시 말해볼게! · 옆자리 코치) → 4단 구조(판정 · 개선 포인트 1~2 · Before→After 1문장 · 다시 말해보기 1줄). Worker 미연결·429·403·타임아웃 시 로컬 규칙 코치로 즉시 폴백.
+- **PICK AI Router `workers/pick-ai-router/`**: MAIN `gemini-3.5-flash-lite` · STANDBY OpenAI 자리(`STANDBY_ENABLED` 1줄 스위치·기본 false) · FALLBACK `{ok:false, fallback:true}` → 프론트 규칙 엔진 · `env.GEMINI_API_KEY` Secret 전용 · CORS · IP/분·일/전역 한도 · `turn_id` 중복 방지 · PII 스크럽 · 환각 숫자 가드 · 저장 0 · 엔드포인트 `GET /api/health` · `POST /api/resume-questions` · `POST /api/live-coach`.
+- **테스트**: `tests/verify_v152.py` **57/57 PASS** · `verify_v15.py` 161/161 PASS · `verify_v151.py` 32/32 PASS · `verify_web.py` 846/846 PASS · `workers/pick-ai-router/test/unit.mjs` 41/41 PASS · 실제 Gemini 호출 2개 엔드포인트 HTTP 200 (`test/results/local-live-result.json`).
+- `sw.js` 캐시 `myeonjeop-pick-web-v1.5.2`(v1.5.1 정리 · live.js CORE) · 헤더 배지 **v1.5.2** · `MO`/`V15`/`PICK_LIVE`/worker core `VERSION 1.5.2`.
 
 ### v1.5.1 (2026-12-21) — 삼성 인터넷 음성 인지·버퍼링 긴급 QA 개선 (이어 듣기 · 즉시 텍스트 입력 전환 · SR 활동 펄스 · 304 재검증 캐시)
 > 삼성 인터넷 PWA 실기기 피드백(“아직까지 버퍼링이 있고 말을 잘 못 알아듣는다. 계속적으로 인지가 안 된다”)에 대한 품질팀 진단·수정.

@@ -366,7 +366,9 @@ function mainQ(persona, stage, job){
     const it = arr[Math.min(stage, Math.max(0, arr.length - 1))];
     return it ? it.q : '';
   }
-  const c = ai.company || '';
+  let c = ai.company || '';
+  /* v1.5.3 버그 3 — 구어체 잔여물이 회사명 자리에 남아 “싶어 HR·인사 포지션 기준으로…”처럼 앞말이 붙는 것 방지 */
+  if (c && /(싶어|십시오|지원하고|지원해|보고\s*싶|일하고|다니고|볼래|해줘|부탁해)/.test(c)) c = '';
   const table = ai.lang === 'en' ? EN_MAIN_Q : MAIN_Q;
   const base = table[persona];
   if (stage < base.length){
@@ -470,8 +472,12 @@ function startInterview(){
   if (job){
     const sp = splitCareerLine(job);
     if (sp.bg){
-      job = sp.job; $('#aiJob').value = sp.job;
+      job = cleanJobLabel(sp.job) || sp.job; $('#aiJob').value = job; /* v1.5.3 — 구어체 꼬리 정리 */
       const bgEl = $('#aiBg'); if (bgEl && !bgEl.value.trim()) bgEl.value = sp.bg;
+    } else {
+      /* v1.5.3 버그 3 — “싶어 HR·인사”·“인사 쪽으로 일하고 싶어” 같은 구어체 직무 입력을 표준 라벨로 */
+      const cj = cleanJobLabel(job);
+      if (cj && cj !== job){ job = cj; $('#aiJob').value = cj; }
     }
   }
   if (!job){
@@ -490,6 +496,8 @@ function startInterview(){
   ai.bg = $('#aiBg').value.trim();
   const _ps = ai._pendingSetup || null;
   ai.company = _ps ? (_ps.company || '') : (ai.nextCompany || '');
+  /* v1.5.3 버그 3 — “싶어·보고 싶어·지원하고” 같은 구어체 잔여물이 회사명으로 들어오지 않게 한 번 더 거른다 */
+  if (ai.company && /(싶어|싶어요|지원하고|지원해|보고\s*싶|일하고|다니고|볼래|볼게|할래|해줘|해주세요|부탁해|면접하고)/.test(ai.company)) ai.company = '';
   ai.maxQuestions = Math.max(1, Math.min(20, _ps ? (_ps.maxQuestions || 6) : (ai.nextMaxQuestions || 6)));
   ai._pendingSetup = null; ai.nextCompany = null; ai.nextMaxQuestions = null;
   ai.stage = 0; ai.inTail = false; ai.answers = []; ai.pendingTail = null; ai.pendingNext = null;
@@ -552,6 +560,23 @@ function makeTail(stage, ans, job, persona){
 let coachTimer = null;
 function clearCoachTimer(){ if (coachTimer){ clearTimeout(coachTimer); coachTimer = null; } }
 
+/* v1.5.3 버그 2 — 답변 칸에 들어온 글이 '면접 답변'인지 '코치에게 묻는 질문'인지 제출 전에 분류한다.
+   “이렇게 말하면 될까?”, “어디를 강조할까?”, “도와줄 수 있어?” 같은 코칭 요청은
+   절대 점수로 채점하거나 다음 질문으로 넘기지 않고 1:1 옆자리 코치로 보낸다. */
+const COACH_ASK_STRONG_RE = /(어떨까|어떻지(?:요)?(?:\s|$)|어때(?:요)?(?:\s|$)|될까(?:요)?|좋을까(?:요)?|맞을까(?:요)?|괜찮을까|괜찮아(?:요)?(?:\s|\?|$)|어디를?\s*(?:좀\s*)?강조|어디에\s*(?:좀\s*)?힘을|강조해서\s*말하는\s*게|도와\s*(?:줄|줘|주세요|주실)|조언\s*(?:좀|해|줘|주세요|부탁)|피드백\s*(?:좀|해|줘|주세요|부탁)|코칭\s*(?:좀|해|줘|주세요|부탁)|힌트\s*(?:좀|줘|주세요|부탁)|예시\s*(?:좀|보여|들려|알려)|추천\s*(?:좀|해|줘|주세요|부탁)|다시\s*말해\s*볼까|한\s*번\s*더\s*말해\s*볼까)/;
+const COACH_ASK_SOFT_RE = /(어떻게\s*말하면|어떻게\s*말할까|어떻게\s*말하는\s*게|어떤\s*(?:점|부분|게|거)\s*(?:이\s*)?(?:좋|나아|말하면|강조)|뭐라고\s*(?:말|하면)|뭐가\s*(?:좋|나아)|어느\s*부분|어디서부터\s*말|이렇게\s*(?:하면|하는\s*게|하니까|말하고|답하고)\s*(?:될까|어때|어떨까|좋을까|맞을까|괜찮)|이런\s*(?:거|것|쪽|방향|식으로)\s*(?:어때|어떨까|될까|좋을까|괜찮|돼))/;
+function isCoachingAsk(text){
+  const t = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!t) return false;
+  const compact = t.replace(/\s+/g, '');
+  /* ① 물음표로 끝나는 발화(짧은 코칭 질문·긴 복붙 질문 포함) → 면접관이 아니라 코치에게 묻는 말 */
+  if (/[?？]\s*$/.test(t) && compact.length <= 400) return true;
+  /* ② 강한 코칭 요청 신호 — 길어도(음성 인식 반복 등) 코칭으로 본다 */
+  if (COACH_ASK_STRONG_RE.test(t) && compact.length <= 600) return true;
+  /* ③ 부드러운 코칭 신호 — 짧거나 묻는 표현이 함께 있을 때만 */
+  if (COACH_ASK_SOFT_RE.test(t) && (compact.length <= 18 || /(좋을까|어때|될까|괜찮|알려|보여|도와|조언|힌트|추천|말해줘)/.test(t))) return true;
+  return false;
+}
 function submitAnswer(){
   if (ai.busy || ai.phase !== 'answering') return;
   TTS.cancel(); Flow._clear();
@@ -563,6 +588,20 @@ function submitAnswer(){
     err.textContent = '답변을 조금 더 적어 주세요. (5자 이상)';
     err.hidden = false;
     ta.focus();
+    return;
+  }
+  /* v1.5.3 버그 2 — 코칭 질문은 채점하지 않고 옆자리 코치(피키)로 바로 보낸다(질문·단계 유지). */
+  if (isCoachingAsk(val)){
+    $('#ansErr').hidden = true;
+    Flow._clear();
+    Flow.state = 'idle';
+    setFlowStrip('idle', '🎧 코치에게 물어보는 중 — 지금 질문과 점수는 그대로 유지돼요');
+    setRobotMood('idle');
+    try { toast('🎧 점수 대신 코치가 먼저 답해드려요 — 질문은 그대로 유지돼요.'); } catch(e){}
+    try {
+      if (window.PICK_LIVE && typeof PICK_LIVE.askCoachQuestion === 'function') PICK_LIVE.askCoachQuestion(val);
+      else if (window.PICK_LIVE && typeof PICK_LIVE.askLiveCoach === 'function') PICK_LIVE.askLiveCoach('ask', val);
+    } catch(e){}
     return;
   }
   $('#ansErr').hidden = true;
@@ -3686,6 +3725,48 @@ function mergeStreamText(parts){
   }
   return norm(out);
 }
+/* v1.5.3 버그 1 — 안드로이드 크롬 SpeechRecognition 중복 누적 방어.
+   · 직전 final 과 같거나 포함 관계인 final 조각은 추가하지 않는다.
+   · 이전 final 전체를 다시 포함해 길어지는 누적형 final 은 최신 문장으로 교체한다.
+   · 끝·앞이 겹치는 조각은 겹친 부분을 한 번만 붙인다. */
+function appendDedupeText(prev, piece){
+  const norm = s => String(s || '').replace(/\s+/g, ' ').trim();
+  const p = norm(prev), t = norm(piece);
+  if (!t) return p;
+  if (!p) return t;
+  const cp = p.replace(/\s+/g, ''), ct = t.replace(/\s+/g, '');
+  if (!ct) return p;
+  if (ct === cp || cp.endsWith(ct) || cp.indexOf(ct) >= 0) return p;   /* 이미 들어 있는 말 · 중복 조각 */
+  if (ct.indexOf(cp) === 0) return t;                                   /* 앞말이 자란 누적형 → 최신 문장으로 교체 */
+  if (ct.indexOf(cp) >= 0) return t;                                    /* 새 조각이 이전 말 전체를 포함 */
+  const aw = p.split(' '), bw = t.split(' ');
+  let k = Math.min(aw.length, bw.length);
+  for (; k >= 1; k--){ if (aw.slice(-k).join(' ') === bw.slice(0, k).join(' ')) break; }
+  if (k >= 1) return norm(p + ' ' + bw.slice(k).join(' '));
+  /* 띄어쓰기가 다른 겹침(문자열 기준)도 한 번만 */
+  const maxC = Math.min(cp.length, ct.length, 40);
+  for (let n = maxC; n >= 4; n--){ if (cp.slice(-n) === ct.slice(0, n)) return norm(p + ' ' + t.slice(n)); }
+  return norm(p + ' ' + t);
+}
+/* srFinal 에 이미 들어간 말을 뺀 '새 interim 부분'만 남긴다(입력칸 중복 방지) */
+function interimRemainder(base, interim){
+  const norm = s => String(s || '').replace(/\s+/g, ' ').trim();
+  const b = norm(base), it = norm(interim);
+  if (!it) return '';
+  if (!b) return it;
+  const cb = b.replace(/\s+/g, ''), ci = it.replace(/\s+/g, '');
+  if (ci === cb || cb.indexOf(ci) >= 0) return '';
+  const aw = b.split(' '), bw = it.split(' ');
+  if (ci.indexOf(cb) === 0){
+    if (bw.length > aw.length) return bw.slice(aw.length).join(' ');
+    if (aw.length === 1 && bw.length === 1 && bw[0].length > aw[0].length) return bw[0].slice(aw[0].length);
+    return '';
+  }
+  let k = Math.min(aw.length, bw.length);
+  for (; k >= 1; k--){ if (aw.slice(-k).join(' ') === bw.slice(0, k).join(' ')) break; }
+  if (k >= 1) return bw.slice(k).join(' ');
+  return it;
+}
 /* [정규식, 한국어 직무명, 영어 직무명] — 위에서부터 먼저 맞는 한 가지를 고른다 */
 const ROBOT_JOB_MAP = [
   [/전략|strategy/, '전략기획', 'Strategy & Planning'],
@@ -3860,7 +3941,7 @@ function extractCount(text){
   if (m && KO_NUM[m[1]]) return KO_NUM[m[1]];
   return null;
 }
-const COMPANY_STOP = /^(면접|면접인데|면접이고|면접에서|면접을|면접이|면접은|인터뷰|interview|질문|문항|문제|집중|집중해줘|집중해|집중해요|집중하자|집중해서|시작|시작해|시작해줘|시작해요|시작하자|해줘|해주세요|해봐|줘|좀|제발|빨리|지금|바로|당장|모드|으로|로|에서|인데|이고|이면|이야|야|이요|요|with|for|at|in|the|a|an|and|of|please|mode|focus|questions?|question|start|begin|go|to|on|me|my|do|case|스터디|study|맞춤|맞춤형|준비|준비해줘|준비해|담당자|담당|매니저|실무자|리더|책임자|체험|연습|바꿔|바꿔줘|바꿔주세요|전환|전환해|전환해줘|돌려|돌려줘|틀어줘|면접관|직무|포지션|position|role|회사|기업|케이스|정보|브리핑|소개|평판|기사|보여줘|보여|알려줘|요약|주요|어때|경영|비즈니스|프로덕트|콘텐츠|미디어|신입|인턴|공공|금융|해외|글로벌|개발|스타트업|대기업|네카라쿠베|빅테크|주니어|공채|플랫폼|스타트|초기|부서|팀|에|도|만|는|은|이|가|을|를|와|과)$/;
+const COMPANY_STOP = /^(면접|면접인데|면접이고|면접에서|면접을|면접이|면접은|인터뷰|interview|질문|문항|문제|집중|집중해줘|집중해|집중해요|집중하자|집중해서|시작|시작해|시작해줘|시작해요|시작하자|해줘|해주세요|해봐|줘|좀|제발|빨리|지금|바로|당장|모드|으로|로|에서|인데|이고|이면|이야|야|이요|요|with|for|at|in|the|a|an|and|of|please|mode|focus|questions?|question|start|begin|go|to|on|me|my|do|case|스터디|study|맞춤|맞춤형|준비|준비해줘|준비해|담당자|담당|매니저|실무자|리더|책임자|체험|연습|바꿔|바꿔줘|바꿔주세요|전환|전환해|전환해줘|돌려|돌려줘|틀어줘|면접관|직무|포지션|position|role|회사|기업|케이스|정보|브리핑|소개|평판|기사|보여줘|보여|알려줘|요약|주요|어때|경영|비즈니스|프로덕트|콘텐츠|미디어|신입|인턴|공공|금융|해외|글로벌|개발|스타트업|대기업|네카라쿠베|빅테크|주니어|공채|플랫폼|스타트|초기|부서|팀|에|도|만|는|은|이|가|을|를|와|과|싶어|싶어요|싶다|싶은데|지원|지원하고|지원해|지원해서|지원하는|보고|보고서|일하고|일할|다니고|다닐|하고|해줘|해줘요|해주세요|해요|해|볼래|볼래요|볼게|할래|할래요|할게|부탁해|부탁해요|원해|원해요|좋아|좋아요|어때|어때요|어떨까|될까|좋을까|추천|알려줘|괜찮아|면접하고|취업|준비중|지망|희망|관심|쪽|분야|직무로|쪽으로|으로|로)$/;
 function extractCompany(text, jobMatch){
   let t = String(text || '');
   t = t.replace(/영어|english|한국어|한국말|한글|korean|hanguk|hangook|hankuk|hankook/gi, ' ');
@@ -3870,9 +3951,15 @@ function extractCompany(text, jobMatch){
   const tokens = t.split(/\s+/).map(s => s.trim()).filter(Boolean);
   const keep = [];
   for (let tok of tokens){
+    tok = tok.replace(/^[^가-힣A-Za-z0-9]+|[^가-힣A-Za-z0-9]+$/g, ''); /* “·인사” 같은 구분자 꼬리 제거 */
     for (let k = 0; k < 2; k++) tok = tok.replace(/(에서|으로|의|은|는|이|가|을|를|에|도|만|와|과|이랑|랑|하고)$/i, '');
     if (!tok || /^\d+$/.test(tok) || tok.length < 2) continue;
     if (COMPANY_STOP.test(tok)) continue;
+    /* v1.5.3 버그 3 — 구어체 어미가 붙은 토큰(“보고싶어”·“지원하고”·“일하고싶어”)은 회사명에서 제외 */
+    if (/(싶어|싶어요|싶다|지원하고|지원해|지원|일하고|다니고|볼래|볼게|할래|할게|해줘|해주세요|부탁해|원해|좋을까|어떨까|될까|어때|보고|쪽으로|쪽|분야|직무|포지션)(?:요)?$/.test(tok)) continue;
+    if (/(싶어|싶어요|지원|일하고|다니고|볼래|해줘|부탁해|보고싶)/.test(tok)) continue;
+    /* v1.5.3 — 직무명의 나머지 조각(“HR·인사”에서 ‘hr’만 지워진 ‘인사’)은 회사명이 아니다 */
+    if (ROBOT_JOB_MAP.some(pair => pair[0].test(tok))) continue;
     keep.push(tok);
   }
   if (!keep.length) return null;
@@ -4668,28 +4755,28 @@ const Rec = {
     return join(join(base, this.srFinal), this.srInterim);
   },
   _onSRResult(ev){
+    const finalParts = [];
     const interimParts = [];
     let gotText = false;
     let sawFinal = false;
     let altFinalMatch = '', altInterimMatch = '';
     try {
       const results = (ev && ev.results) || [];
-      const ri = (ev && typeof ev.resultIndex === 'number' && isFinite(ev.resultIndex)) ? ev.resultIndex : 0;
-      /* 이미 final 로 확정한 인덱스(srNextIdx)보다 앞의 결과는 다시 붙이지 않는다(중복 방지).
-         resultIndex 가 0 으로 다시 오는 안드로이드 Chrome 변형에서도 같은 문장이 두 번 붙지 않는다. */
-      const start = Math.max(0, Math.max(ri, this.srNextIdx || 0));
-      for (let i = start; i < results.length; i++){
+      /* v1.5.3 버그 1 — resultIndex/srNextIdx 에 의존하지 않고 이벤트의 전체 results 를 재조합한다.
+         안드로이드 크롬은 continuous 모드에서 이전 final 전체를 다시 포함한 누적형 final 을
+         새 인덱스로 보내거나 resultIndex 를 0 으로 되돌려 같은 문장을 반복 전달한다.
+         → final 조각은 appendDedupeText 로 중복·누적을 방어하고, interim 은 mergeStreamText 로 합친다. */
+      for (let i = 0; i < results.length; i++){
         const r = results[i];
         const alts = srAltTexts(r, SR_MAX_ALT); /* v1.4.4 — 0~4번 대안 후보 전체 */
         const t = alts[0] || '';
         if (String(t).trim()) gotText = true;
         if (r && r.isFinal){
           const piece = String(t).trim();
-          if (piece && i >= (this.srNextIdx || 0)){
-            const prevFinal = String(this.srFinal || '').trim();
-            this.srFinal = prevFinal ? (prevFinal + ' ' + piece) : piece;
-            this.srNextIdx = i + 1;
-            sawFinal = true;
+          if (piece){
+            const before = String(this.srFinal || '').trim();
+            const merged = appendDedupeText(before, piece);
+            if (merged !== before){ finalParts.push(piece); this.srFinal = merged; sawFinal = true; }
           }
           for (const a of alts){ const ra = parseRoomVoiceCommand(a); if (ra && ra.intent){ altFinalMatch = a; break; } }
         } else if (String(t).trim()){
@@ -4698,12 +4785,14 @@ const Rec = {
           for (const a of alts){ const ra = parseRoomVoiceCommand(a); if (ra && ra.intent){ altInterimMatch = a; break; } }
         }
       }
+      const finMerged = mergeStreamText(finalParts);
+      if (finMerged) this.srNextIdx = (results.length || 0);
     } catch(e){}
     if (sawFinal) this.srAltFinal = altFinalMatch || '';
     else if (altFinalMatch) this.srAltFinal = altFinalMatch;
     this.srAltInterim = altInterimMatch || '';
     this.srErrors = 0; this.srAborts = 0; this.srLastNoSpeech = false;
-    this.srInterim = mergeStreamText(interimParts);
+    this.srInterim = interimRemainder(this.srFinal, mergeStreamText(interimParts));
     /* SR 단독 모드: analyser 없이도 침묵 감지가 확실히 돌도록
        srFinal / srInterim 이 들어오면 발화 시작·마지막 음성 시각을 갱신한다. */
     if (gotText || this.srInterim || String(this.srFinal || '').trim()){ this.markSpeechFromSR(); this.srContEnds = 0; sttFailStreak = 0; try { this.setPulse('speech'); } catch(e){} }
@@ -4775,9 +4864,7 @@ const Rec = {
     const it = String(this.srInterim || '').trim();
     if (!it) return false;
     const prev = String(this.srFinal || '').trim();
-    if (!prev || prev.slice(-it.length) !== it){
-      this.srFinal = prev ? (prev + ' ' + it) : it;
-    }
+    this.srFinal = appendDedupeText(prev, it); /* v1.5.3 — 같은 말·겹침 중복 방지 */
     this.srInterim = '';
     try { this.applyTranscript(); } catch(e){}
     return true;
@@ -5509,10 +5596,38 @@ function splitCareerLine(raw){
   const bg = t.replace(best[0], ' ').replace(/^[\s,·.\-]+|[\s,·.\-]+$/g, '').replace(/\s+/g, ' ').trim();
   return { job: best[1], bg: bg.slice(0, 60) };
 }
+/* v1.5.3 버그 3 — 직무명에 섞여 들어온 구어체 조사·어미를 정리해 표준 직무 라벨만 남긴다.
+   예: “싶어 HR·인사” · “인사 쪽으로 일하고 싶어” · “마케팅 지원하고 싶어” → “HR·인사” · “마케팅” */
+const JOB_NOISE_RE = /(싶어|싶어요|지원하고|지원해|지원\s|지원$|면접|볼래|볼래요|볼게|할래|할래요|할게|해줘|해줘요|해주세요|해\s*주세요|해봐|준비해|시작해|보고\s*싶|일하고|다니고|쪽으로|쪽|분야|으로|추천|알려줘|보여줘|부탁해|하고\s*싶)/;
+function cleanJobLabel(raw){
+  let t = String(raw || '').replace(/\s+/g, ' ').trim();
+  if (!t) return '';
+  /* 경력 소개 문장은 splitCareerLine 이 담당하므로 그대로 둔다 */
+  if (/(년차|년\s*경력|경력\s*\d|경험|프로젝트|담당|리드|재직|일했|일해|해왔|했습니다|했어요|있어요|있습니다)/.test(t)) return t.slice(0, 40);
+  /* 한글이 없는 영어 직무명은 원문 유지(예: Backend Engineer) */
+  if (!/[가-힣]/.test(t)) return t.slice(0, 40);
+  /* 구어체·군더더기가 없으면 원문 라벨 유지 */
+  if (!JOB_NOISE_RE.test(t)) return t.slice(0, 40);
+  let s = t.replace(/^(?:저는|나는|내가|제가|음|어|그|저기)\s+/, '').replace(/[?？.!,~]+$/g, '').trim();
+  const stripTail = () => { s = s.replace(/(?:지원하고\s*싶어요?|지원하고\s*싶어|지원하고|지원해요?|지원|하고\s*싶어요?|하고\s*싶어|하고싶어요?|하고싶어|일하고\s*싶어요?|다니고\s*싶어요?|면접\s*보고\s*싶어요?|보고\s*싶어요?|보고\s*싶어|볼래요?|볼게요?|할래요?|할게요?|해\s*주세요|해주세요|해줘요?|해봐요?|준비해\s*줘요?|시작해\s*줘요?|부탁해요?|추천해\s*줘요?|알려줘요?|보여줘요?)\s*$/g, '').trim(); };
+  for (let i = 0; i < 4; i++) stripTail();
+  s = s.replace(/\s*(?:쪽으로|쪽|분야에서|분야로|분야|직무로|직무|포지션으로|포지션|으로|로)\s*$/g, '').trim();
+  s = s.replace(/^(?:싶어|하고\s*싶어|지원하고|지원|면접|보고|일하고|다니고)\s+/g, '').trim();
+  s = s.replace(/\s*(?:면접|인터뷰|포지션|직무)\s*/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!s) s = t;
+  /* 표준 직무 라벨이 있으면 그 라벨로 */
+  for (const [re, ko] of ROBOT_JOB_MAP){ if (re.test(s)) return ko; }
+  const dj = dynamicJobFromText(s);
+  if (dj) return dj;
+  return s.slice(0, 30);
+}
 function onJobDictationDone(res){
   if (res.reason === 'cancel') return;
   const field = $('#aiJob');
-  const v = field ? field.value.trim() : '';
+  const rawV = field ? field.value.trim() : '';
+  /* v1.5.3 버그 3 — 받아쓴 직무에서 구어체 꼬리(“지원하고 싶어”·“면접 보고 싶어”·“쪽으로 일하고 싶어”)를 정리 */
+  const v = rawV ? (cleanJobLabel(rawV) || rawV) : '';
+  if (field && v !== rawV) field.value = v;
   const st = $('#jobMicStatus');
   const sp = splitCareerLine(v);
   if (v && sp.bg){
@@ -6455,7 +6570,7 @@ function initWeb(){
   } catch(e){}
   /* 진단·테스트용 훅 */
   window.MO = {
-    version: '1.5.2',
+    version: '1.5.3',
     SR_SAMSUNG_SILENCE_MS, SR_CONT_MAX_ENDS, STT_FAIL_LIMIT,
     parseRobotCommand, silenceDecision, handleRobotChip, robotHear, toggleAnswerAudio, setAssistantChar,
     dynamicJobFromText, isBareInterviewStart, extractJobFromText,
@@ -6544,7 +6659,8 @@ function initWeb(){
     recResetDraft, goNext, finishInterview, renderReport, buildReport, setQuestionAudio, toast,
     openOverlay, closeOverlay,
     /* v1.5.2 — PICK LIVE(옆자리 AI 코치 · 이력서 히어로) 연결용 훅 */
-    analyzeText, scoreAnswer, buildCoach, editLastAnswer, submitAnswer, startInterview, backToAnswering, splitCareerLine
+    analyzeText, scoreAnswer, buildCoach, editLastAnswer, submitAnswer, startInterview, backToAnswering, splitCareerLine,
+    cleanJobLabel, isCoachingAsk, appendDedupeText, interimRemainder
   };
 }
 
@@ -8175,18 +8291,20 @@ const Welcome = {
       diag.result = true;
       this.refreshDiag(diag);
       let interim = '', finalText = '';
-      const allFinal = [], allInterim = [], interimPartsW = [];
+      const allFinal = [], allInterim = [], interimPartsW = [], finalPartsW = [];
       try {
-        for (let i = ev.resultIndex; i < ev.results.length; i++){
+        for (let i = 0; i < ev.results.length; i++){
           const r = ev.results[i];
           const alts = srAltTexts(r, SR_MAX_ALT); /* v1.4.4 — 0~4번 대안 후보 전체 */
           const t = alts[0] || '';
-          if (r.isFinal){ finalText += ' ' + t; for (const a of alts) allFinal.push(a); }
+          if (!String(t).trim()) continue;
+          if (r.isFinal){ finalPartsW.push(t); for (const a of alts) allFinal.push(a); }
           else { interimPartsW.push(t); for (const a of alts) allInterim.push(a); }
         }
       } catch(e){}
-      /* v1.4.18 — 누적형 interim 조각도 반복 없이 합친다 */
+      /* v1.4.18 — 누적형 interim 조각도 반복 없이 합친다 · v1.5.3 누적형 final 도 한 번만 */
       interim = mergeStreamText(interimPartsW);
+      finalText = mergeStreamText(finalPartsW);
       const ft = finalText.trim(), it = interim.trim();
       const fPick = ft ? pickBestAltText(filterCumulativeAlts(allFinal, ft), ft, false) : '';
       const iPick = it ? pickBestAltText(filterCumulativeAlts(allInterim, it), it, false) : '';
