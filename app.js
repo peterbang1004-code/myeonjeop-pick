@@ -610,6 +610,9 @@ const ANSWER_NEXT_WORD_RE = /(다음|넘어가|건너\s*뛰|스킵|패스|next|s
 const ANSWER_STOP_WORD_RE = /(그만|멈춰|스톱|스탑|잠깐|잠시|쉬자|쉬어|중단|종료|끝내|stop|quit)/i;
 const ANSWER_CMD_FILLER_RE = /(부탁합니다|부탁해요|부탁해|부탁|해주세요|해줘요|해줘|해줄래요|해줄래|해요|질문|문제|문항|좀|지금|바로|그냥|제발|한\s*번|한번|다시|네|응|어|please|now)/gi;
 const ANSWER_CLARIFY_MSG = '방금 말씀하신 게 다음 질문/코칭/모범답안 요청이신가요? 아니면 실제 답변으로 계속 말씀해 주세요!';
+/* v1.6.1 — 조용히 멈춘 뒤 “계속/이어서/재개” */
+const ANSWER_RESUME_RE = /^(?:(?:네|응|어|좋아|자|그럼)\s+)*(?:계속|계속\s*해|계속\s*해줘|계속\s*해주세요|이어서|이어서\s*해|이어서\s*해줘|재개|continue|resume|go\s*on)(?:\s*(?:please|now|부탁해|부탁해요))?$/i;
+function isResumeCommand(text){ const t = String(text || '').replace(/\s+/g, ' ').trim(); return !!t && ANSWER_RESUME_RE.test(t); }
 function answerClarifyMsg(){ return (typeof ai !== 'undefined' && ai && ai.lang === 'en') ? 'Was that a request for the next question, coaching, or a model answer? Or please continue with your actual answer.' : ANSWER_CLARIFY_MSG; }
 function isLooseNextCommand(text){
   const s = String(text || '').trim();
@@ -647,6 +650,7 @@ function classifyAnswerIntent(text){
   if (compact.length <= 40 && ANSWER_INTENT_SWITCH_RE.test(t)) return 'switch';
   if (isLooseNextCommand(t)) return 'switch';
   if (isLooseStopCommand(t)) return 'switch';
+  if (isResumeCommand(t)) return 'switch';
   /* ③ 코칭·도움 요청 — 절대 채점 금지 */
   if (compact.length <= 160 && ANSWER_INTENT_COACH_RE.test(t)) return 'ask';
   if (isCoachingAsk(t)) return 'ask';
@@ -659,6 +663,7 @@ function toastSafe(msg){ try { toast(msg); } catch(e){} }
 function handleAnswerAskIntent(val){
   $('#ansErr').hidden = true;
   Flow._clear();
+  Flow.paused = false;
   Flow.state = 'idle';
   setFlowStrip('idle', '🎧 코치에게 물어보는 중 — 지금 질문과 점수는 그대로 유지돼요');
   setRobotMood('idle');
@@ -675,6 +680,8 @@ function handleAnswerSwitchIntent(val){
   const en = ai.lang === 'en';
   $('#ansErr').hidden = true;
   const ta = $('#ansInput'); if (ta) ta.value = ''; try { updateCount(); } catch(e){}
+  /* v1.6.1 — “계속/이어서/재개” → 조용히 멈춘 흐름을 이어서 다시 듣기 */
+  if (isResumeCommand(t)) { Flow.resume(); return; }
   /* 난이도 변경 → 진행 중 면접 정리 후 홈의 난이도 선택 카드로 */
   if (/(난이도|레벨|단계|difficulty|level)/i.test(t)) {
     toastSafe(en ? 'Changing difficulty — pick a new level.' : '🔁 난이도를 바꿀게요 — 원하는 단계를 골라 주세요.');
@@ -705,6 +712,7 @@ function handleAnswerSwitchIntent(val){
 function submitAnswer(){
   if (ai.busy || ai.phase !== 'answering') return;
   TTS.cancel(); Flow._clear();
+  Flow.paused = false; /* v1.6.1 — 조용히 멈춘 뒤 직접 제출하면 흐름 재개 */
   if (Rec.active) Rec.cancel();
   const ta = $('#ansInput');
   const val = ta.value.trim();
@@ -4537,6 +4545,8 @@ function parseRoomVoiceCommand(raw){
   if (lang){ out.intent = 'roomlang'; out.lang = lang; return out; }
   /* v1.6 — 난이도 변경: “난이도 바꿔” · “다른 난이도로” · “change difficulty” */
   if (/(난이도|레벨|단계|difficulty|level)/i.test(text) && /(바꿔|변경|전환|다시|다른|change|switch|갈아|고르|골라)/i.test(text)){ out.intent = 'roomdifficulty'; return out; }
+  /* v1.6.1 — 조용히 멈춘 뒤 “계속/이어서/재개” → 다시 듣기 */
+  if (isResumeCommand(text)){ out.intent = 'resume'; return out; }
   /* v1.6.1 — “그만·멈춰·스톱·잠깐·쉬자”(단독) → 마이크 즉시 멈춤 + 조용히 대기 */
   if (isQuietPauseUtterance(text)){ out.intent = 'roomstop'; out.quiet = true; return out; }
   /* v1.6.1 — 음성 오타 “모범다·모범다다·모범답·모험다”가 섞인 짧은 발화 → 모범답안 (채점 0건) */
@@ -4654,7 +4664,7 @@ function openAiSideCoach(raw){
   try { if (typeof Flow !== 'undefined' && Flow._clear) Flow._clear(); } catch(e){}
   try { if (typeof stopModelAudio === 'function') stopModelAudio(); } catch(e){}
   try { setRobotMood('idle'); } catch(e){}
-  try { if (typeof Flow !== 'undefined' && !Flow.paused) Flow.state = 'idle'; } catch(e){}
+  try { if (typeof Flow !== 'undefined'){ Flow.paused = false; Flow.state = 'idle'; } } catch(e){}
   try {
     if (window.PICK_LIVE && typeof PICK_LIVE.askCoachQuestion === 'function'){ PICK_LIVE.askCoachQuestion(askText); return true; }
     if (window.PICK_LIVE && typeof PICK_LIVE.askLiveCoach === 'function'){ PICK_LIVE.askLiveCoach('ask', askText); return true; }
@@ -4690,6 +4700,7 @@ function executeRoomVoiceCommand(cmd, source){
     case 'coaching': return routeCoachingCommand(cmd, source || 'room-voice');
     case 'qvarhelp': return speakQvarHelp(cmd.qvar == null ? null : cmd.qvar);
     case 'roomstop': Flow.stopInterview(); return true;
+    case 'resume': Flow.resume(); return true;
     case 'roomdifficulty': reopenDifficultyPickerFromRoom(); return true;
     case 'roomnext': return skipRoomQuestion();
     case 'roomguide': return openRoomGuide(cmd.lang || ai.lang || interviewLang);
@@ -5046,7 +5057,7 @@ function skipRoomQuestion(){
     return false;
   }
   if (ai.phase !== 'answering') return false;
-  TTS.cancel(); Flow._clear(); stopModelAudio();
+  TTS.cancel(); Flow._clear(); Flow.paused = false; stopModelAudio();
   try { $('#qAudio').pause(); } catch(e){}
   if (Rec.active) Rec.cancel();
   const en = ai.lang === 'en';
@@ -6880,6 +6891,8 @@ function initWeb(){
   if (rv){ rv.checked = robotVoiceOn; rv.addEventListener('change', () => { robotVoiceOn = rv.checked; LS.set(WEB_KEYS.robotVoice, robotVoiceOn ? '1' : '0'); if (!robotVoiceOn) TTS.cancel(); }); }
   const btnMic = $('#btnMic');
   if (btnMic) btnMic.addEventListener('click', () => {
+    /* v1.6.1 — “그만·멈춰·잠깐…”으로 조용히 멈춘 뒤 🎤를 누르면 그 자리에서 바로 이어서 듣는다 */
+    try { if (Flow.paused && ai.phase === 'answering'){ Flow.paused = false; Flow.state = 'idle'; } } catch(e){}
     if (handsFree && !Flow.paused) Flow.retries = 0;
     /* v1.4.5 — AI가 말하는 중 마이크 버튼을 누르면 즉시 말 끊고 바로 답변 듣기 */
     if (TTS.speaking){ try { bargeInTap(); return; } catch(e){} }
@@ -7130,7 +7143,7 @@ function initWeb(){
     classifyAnswerIntent, handleAnswerAskIntent, handleAnswerSwitchIntent,
     /* v1.6.1 — 단일 마이크·짧은 발화 가드·AI 옆자리 코치 라우팅·회사명 엄격 필터 훅 */
     isQuietPauseUtterance, isTypedQuietPause, openAiSideCoach, routeCoachingCommand, COACH_TAB_EXPLICIT_RE, ROOM_AI_COACH_RE,
-    answerClarifyMsg, isShortNonAnswer, isLooseNextCommand, isLooseStopCommand, ANSWER_MIN_ANSWER_CHARS,
+    answerClarifyMsg, isShortNonAnswer, isLooseNextCommand, isLooseStopCommand, isResumeCommand, ANSWER_MIN_ANSWER_CHARS,
     extractCompany, onReportView, quietPause(){ Flow.quietPause(); },
     startDeepTimer, stopDeepTimer, tickDeepTimer, finishDeepSession, isDeepSessionActive, reopenDifficultyPickerFromRoom,
     showResumeModelAnswer, localResumeModelAnswer, DEEP_SESSION_LIMIT_SEC, DEEP_WARN_SEC,
