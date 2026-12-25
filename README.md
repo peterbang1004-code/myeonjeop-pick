@@ -1,4 +1,19 @@
-# 면접픽 (MYEONJEOP PICK) — 독립 웹앱 v1.5.3
+# 면접픽 (MYEONJEOP PICK) — 독립 웹앱 v1.6
+
+### v1.6 (2026-12-25) — 피터방(Peter Bang) 임원·경력직 면접 가이드 KR·EN 통합 · 난이도 4단계(초급3/중급5/고급10/심화 무제한 꼬리·최대 30분) · 이력서 100% 밀착 모범답안 · 4갈래 의도 라우터 · 멀티턴 코칭
+> 상태: 라이브 반영 · Worker **v1.1.0** 재배포(deployment `c0567b8269274770aded6333dedfcab8`, `GEMINI_API_KEY` 시크릿 유지) · `meta[name="pick-ai-router-base"]` = `https://pick-ai-router.peterbang1004.workers.dev`.
+- **피터방 가이드 내장(Worker `prompts.js` · KR/EN)**: 역량·동기·적합성 / STAR / 핵심 질문 13개 / 심화 30개 / 임원 4축(Business·Strategy·People·Execution) / 합류 후 90일 가설(0–30·31–60·61–90일) / 최종 체크리스트 10개.
+- **난이도 4단계 선택 UI (`#rhDifficulty` · `"면접 시작합니다! 난이도를 선택해 주세요"`)**: 🟢 초급(3문항 — ① 전체 커리어 요약 ② 핵심 성공 업적 STAR ③ 3·5·10년 비전) · 🟡 중급(5 = 3대 기본 + 핵심 13 중 2) · 🟠 고급(10 = 3대 기본 + 심화 30·임원 4축 7) · 🔴 심화(무제한 꼬리 질문 + 90일 가설, 1회 최대 30분). 첫 3문항은 모든 난이도에서 **3대 기본 뼈대 고정**이며 이력서의 실제 회사·직책·수치에 밀착한다.
+- **🔒 구독 회원 전용 정책 + 1줄 스위치**: 고급·심화 카드에 `🔒 구독 회원 전용` 배지 · `"3월 정식 오픈 시 구독 회원 전용 · 1회 최대 30분"` 안내 · `#ovSubLock` 모달. `live.js` 의 `SUBSCRIBER_ONLY_TIERS = { advanced: false, deep: false }`(현재 무료 베타 체험) → 3월 유료화 시 `true` 1줄로 잠김.
+- **심화(deep) 30분 세션 제한**: 룸 상단 `⏱ 심화 남은 시간 30:00 → 00:00` · 5분 전 토스트 `"심화 면접이 5분 남았어요. 핵심 포인트를 정리해 보세요!"` · 00:00 시 꼬리질문 중단 + `"30분 심화 면접이 마무리됐어요! 수고하셨습니다."` + 요약·종료.
+- **질문 더 생성하기 · 언어 토글**: `➕ 질문 더 생성하기`(exclude 로 중복 제외 · 같은 난이도) · `한국어 / English` 토글 · 영문 이력서 첨부 시 자동 감지(`"영문 이력서로 보여요 — English로 자동 전환했어요"`) → 완전히 동일한 3대 뼈대·4단계 패턴을 영어로 생성.
+- **이력서 100% 밀착 모범답안 (`POST /api/model-answer`)**: `모범답안` 버튼/`"모범답안 알려줘"` → 이력서에 적힌 실제 경력·수치만 근거로 `answer·strategy·cautions·key_points` 생성(없는 수치·회사명·직함 날조 금지 프롬프트 + 이력서 트랙은 일반 템플릿 미사용). 실패 시에만 로컬 폴백. `"그 부분" 부분은…` 어색한 템플릿 문구 제거.
+- **제출 전 4갈래 의도 라우터(점수 오판 0)**: `model_answer`(모범답안·모험답·모범 담·100점·sample answer 등) · `ask`(코칭해 줘·어떨까·강조·도와·? 등 → `/api/live-coach` mode:'ask' + 최근 4~6턴 history) · `switch`(다른 거 할래·난이도 바꿔·다음·건너뛰·그만·stop 등) · `answer`(실제 답변만 채점).
+- **멀티턴 코칭**: `/api/live-coach` 요청에 `history` 최근 6턴(`MAX_HISTORY_ITEMS: 6`) 전달 · `mode:'ask'` 전용 프롬프트.
+- **UI 수정**: 긴 파일명(`VenturePeople_PeterBang_Profile_202612(3).pdf`) 줄바꿈(`#rhFileBadge`·`#rhUploadStatus` `overflow-wrap:anywhere; word-break:break-word`).
+- **API 확장**: `POST /api/resume-questions` — `difficulty`(beginner|intermediate|advanced|deep) · `lang`(ko|en) · `count`(3|5|10) · `exclude[]` · `last_answer`+`current_question` · `follow_up` · 응답 `questions[].type`. Gemini 503 자동 1회 재시도(350ms).
+- **버전/캐시**: 헤더 배지 **v1.6** · `MO`/`V15`/`PICK_LIVE`/worker core `VERSION 1.6` · Worker `VERSION 1.1.0` · `sw.js` 캐시 `myeonjeop-pick-web-v1.6`(v1.5.3 정리).
+- **테스트**: `tests/verify_v16.py` **56/56 PASS** · `verify_v153.py` 54/54 · `verify_v152.py` 57/57 · `verify_v15.py` 161/161 · `verify_v151.py` 32/32 · `verify_web.py` 회귀 PASS · `workers/pick-ai-router/test/unit.mjs` 66/66.
 
 ### v1.5.3 (2026-12-25) — 이력서 파일 첨부(PDF·Word·TXT·MD) + 모바일 UI 수정 + 안드로이드 STT 중복 누적 수정 + 코칭 질문/답변 분리 + 직무명 정리 + 라이브 PICK AI Router 연결
 > 상태: 라이브 반영 · `meta[name="pick-ai-router-base"]` = `https://pick-ai-router.peterbang1004.workers.dev` (실시간 Gemini 3.5 Flash Lite 연결, 미연결·429·503 시 로컬 규칙 폴백).
