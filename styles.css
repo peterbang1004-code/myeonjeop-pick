@@ -801,9 +801,17 @@ input[type=range]{display:block; width:100%; height:40px; margin:0; accent-color
 .answer-audio-btn[aria-pressed="true"]{background:var(--ink); color:var(--ground)}
 .qa-list .answer-audio-btn{margin-top:6px; padding:0 12px}
 
-/* v1.6.1 — 면접실(interview room)에서는 플로팅 부엉이(피키)를 숨기고 단일 마이크(누르고 말하기)로 통합한다.
-   → 부엉이 오버레이·음성 가로채기·버튼 클릭 방해 0건 (홈·리포트 화면에서는 그대로 노출) */
-body.in-room .robot-dock{display:none !important}
+/* v1.6.2 — 피키(로봇)는 홈·면접실·리포트 모든 화면에서 상시 노출한다(v1.6.1의 면접실 숨김 제거).
+   · 면접실에서는 오른쪽에 60px 전용 여백을 비워 입력창·마이크 버튼·제출 버튼·코칭 칩과 절대 겹치지 않는다.
+   · 피키 말풍선은 클릭을 가로채지 않도록 pointer-events:none (버튼 자체만 탭 가능). */
+body.in-room #aiRoom{padding-right:60px}
+body.in-room .robot-dock{display:flex; right:8px; bottom:calc(72px + env(safe-area-inset-bottom)); gap:6px; pointer-events:none}
+body.in-room .robot-dock .robot-btn{width:52px; height:52px; box-shadow:0 3px 0 var(--ink)}
+body.in-room .robot-dock .robot-btn .char-wrap{box-shadow:inset 0 0 0 2px var(--plate)}
+body.in-room .robot-dock .robot-state{font-size:9px; padding:2px 5px; bottom:-5px}
+/* 말풍선은 도크 레이아웃에서 빼서(absolute) 도크 박스 = 버튼 52px 만 남긴다 → 입력창·버튼·칩과 박스 겹침 0 */
+body.in-room .robot-dock .robot-bubble{position:absolute; right:0; bottom:calc(100% + 6px); width:max-content; max-width:176px; font-size:11.5px; line-height:1.4; padding:7px 10px; pointer-events:none}
+body.in-room .robot-dock .robot-listen{position:absolute; right:0; bottom:calc(100% + 6px); width:max-content; max-width:210px; pointer-events:auto}
 
 /* 플로팅 AI 로봇 */
 .robot-dock{position:fixed; right:14px; bottom:calc(78px + env(safe-area-inset-bottom)); z-index:70; display:flex; flex-direction:column; align-items:flex-end; gap:8px; pointer-events:none}
@@ -1642,6 +1650,17 @@ button.v15-chip{cursor:pointer}
 .lc-presets::-webkit-scrollbar{display:none}
 .lc-form{display:flex; gap:6px; align-items:center}
 .lc-form .input{flex:1; min-width:0}
+.lc-tts-bar{display:block; width:100%; padding:11px 16px; border:0; border-bottom:1px solid var(--line); background:var(--signal); color:var(--on-signal); font-size:13.5px; font-weight:800; letter-spacing:-.01em; text-align:center; cursor:pointer}
+.lc-tts-bar b{text-decoration:underline}
+.lc-tts-bar:active{background:var(--signal-press)}
+.lc-msg.is-speaking .lc-bubble{box-shadow:0 0 0 2px var(--signal)}
+.lc-mic{flex:none; display:inline-flex; align-items:center; justify-content:center; gap:3px; min-height:40px; padding:0 11px; border-radius:999px; border:1.5px solid var(--ink); background:var(--plate); font-size:12px; font-weight:800; white-space:nowrap}
+.lc-mic span{font-size:11.5px}
+.lc-mic[aria-pressed="true"]{background:var(--signal); border-color:var(--signal); color:var(--on-signal); animation:cwPulse .7s ease-in-out infinite alternate}
+.lc-mic-status{margin-top:6px; font-size:12px; font-weight:700; color:var(--ink-2)}
+.lc-bubble-actions{display:flex; gap:6px; margin-top:8px; flex-wrap:wrap}
+.lc-bubble-actions .lc-chip{min-height:32px; font-size:11.5px; padding:0 10px}
+.lc-retry-note{margin-top:6px; font-size:11.5px; font-weight:700; color:var(--signal-ink)}
 @media (prefers-color-scheme: dark){
   .rh-hero{background:radial-gradient(120% 110% at 100% 0%, rgba(255,138,76,.42) 0%, rgba(255,90,31,.14) 38%, rgba(22,24,28,0) 70%), linear-gradient(160deg,#1B1E24 0%, #14161A 60%, #221A15 100%)}
   .lc-coach .lc-bubble{background:rgba(255,255,255,.06)}

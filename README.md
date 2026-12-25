@@ -1,4 +1,17 @@
-# 면접픽 (MYEONJEOP PICK) — 독립 웹앱 v1.6.1
+# 면접픽 (MYEONJEOP PICK) — 독립 웹앱 v1.6.2
+
+### v1.6.2 (2026-12-25) — 상시 동반자 피키(로봇) · 단일 마이크 오디오 락 · 지능형 경청/명령 분기 · 화면 겹침·‘요’ 직무명 박멸 · 옆자리 AI 코치 자동 낭독·말로 묻기·AI 타임아웃 재시도 · 홍보 영상 즉시 정지
+> 상태: 프론트 핫픽스(`app.js`·`live.js`·`index.html`·`styles.css`·`sw.js`) · Worker 소스는 `LIVE_COACH_TIMEOUT_MS 4500→9000` 로 상향해 두었으나 **재배포 전**(현재 배포본 v1.1.0 은 4.5초 타임아웃 → 프론트가 504 를 받으면 새 `turn_id` 로 1회 자동 재시도).
+- **피키 상시 노출 + 겹침 0**: v1.6.1 의 `body.in-room .robot-dock{display:none}` 제거 → 면접실·리포트·홈 모든 화면에서 피키(52px)가 우측 하단에 항상 보인다. 면접실은 `body.in-room #aiRoom{padding-right:60px}` 로 오른쪽 60px 전용 여백을 비워 입력창·🎤버튼·제출 버튼·코칭 칩과 박스 겹침 0, 말풍선은 `position:absolute` + `pointer-events:none`(클릭 가로채기 0).
+- **파란 피키 인트로 모달 단일 상태 가드**: `Welcome.suppressed` + `Welcome.suppress()` — 면접실 진입(`showAIView`), 탭 이동(`switchTab`), 어떤 오버레이(`openOverlay`)에서도 즉시 닫고 다시 자동으로 뜨지 않는다(면접실 위 겹침 0).
+- **단일 마이크 오디오 락(`MicLock`)**: `SpeechRecognition`/마이크 점유는 앱 전체에서 항상 1개만. owner = `room`(답변)·`welcome`·`robot`(상시 피키 명령 듣기)·`oneshot`(피키 1회 듣기)·`coach`(옆자리 코치). 면접실에서도 답변 마이크가 아닐 때는 상시 피키가 명령을 듣는다(“명령 대기”).
+- **지능형 경청/명령 분기(`classifyRoomUtterance`)**: 길이(공백 제외 15자 미만) · 호출어(`피키야·코치야`) · 강한 명령 키워드 · 답변 신호를 조합. **답변 발화 중에는 끼어들지 않고(채점 0 · TTS 0 · 다음 질문 0) 조용히 받아적기만** — 피키 배지 “답변 경청”, 말풍선 “듣고 있어요 (답변 중)”. 답변 중이라도 “다음 질문·모범답안·모범다다·코칭 부탁·어떻게 말해·그만·멈춰·잠깐·피키야”는 채점 0건으로 정확 실행. 불확실하면 명령으로 가로채지 않는다.
+- **‘요’ 직무명 박멸**: `isValidJobName`/`sanitizeJobName` — 1~2글자 가짜 직무명(요·아·어·음·그·네·예…) 차단, `dynamicJobFromText`·`cleanJobLabel`·`startInterview`·`doRobotStart` 적용. fallback **“핵심 직무”**. 고정 대학생 템플릿(“동아리 총무 120명”) 제거 · 이력서가 있으면 live Worker `/api/model-answer` 우선 교체.
+- **옆자리 AI 코치(`#ovLiveCoach`)**: 코치 답변이 오면 **버튼 없이 자동 TTS 낭독** · 상단 주황 `🔊 듣기 멈춤` 바를 **한 번 톡** / 말풍선 탭 / `×` / 음성 “그만·멈춰” 로 즉시 정지 · `🎤 말로 묻기`(단일 마이크 락 `coach`, 말하면 `mode:'ask'` 로 바로 되묻기) · 모달을 닫으면 TTS·코치 마이크 즉시 정지 + 락 반납.
+- **AI 코치 폴백 버그 수정**: 라이브 실측 결과 `/api/live-coach` 가 **504 TIMEOUT**(Worker 4.5초 타임아웃)으로 떨어져 로컬 규칙 코치(703ms)로 폴백되던 것이 원인. 클라이언트 타임아웃 12초 + 타임아웃·5xx·네트워크면 **새 `turn_id` 로 1회 자동 재시도** → Gemini 답변·하단 `✨ Google Gemini 3.5 Flash Lite` 표기. 두 번 다 실패하면 “AI로 다시 시도” 칩 + 안내 문구, **배지도 정직하게 로컬**(AI 연결 배지 + 로컬 답변 불일치 0).
+- **홍보 영상 즉시 정지(`stopPromoVideos`)**: 피키 오프닝 `<video>` 재생 중 탭 이동·면접실/리포트/모달 전환·`visibilitychange`(백그라운드) 시 즉시 `pause()` + `muted=true` + `currentTime=0`.
+- **버전/캐시**: 헤더 배지 **v1.6.2** · `MO`/`V15`/`PICK_LIVE` `VERSION 1.6.2` · `sw.js` 캐시 `myeonjeop-pick-web-v1.6.2`(v1.6.1 정리) · worker core `VERSION 1.6` 그대로.
+- **테스트**: `tests/verify_v162.py` **51/51 PASS** · `verify_v161.py` 45/45(옛 v1.6.1 충돌 5항목만 v1.6.2 로 갱신) · `verify_v16.py` 56/56 · `verify_v153.py` 54/54 · `verify_v152.py` 57/57 · `verify_v15.py` 161/161 · `verify_v151.py` 32/32 PASS.
 
 ### v1.6.1 (2026-12-25) — 40초 태블릿 실사용 영상에서 잡힌 UX 버그 4건 핫픽스 · 면접실 단일 마이크 통합 · “AI 비서가 내 말을 듣고 정확하게 실행” 엄격 가드 5종 · 마감 2건
 > 상태: 프론트 핫픽스(`app.js`·`live.js`·`index.html`·`styles.css`·`sw.js`) · Worker 재배포 없음(재사용 v1.1.0).
