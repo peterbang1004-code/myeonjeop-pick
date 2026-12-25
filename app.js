@@ -465,7 +465,15 @@ function updateCount(){
 }
 
 function startInterview(){
-  const job = $('#aiJob').value.trim();
+  let job = $('#aiJob').value.trim();
+  /* v1.5.2 — 말로 한 경력 소개 문장이 그대로 들어오면 직무와 경력 한 줄을 나눈다 */
+  if (job){
+    const sp = splitCareerLine(job);
+    if (sp.bg){
+      job = sp.job; $('#aiJob').value = sp.job;
+      const bgEl = $('#aiBg'); if (bgEl && !bgEl.value.trim()) bgEl.value = sp.bg;
+    }
+  }
   if (!job){
     const err = $('#aiJobErr');
     err.textContent = interviewLang === 'en' ? 'Please enter a role first. e.g. Backend Engineer' : '지원 직무를 입력해 주세요. 예: 백엔드 개발';
@@ -931,6 +939,7 @@ $('#roomBack').addEventListener('click', () => {
   const ms = $('#micStatus'); if (ms) ms.hidden = true;
   curAudioSrc = null;
   const a = $('#qAudio'); if (a){ try { a.pause(); } catch(e){} }
+  try { if (window.PICK_LIVE && PICK_LIVE.onInterviewEnd) PICK_LIVE.onInterviewEnd('back'); } catch(e){}
   showAIView('home');
 });
 
@@ -1284,6 +1293,8 @@ function renderReport(rep){
 
 let anaTimers = [];
 function finishInterview(){
+  /* v1.5.2 — 면접 종료 = 입력한 이력서·질문·코치 대화 즉시 자동 삭제(기본값 저장 안 함) */
+  try { if (window.PICK_LIVE && PICK_LIVE.onInterviewEnd) PICK_LIVE.onInterviewEnd('finish'); } catch(e){}
   const rep = buildReport({ persona: ai.persona, job: ai.job, bg: ai.bg, lang: ai.lang });
   ai.lastReport = rep;
   try { const savedRep = JSON.parse(JSON.stringify(rep)); (savedRep.qa || []).forEach(q => { delete q.audioUrl; }); LS.set('myeonjeopon.ai.last', JSON.stringify(savedRep)); } catch(e){}
@@ -5148,9 +5159,9 @@ const Rec = {
       micArmed = recording;
     } else {
       const btn = $('#btnJobMic'); if (btn) btn.setAttribute('aria-pressed', String(recording));
-      const jt = $('#btnJobMicTitle'); if (jt) jt.textContent = recording ? '듣는 중… 탭하면 완료' : '말로 직무 입력';
-      const js = $('#btnJobMicSub'); if (js) js.textContent = recording ? '직무를 말해 보세요 (예: “마케팅 직무”)' : '탭하고 직무를 말하면 바로 글로 들어와요 (예: “마케팅 직무”)';
-      const jst = $('#jobMicStatus'); if (jst){ jst.hidden = !recording; if (recording) jst.textContent = '🎙️ 듣고 있어요… 직무를 말해 보세요'; }
+      const jt = $('#btnJobMicTitle'); if (jt) jt.textContent = recording ? '듣는 중… 탭하면 완료' : '🎙️ 내 경력을 직접 말로 하세요';
+      const js = $('#btnJobMicSub'); if (js) js.textContent = recording ? '직무·경력을 말해 보세요 (예: “마케팅 5년차, 퍼포먼스 경험 있어요”)' : '“마케팅 5년차, 퍼포먼스·브랜드 경험 있어요”처럼 말해 보세요 — 직무명만 말해도 바로 시작!';
+      const jst = $('#jobMicStatus'); if (jst){ jst.hidden = !recording; if (recording) jst.textContent = '🎙️ 듣고 있어요… 직무·경력을 말해 보세요'; }
     }
   }
 };
@@ -5467,10 +5478,50 @@ function onAnswerRecordingDone(res){
     }
   } else { setFlowStrip('idle'); setRobotMood('idle'); }
 }
+/* v1.5.2 — "내 경력을 직접 말로" 문장에서 직무와 경력 한 줄을 나눈다.
+   예: "마케팅 5년차, 퍼포먼스·브랜드 경험 있어요" → { job:'마케팅', bg:'5년차, 퍼포먼스·브랜드 경험 있어요' }
+   짧은 직무명("마케팅 직무")은 기존처럼 그대로 직무로 둔다. */
+const CAREER_JOB_KEYWORDS = [
+  ['서비스기획(PM·PO)', '서비스기획(PM·PO)'], ['서비스기획', '서비스기획(PM·PO)'], ['서비스 기획', '서비스기획(PM·PO)'], ['프로덕트 매니저', '서비스기획(PM·PO)'], ['기획', '서비스기획(PM·PO)'], ['PM', '서비스기획(PM·PO)'], ['PO', '서비스기획(PM·PO)'],
+  ['백엔드', '백엔드 개발'], ['프론트엔드', '프론트엔드 개발'], ['프론트', '프론트엔드 개발'], ['풀스택', '백엔드 개발'], ['개발', '백엔드 개발'], ['엔지니어', '백엔드 개발'],
+  ['AI·데이터', 'AI·데이터'], ['데이터', 'AI·데이터'], ['디자인', 'UX·UI 디자인'], ['UX', 'UX·UI 디자인'],
+  ['마케팅', '마케팅'], ['퍼포먼스', '광고·퍼포먼스'], ['브랜드', '브랜드 매니지먼트'],
+  ['영업', '영업·BD'], ['BD', '영업·BD'], ['글로벌', '글로벌·해외영업'], ['해외영업', '글로벌·해외영업'], ['고객성공', '고객성공·CS'], ['CS', '고객성공·CS'],
+  ['콘텐츠', '콘텐츠 기획'], ['PD', 'PD·영상'], ['영상', 'PD·영상'],
+  ['회계', '회계·재무'], ['재무', '회계·재무'], ['전략기획', '전략기획'], ['전략', '전략기획'], ['인사', 'HR·인사'], ['HR', 'HR·인사'], ['총무', '총무·법무'], ['법무', '총무·법무'], ['경영지원', '경영지원'],
+  ['공공기관', '공공기관'], ['금융', '금융·은행'], ['은행', '금융·은행']
+];
+function splitCareerLine(raw){
+  const t = String(raw || '').replace(/\s+/g, ' ').trim();
+  if (!t) return { job: '', bg: '' };
+  const compact = t.replace(/\s+/g, '');
+  const hasCareerSignal = /(년차|년\s*경력|경력\s*\d|경험|프로젝트|담당|리드|재직|일했|일해|해왔|했습니다|했어요|있어요|있습니다)/.test(t) || compact.length > 14;
+  if (!hasCareerSignal) return { job: t, bg: '' };
+  const lower = t.toLowerCase();
+  let best = null;
+  for (const pair of CAREER_JOB_KEYWORDS){
+    const kw = pair[0];
+    const idx = lower.indexOf(kw.toLowerCase());
+    /* 먼저 나온 직무 키워드를 우선하고, 같은 위치면 더 긴 키워드를 고른다 */
+    if (idx >= 0 && (!best || idx < best[2] || (idx === best[2] && kw.length > best[0].length))) best = [kw, pair[1], idx];
+  }
+  if (!best) return { job: t.slice(0, 30), bg: t };
+  const bg = t.replace(best[0], ' ').replace(/^[\s,·.\-]+|[\s,·.\-]+$/g, '').replace(/\s+/g, ' ').trim();
+  return { job: best[1], bg: bg.slice(0, 60) };
+}
 function onJobDictationDone(res){
   if (res.reason === 'cancel') return;
-  const v = $('#aiJob') ? $('#aiJob').value.trim() : '';
+  const field = $('#aiJob');
+  const v = field ? field.value.trim() : '';
   const st = $('#jobMicStatus');
+  const sp = splitCareerLine(v);
+  if (v && sp.bg){
+    if (field) field.value = sp.job;
+    const bgEl = $('#aiBg'); if (bgEl && !bgEl.value.trim()) bgEl.value = sp.bg;
+    if (st){ st.textContent = '🎙️ 경력을 글로 옮겼어요: ' + sp.job + ' · ' + sp.bg + ' — [면접 시작]을 누르거나 그대로 두면 바로 시작해요.'; st.hidden = false; }
+    toast('🎙️ 경력을 글로 옮겼어요: ' + sp.job + ' · ' + sp.bg.slice(0, 24));
+    return;
+  }
   if (v){ if (st){ st.textContent = '🎙️ 직무를 글로 옮겼어요: ' + v + ' — [면접 시작]을 누르거나 그대로 두면 바로 시작해요.'; st.hidden = false; } toast('직무를 글로 옮겼어요: ' + v); }
   else if (st){ st.textContent = '직무를 못 들었어요. 다시 눌러 말하거나 직접 입력해 주세요.'; st.hidden = false; }
 }
@@ -6404,7 +6455,7 @@ function initWeb(){
   } catch(e){}
   /* 진단·테스트용 훅 */
   window.MO = {
-    version: '1.5.1',
+    version: '1.5.2',
     SR_SAMSUNG_SILENCE_MS, SR_CONT_MAX_ENDS, STT_FAIL_LIMIT,
     parseRobotCommand, silenceDecision, handleRobotChip, robotHear, toggleAnswerAudio, setAssistantChar,
     dynamicJobFromText, isBareInterviewStart, extractJobFromText,
@@ -6491,7 +6542,9 @@ function initWeb(){
     /* v1.5 — 이력서 맞춤 면접 · V15 모듈 연결용 훅 */
     ai, startResumeTrack, showAIView, switchTab, robotReplyAndKeepListening, roomHeader, addMessage, updateCount,
     recResetDraft, goNext, finishInterview, renderReport, buildReport, setQuestionAudio, toast,
-    openOverlay, closeOverlay
+    openOverlay, closeOverlay,
+    /* v1.5.2 — PICK LIVE(옆자리 AI 코치 · 이력서 히어로) 연결용 훅 */
+    analyzeText, scoreAnswer, buildCoach, editLastAnswer, submitAnswer, startInterview, backToAnswering, splitCareerLine
   };
 }
 

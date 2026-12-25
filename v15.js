@@ -14,7 +14,7 @@
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const RUBRIC_VERSION = 'exec-guide-v1.0-20261219';
-  const VERSION = '1.5.1';
+  const VERSION = '1.5.2';
 
   const S = {
     apiBase: '',
@@ -688,7 +688,7 @@
         `<button type="button" class="v15-chip v15-g-must" data-v15-group="must">🔴 필수 수정 <b>${counts.must}</b></button><button type="button" class="v15-chip v15-g-improve" data-v15-group="improve">🟠 개선 제안 <b>${counts.improve}</b></button><button type="button" class="v15-chip v15-g-strength" data-v15-group="strength">🟢 강점 <b>${counts.strength}</b></button>`;
     }
     const mn = $('#v15MaskNote');
-    if (mn) mn.innerHTML = '🔒 ' + (S.lastMaskHits.length ? '민감정보 ' + S.lastMaskHits.length + '건을 가렸어요. ' : '') + '이력서 원문은 이 브라우저 메모리에만 있고, 저장되지 않아요.';
+    if (mn) mn.innerHTML = '🔒 ' + (S.lastMaskHits.length ? '민감정보 ' + S.lastMaskHits.length + '건을 가렸어요. ' : '') + '이력서 원문은 저장되지 않아요(브라우저 메모리 · 면접 끝나면 자동 삭제). AI 연결 시에만 Google Gemini API로 마스킹된 텍스트가 전송돼요.';
     renderResumeBody();
     renderPaper();
     const pill = $('#v15AiPill'); if (pill) pill.setAttribute('data-mode', canUseLLM() ? 'llm' : 'rule');
